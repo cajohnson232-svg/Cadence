@@ -37,7 +37,8 @@ export async function saveRule(id: string | null, _prev: RuleFormState, fd: Form
       if (!old) return { message: "Not found" };
       await db.$transaction([
         db.ruleTarget.deleteMany({ where: { ruleId: id } }),
-        db.rule.update({ where: { id }, data: { ...data, status, ...stamp, targets: { create: targetRows(data.scope, targetIds) } } }),
+        db.rule.update({ where: { id }, data: { ...data, status, ...stamp, targets: { create: targetRows(data.scope, targetIds) },
+          ...(old.needsReview && !data.needsReview ? { reviewedAt: new Date(), reviewedById: s.userId } : {}) } }),
       ]);
     } else {
       const fromText = draft.originalText.trim();

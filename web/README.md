@@ -206,6 +206,57 @@ the browser's print dialog. The colours match the shift categories in the by-per
   request; open or close requests for an interval; and a program-wide setting for whether approval is needed at all.
 * Going over the allowance is refused for residents and needs an explicit override tick for admins.
 
+**Rules: who, hard or soft, drafts and publishing, review, and a conversation (1 Dec 2026).**
+
+* **Applies to**: the whole program, or one or more institutions, roles or participants (tick as many as needed). An
+  institution rule applies to the people assigned there in the interval. Almost every template now allows every choice,
+  and hard or soft. The exceptions, each explained on the form: "One 24-hour period off every 7 days" (always on, for
+  everyone, hard); "Rest after a shift" (always hard); "Balance two areas" (an institution's two areas, soft); "Must / must
+  not work with" (participants); per-role headcount (program or institution).
+* **ACGME limits** (60 hours in 7 days, one day off in 7, rest equal to the shift): the whole-program rule is always hard.
+  A rule for fewer people can only be stricter (refused otherwise), and may be soft: a goal to stay under.
+* **Soft rules** need a priority (1 is worked on first) and have a weight (1-10, ranks rules that share a priority). The
+  form shows the current goal order. **The engine now follows these priorities** (before, it used a fixed built-in order).
+* **Active from / until**: either or both may be blank; both blank means ongoing.
+* **Drafts and publishing**: a new or changed rule is a draft until an administrator publishes it; only published rules
+  reach the engine. Chiefs can save drafts. Existing rules were published by the migration (except those needing review).
+  Publishing, unpublishing, reviewing, creating and deleting are written to the audit log.
+* **Needs review** (the wording could not be matched to a template, it is unclear who it applies to, its details do not fit
+  the template, or someone ticked the box): the rule shows a Review panel saying why, and the list says how many need it.
+  Choosing a template and saving clears it; **Mark as reviewed** clears it by hand, and a rule still on the free-text
+  template is then kept as a **note only** (shown with the compiled rules, never enforced). Who reviewed it is recorded.
+* **Talk it through with AI**: every rule form has a conversation beside it (kept with the rule once saved). Ask whether it
+  should be hard or soft, what priority it needs, or say "make this apply to PGY-1s and PGY-2s only". A proposed change
+  is shown as a card; "Use these changes" puts it in the form; nothing is saved until the form is saved. Without an AI key,
+  the keyword reader reads a sentence that describes a rule and says so.
+* **How rules reach the engine** (`compile.ts`): for each person and each kind of rule, the rules set most specifically for
+  them win (participant over role over institution over program), and between equally specific ones the stricter wins.
+  "Cannot work" rules and the ACGME tightenings all apply together. A built-in goal with no rule for a person is off for
+  them; made hard for a person, it may not be missed at all. A rule active for only part of the interval applies on those
+  days only, except a hard rule on weekly hours or minimum rest and the built-in goals, which apply to the whole interval
+  (the compile step warns). Every rule that used to be "stored only" is now enforced except "Must / must not work with"
+  (the engine schedules each person separately) and per-role headcount.
+
+**Editing a schedule by hand (1 Dec 2026).** "Edit by hand" on a finished schedule opens it in a grid like By person, with
+an Open row on top. Drag a shift to another person on the same day (onto someone's shift: the two swap), onto the Open row
+to leave it open, or to another day where that shift has an open place; or click a shift and then where it goes. After
+every move the engine's own independent checker (`check.py`, on the inputs the schedule was built from, about half a
+second) checks the whole schedule; a move that breaks a hard rule brings up a warning naming the rule and what it asks
+for, with Undo. With an AI key, Claude adds a short explanation and a way out; whether a rule is broken is always the
+checker's answer, never the AI's. Backup days are shown and checked but not moved. **Save as a new draft** stores the
+result as "Run 2 (edited)" with the changes listed, the original untouched; publish or download it from there. A draft
+that breaks a hard rule can be saved but not published.
+
+**Asking the AI to fix or improve a schedule (1 Dec 2026).** A conversation box on every finished schedule. A request
+("Kim needs Jan 15 off", "too many nights in a row for the PGY-1s") becomes a plan: people kept off days or shifts, people
+put on a particular shift, and goals to work on first. The AI then asks **why**; the fix cannot run until a reason is
+given. The reason is kept (and given to the AI in later conversations, for every schedule of the program) and is turned
+into a proposed rule, which can be saved as a draft or published from the conversation, so later runs get it right without
+being asked. **Make these changes** starts an engine run from this schedule with the plan (`RunFix` in `engine.ts`), so
+every hard rule still holds; it is saved as "Run 3 (AI fix of Run 2)". If the plan cannot be met by changing the old
+schedule, the engine builds a new one around it and says so. Without an AI key, the keyword reader understands requests
+like "keep Adams off 1/12" or "give Kim the NM on Jan 15", or a goal to work on first.
+
 **Other restrictions**: type a sentence, get a proposed rule next to your original text with a note on how it
 was read, edit any field, then confirm. Nothing is saved before the confirm click; the original wording is kept
 on the rule; text that cannot be mapped is saved as a custom rule flagged for manual review.
@@ -241,11 +292,14 @@ plus the academic time they attend. Google, Apple and Outlook can subscribe to i
 | `src/app/(admin)/intervals/[id]/schedules/[sid]/` | The review page, the run-status address the page polls, and the spreadsheet download |
 | `src/components/run-progress.tsx` | The live progress display |
 | `src/components/schedule-calendar.tsx`, `src/app/print/schedules/[sid]/` | The calendar view, and its printable page |
-| `src/lib/rule-templates.json`, `rule-templates.ts`, `rules.ts`, `src/components/rule-form.tsx` | The rule template library and the one rule form generated from it |
+| `src/lib/rule-templates.json`, `rule-templates.ts`, `rules.ts`, `src/components/rule-form.tsx`, `src/app/rule-actions.ts` | The rule template library, the one rule form generated from it (with the rule conversation), saving, publishing and review |
+| `src/lib/rule-chat.ts` | The conversation about one rule (Claude, or the keyword reader) |
+| `src/lib/schedule-edit.ts`, `src/app/schedule-edit-actions.ts`, `src/components/schedule-editor.tsx`, `src/lib/rule-explain.ts` | Editing a schedule by hand: the rows, the check after every move (runs `../check.py`), saving as a new draft, and which rule a checker message is about |
+| `src/lib/schedule-chat.ts`, `src/lib/schedule-ai.ts`, `src/app/schedule-chat-actions.ts`, `src/components/schedule-chat.tsx` | The conversation about a schedule: plan, why, proposed rule, running the fix; and the AI's explanation of a broken rule |
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) |
 
 ## Tests
 
@@ -253,8 +307,8 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
-    node e2e/flows.cjs            # 51 checks in a real browser (Playwright): the input screens
-    npm run db:reset && node e2e/schedule.cjs          # 57 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
+    node e2e/flows.cjs            # 69 checks in a real browser (Playwright): the input screens, and rules (several targets, hard/soft, drafts, publish, review, chiefs)
+    npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)
     npm run db:reset && npx tsx tests/engine-check.ts  # 46 checks on the engine runner, including optimize, no browser needed
     npm run db:reset && npx tsx tests/hard-rules-check.ts  # 25 checks: role grid, institutions and 6 days in a row, both solvers and optimize, the pre-run check, the review page's causes (about 4 minutes)
@@ -262,9 +316,10 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/grid-property-check.ts  # 150 random role grids (with roles sharing levels): what the engine is told equals the grid and institutions, for every person and shift
     AI_PROVIDER=mock npx tsx tests/backup-reader-check.ts  # the built-in backup-rule reader on 10 realistic phrasings
     npm run db:reset && npx tsx tests/prior-import-check.ts  # 7 checks: uploading the previous schedule from Cadence's own download, a program grid, day-number headers, a .csv list
-    npx tsx tests/ai-check.ts                          # 15 checks on the Claude readers against a stand-in API server (and the fallback)
+    npx tsx tests/ai-check.ts                          # 22 checks on the Claude readers and conversations (rule, schedule, broken-rule explanation) against a stand-in API server (and the fallback)
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
+    npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 
     # a new hosted site, from first visit to start over (61 checks, about 2 minutes). Needs an EMPTY database:
     npm run db:reset -- --empty && SETUP_KEY=a-long-setup-key-123 npm start
@@ -348,11 +403,12 @@ Not checked:
 
 * The site sending email: invitations, password resets and "your schedule is published" all go by hand today.
 * Two-step sign-in, and self-service "forgot my password".
-* Changing a generated schedule by hand (swap two people, fill an open shift, move a shift).
+* In the hand editor: adding a person to an optional place above a shift's minimum, and moving backup days.
 * More than one program per site, self-service sign-up for other programs, and payment.
 * A screen for reading the audit log; replacing a calendar link that has been shared by mistake; exporting or
   deleting one person's data.
-* The rules marked "stored only" are still not enforced by the engine; the review page says so.
+* Two kinds of rule are still "stored only": "Must / must not work with" and per-role headcount. The review page says so.
+* The AI conversations have been tested against a stand-in for Anthropic's API, not the real one (no key here).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.
 * Backup and the clinical schedule are decided one after the other, not together, so a clinical schedule is never

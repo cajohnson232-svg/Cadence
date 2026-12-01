@@ -77,6 +77,43 @@ async function main() {
   ok(d1.lines.length === 3 && d1.lines[0].action === "REMOVE" && d1.lines[1].startMinute === 540 && d1.lines[1].durationMinutes === 360 && d1.lines[2].name === "Extra evening",
     "special-day changes come back as lines; a change with no shift, and an unknown change, are dropped");
 
+  // 3b. a conversation about one rule: the whole history goes with it; a proposed change keeps only real ids and allowed values
+  const { ruleChat } = await import("../src/lib/rule-chat");
+  const { emptyDraft } = await import("../src/lib/rule-types");
+  const draft = { ...emptyDraft(), template: "max_nights_per_interval", params: { n: 8 }, scope: "PROGRAM" as const, level: "HARD" as const };
+  reply = (b) => tool(b.tool_choice.name, { reply: "For PGY-1s only, as a soft goal at priority 3.", change: { template: "max_nights_per_interval", params: { n: 5 }, scope: "ROLE",
+    targetIds: ["role_pgy1", "role_made_up"], level: "SOFT", weight: 14, priority: 3, activeFrom: "2027-01-10", activeTo: "not a date", notes: "" } });
+  const c1 = await ruleChat({ history: [{ role: "user", content: "Is 8 right?" }, { role: "assistant", content: "It is the program's limit." }], message: "Make it 5 for interns, soft", draft, ctx, names: {}, goals: [{ priority: 1, label: "Forward rotation" }], status: "draft", reviewReasons: [] });
+  const sent = seen.at(-1)!.body;
+  ok(sent.messages.length === 5 && sent.messages.at(-1).content === "Make it 5 for interns, soft" && sent.messages[2].content === "Is 8 right?" && /Forward rotation/.test(sent.messages[0].content),
+    "the rule conversation sends the earlier turns, the rule as it stands and the goal order");
+  ok(c1.change?.scope === "ROLE" && JSON.stringify(c1.change.targetIds) === '["role_pgy1"]' && c1.change.level === "SOFT" && c1.change.weight === "10" && c1.change.priority === "3"
+    && c1.change.activeFrom === "2027-01-10" && c1.change.activeTo === "", "a proposed change drops unknown ids and bad dates and brings numbers into range");
+  reply = (b) => tool(b.tool_choice.name, { reply: "Soft is fine.", change: { template: "max_hours_rolling_week", params: { hours: 50 }, scope: "PROGRAM", level: "SOFT" } });
+  const c2 = await ruleChat({ history: [], message: "make the 60 hour rule soft", draft, ctx, names: {}, goals: [], status: "draft", reviewReasons: [] });
+  ok(c2.change?.level === "HARD", "an ACGME limit for the whole program is never proposed as soft");
+
+  // 3c. the schedule conversation: the plan keeps only real people, days and shifts, and always asks why
+  const { scheduleChat } = await import("../src/lib/schedule-chat");
+  const sctx = { ai: ctx, days: ["Mon 1/4", "Tue 1/5"], people: [{ id: "p08", name: "Kim, Harper", role: "PGY-2", shifts: 1, min: 1, max: 2, line: "NM -" }],
+    slots: [{ day: 0, ref: "s_nm", name: "Night M", code: "NM" }, { day: 1, ref: "s_nm", name: "Night M", code: "NM" }], goals: [{ stage: "isolated days off", label: "Days off kept together", score: 3 }],
+    problems: [], pastReasons: ["She has boards on 1/20"], rules: ["No more than 8 night shifts"] };
+  reply = (b) => tool(b.tool_choice.name, { reply: "I'll keep Kim off Tuesday.", plan: { summary: "Kim off Tue", focus: ["isolated days off", "made-up goal"],
+    actions: [{ type: "keep_off", resident: "p08", day: 1 }, { type: "assign", resident: "p08", day: 1, ref: "s_unknown" }, { type: "keep_off", resident: "nobody", day: 0 }, { type: "assign", resident: "p08", day: 0, ref: "NM" }] } });
+  const s1 = await scheduleChat({ ctx: sctx, history: [], message: "Kim needs Tuesday off", why: false, plan: null });
+  ok(s1.plan?.actions.length === 2 && s1.plan.actions[0].type === "keep_off" && s1.plan.actions[1].ref === "s_nm" && JSON.stringify(s1.plan.focus) === '["isolated days off"]',
+    "a plan keeps only real people, days and shifts (a shift code becomes its id) and known goals");
+  ok(s1.askWhy && /why/i.test(s1.reply) && /boards on 1\/20/.test(seen.at(-1)!.body.messages[0].content), "it always asks why, and earlier reasons go to the AI");
+  reply = (b) => tool(b.tool_choice.name, { reply: "Thanks.", rule: { template: "unavailable", params: { weekdays: [1] }, scope: "PARTICIPANT", targetIds: ["p08"], level: "SOFT", priority: 4, weight: 6 } });
+  const s2 = await scheduleChat({ ctx: sctx, history: [], message: "She has clinic every Tuesday", why: true, plan: s1.plan });
+  ok(s2.rule?.template === "unavailable" && s2.rule.targetIds[0] === "p08" && s2.plan === s1.plan && !s2.askWhy, "the reason becomes a proposed rule, and the plan stays");
+
+  // 3d. explaining a broken rule after a move made by hand
+  const { explainMove } = await import("../src/lib/schedule-ai");
+  reply = (b) => tool(b.tool_choice.name, { explanation: "Kim would have only 7 hours off after an 8-hour shift." });
+  const e1 = await explainMove("Gave Kim the NM on Tue", [{ who: "Kim", text: "only 7h rest after the 8h shift on Mon 01/04", rule: "Rest after a shift (ACGME)", asks: "..." }]);
+  ok(e1?.text.includes("7 hours") && /Rest after a shift/.test(seen.at(-1)!.body.messages[0].content), "a move that breaks a rule is explained, with the checker's finding sent along");
+
   // 4. failures fall back to the keyword stand-in, and say why
   reply = () => ({ status: 401, json: { error: { message: "invalid x-api-key" } } });
   const f1 = await interpretWithFallback("Kim can't do nights", ctx);

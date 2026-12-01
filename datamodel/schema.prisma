@@ -47,7 +47,6 @@ model Program {
   shiftAdjustments    ShiftAdjustment[]
   rules               Rule[]
   auditLog            AuditLog[]
-  aiMessages          AiMessage[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -68,9 +67,6 @@ model User {
   timeOffCreated     TimeOff[]
   adjustmentsCreated ShiftAdjustment[]
   rulesCreated       Rule[]
-  rulesPublished     Rule[]            @relation("rulePublisher")
-  rulesReviewed      Rule[]            @relation("ruleReviewer")
-  aiMessages         AiMessage[]
   schedulesCreated   Schedule[]
   auditLog           AuditLog[]
 }
@@ -144,7 +140,7 @@ model Institution {
   shifts              Shift[]
   assignments         AssignmentInstitution[]
   specialStaffingDays SpecialStaffingDay[]
-  rules               RuleTarget[]
+  rules               Rule[]
   scheduledShifts     ScheduledShift[]
 
   @@unique([programId, shortCode])
@@ -179,7 +175,7 @@ model Role {
   participants  Participant[]
   shiftSettings ShiftRole[]
   academicDays  AcademicDayRole[]
-  rules         RuleTarget[]
+  rules         Rule[]
 
   @@unique([programId, name])
 }
@@ -203,7 +199,7 @@ model Participant {
   timeOff            TimeOff[]
   shiftAdjustments   ShiftAdjustment[]
   academicExceptions AcademicDayException[]
-  rules              RuleTarget[]
+  rules              Rule[]
   scheduledShifts    ScheduledShift[]
   personalAcademic   AcademicDay[]          @relation("personalAcademic")
   priorShifts        PriorShift[]
@@ -303,7 +299,6 @@ model Interval {
   timeOff          TimeOff[]
   shiftAdjustments ShiftAdjustment[]
   schedules        Schedule[]
-  aiMessages       AiMessage[]
   assignments      Assignment[]
   priorShifts      PriorShift[]
 
@@ -576,7 +571,10 @@ enum RuleSource {
 model Rule {
   id            String     @id @default(cuid())
   programId     String
-  scope         RuleScope // PROGRAM, or the kind of its targets (RuleTarget): one or more institutions, roles or participants
+  scope         RuleScope
+  institutionId String?
+  roleId        String?
+  participantId String?
   template      String
   params        Json
   level         RuleLevel
@@ -589,71 +587,18 @@ model Rule {
   source        RuleSource @default(MANUAL)
   needsReview   Boolean    @default(false)
   enabled       Boolean    @default(true)
-  status        RuleStatus @default(DRAFT) // only PUBLISHED rules reach the engine; publishing is for administrators
-  publishedAt   DateTime?
-  publishedById String?
-  reviewedAt    DateTime? // when someone cleared "needs review"
-  reviewedById  String?
   createdById   String?
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
   archivedAt    DateTime?
 
   program     Program      @relation(fields: [programId], references: [id])
-  createdBy   User?        @relation(fields: [createdById], references: [id])
-  publishedBy User?        @relation("rulePublisher", fields: [publishedById], references: [id])
-  reviewedBy  User?        @relation("ruleReviewer", fields: [reviewedById], references: [id])
-  targets     RuleTarget[]
-  messages    AiMessage[]
-
-  @@index([programId, template])
-}
-
-enum RuleStatus {
-  DRAFT
-  PUBLISHED
-}
-
-// Who a rule applies to, when it is not the whole program: exactly one of the three is set on each row,
-// and all of a rule's rows are of the kind its scope names.
-model RuleTarget {
-  id            String  @id @default(cuid())
-  ruleId        String
-  institutionId String?
-  roleId        String?
-  participantId String?
-
-  rule        Rule         @relation(fields: [ruleId], references: [id], onDelete: Cascade)
   institution Institution? @relation(fields: [institutionId], references: [id])
   role        Role?        @relation(fields: [roleId], references: [id])
   participant Participant? @relation(fields: [participantId], references: [id])
+  createdBy   User?        @relation(fields: [createdById], references: [id])
 
-  @@index([ruleId])
-}
-
-// A conversation with Claude about one rule or one schedule. kind: "chat" (a message), "why" (the admin's reason
-// for a change, kept so later runs and conversations can use it), "plan" (changes proposed for a schedule).
-model AiMessage {
-  id          String   @id @default(cuid())
-  programId   String
-  ruleId      String?
-  scheduleId  String?
-  intervalId  String?
-  role        String // "user" | "assistant"
-  kind        String   @default("chat")
-  content     String
-  data        Json?
-  createdById String?
-  createdAt   DateTime @default(now())
-
-  program   Program   @relation(fields: [programId], references: [id])
-  rule      Rule?     @relation(fields: [ruleId], references: [id], onDelete: SetNull)
-  schedule  Schedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
-  interval  Interval? @relation(fields: [intervalId], references: [id])
-  createdBy User?     @relation(fields: [createdById], references: [id])
-
-  @@index([programId, ruleId])
-  @@index([programId, intervalId])
+  @@index([programId, template])
 }
 
 // ─────────────────────────────── Schedule output ───────────────────────────────
@@ -703,10 +648,9 @@ model Schedule {
   workerPid     Int?
   workerHost    String? // which server instance is running it; a run does not survive that instance being replaced
 
-  interval   Interval         @relation(fields: [intervalId], references: [id])
-  createdBy  User?            @relation(fields: [createdById], references: [id])
-  shifts     ScheduledShift[]
-  aiMessages AiMessage[]
+  interval  Interval         @relation(fields: [intervalId], references: [id])
+  createdBy User?            @relation(fields: [createdById], references: [id])
+  shifts    ScheduledShift[]
 
   @@index([intervalId, status])
 }

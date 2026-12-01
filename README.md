@@ -46,6 +46,26 @@ Needs Python 3.10+, NumPy and SciPy (`pip install -r requirements.txt`). `--back
 
 The engine still shares no code and no database access with the web app: one JSON file in, one out.
 
+### Rules for some people, goal order, fixes, and checking an edited schedule (1 Dec 2026)
+
+* **Personal rules** (`residents[].rules`): each `{kind, hard, weight, stage, from_day?, to_day?, label, ...}` is a row of
+  the exact model when hard and a goal in its own stage when soft (breaches x weight). Kinds: max shifts / nights / runs of
+  nights in a window, days or nights in a row, shifts in any 7 days, no night then a day shift, weekends (min/max),
+  "cannot work" (soft), hours in the 7 days from each midnight (soft), minimum hours off (soft). The validator re-derives
+  each one from scratch (`validator.personal_breaches`), and `tests/test_model_vs_validator.py` checks that the model and
+  the validator agree on thousands of random schedules with every kind, hard and soft, with dates.
+* **Personal limits** (`residents[].limits`): any `rules` field for one person (hours a week, rest, nights, runs, the goals'
+  numbers). **Goal settings** (`residents[].goals`): a built-in goal `off`, `soft` (default) or `hard` for one person.
+* **Goal order** (`goal_order`): the admin's priorities. The first three stages (open shifts, contract shortfall, extra
+  places) are fixed; then the order given; anything not placed keeps its default position at the end.
+* **Fixes** (`residents[].forbid` / `require`): keep a person off a day or shift, or put them on one. `--initial` applies
+  them to the starting schedule; if that breaks a hard rule (or the starting schedule already did) a new schedule is built
+  around them instead, and the result says so.
+* **`check.py`** checks a schedule changed by hand with the independent validator only (and the backup checker), and with
+  `--report` writes the same result form as `run.py --result`. The web app's editor runs it after every move.
+* `python -m tests.test_personal_rules`: personal rules hold in a full run, the admin's order is used, fixes are carried
+  out, and check.py names a broken personal rule.
+
 ## What the admin configuration contains
 
 Everything below is input. `tests/configs/*.json` are complete examples.

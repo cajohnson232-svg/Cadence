@@ -148,6 +148,12 @@ The 17 Nov 2026 update changes assignments: shift counts now come from each role
 before it are cleared when it installs (check your roles' minimum and maximum), and each existing assignment is
 attached to the interval it falls in.
 
+The 1 Dec 2026 update changes rules and schedules. Rules can be set for several institutions, roles or people, hard or
+soft, and are drafts until an administrator publishes them: every rule that existed is published when the update installs,
+except rules that still needed review, which become drafts. The engine now follows the soft rules' priorities and the
+rules set for roles and people, so schedules generated before the update say "the inputs have changed": generate again.
+Editing a schedule by hand uses the same engine on the server, so nothing new needs installing.
+
 **Backups.** Render keeps paid databases recoverable to any moment in the past 3 days on the free "Hobby"
 workspace, and 7 days on the $25 "Pro" workspace. You can also export a copy from the database's Recovery page;
 Render keeps an export for 7 days, so download any you want to keep. Do one practice restore before you rely on it.
