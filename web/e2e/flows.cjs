@@ -51,7 +51,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go("/intervals/iv_7?tab=rules");
   const rules = await p.locator('[data-testid="compiled-rules"]').innerText();
   ok((await p.locator('[data-testid="compiled-rules"] tbody tr').count()) === 59, "compiled rules lists all 59 entries for Block 7");
-  ok(rules.includes("Cannot work Night shifts at LBJ Hospital") && rules.includes("Stored only") && rules.includes("Needs review") && rules.includes("Not included (pending)"), "compiled rules marks enforced / stored only / needs review / not included");
+  ok(rules.includes("Cannot work Night shifts at LBJ Hospital") && /Must not|Never on shift at the same time/.test(rules) && rules.includes("Needs review") && rules.includes("Not included (pending)"), "compiled rules marks enforced / stored only / needs review / not included");
   ok((await text()).includes("1 time-off request(s) are still pending"), "compiled rules warns about pending requests");
   await shot("hub-compiled-rules");
   await submit(p.getByRole("button", { name: "Close requests" }));
@@ -113,8 +113,9 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go("/rules");
   ok((await p.locator('[data-testid="rules-table"] tbody tr').count()) === 24, "rules list shows all 24 rules, hard and soft together");
   await shot("rules-list");
-  await go("/rules?engine=stored+only"); ok((await p.locator('[data-testid="rules-table"] tbody tr').count()) >= 1, "rules can be filtered by engine status");
-  await go("/rules/new");
+  await go("/rules?engine=needs+review"); ok((await p.locator('[data-testid="rules-table"] tbody tr').count()) === 1 && (await p.locator('[data-testid="rules-table"] tbody').innerText()).includes("Dr. Lee"), "rules can be filtered by engine status");
+  const form = async () => { await go("/rules/new"); await p.getByRole("button", { name: "Or fill in the form yourself" }).click(); await p.getByLabel("Rule template").waitFor(); };
+  await form();
   await p.getByLabel("Rule template").selectOption({ label: "Max nights in a row" });
   await p.getByLabel("Number").fill("4");
   await p.getByRole("radio", { name: "Roles" }).check();
@@ -133,56 +134,48 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   row = p.locator("tbody tr", { hasText: "No more than 4 night shifts in a row" });
   ok((await row.innerText()).includes("Enforced"), "an administrator publishes it from the list");
   await go("/intervals/iv_7?tab=rules"); ok((await p.locator('[data-testid="compiled-rules"]').innerText()).includes("No more than 4 night shifts in a row"), "a published rule reaches the interval's compiled rules");
-  await go("/rules/new"); await p.getByLabel("Rule template").selectOption({ label: "Max clinical hours in any 7 days" });
+  await form(); await p.getByLabel("Rule template").selectOption({ label: "Max clinical hours in any 7 days" });
   ok(await p.getByRole("radio", { name: "Soft: a goal, with a priority" }).isDisabled(), "an ACGME limit for the whole program cannot be made soft");
   await p.getByRole("radio", { name: "Participants" }).check();
   ok(await p.getByRole("radio", { name: "Soft: a goal, with a priority" }).isEnabled(), "... but a stricter one for some people can be");
   await p.getByLabel("Hours").fill("70"); await p.locator('[data-testid="targets"]').getByLabel(/Adams, Avery/).check(); await save("Save as draft");
   ok((await text()).includes("can only be lower"), "a rule for fewer people can only tighten an ACGME limit");
-  await go("/rules/new"); await p.getByLabel("Rule template").selectOption({ label: "Cannot work (by date, weekday, time, shift type or site)" }); await save("Save as draft");
+  await form(); await p.getByLabel("Rule template").selectOption({ label: "Cannot work (by date, weekday, time, shift type or site)" }); await save("Save as draft");
   ok((await text()).includes("Say what they cannot work"), "an empty 'cannot work' rule is refused");
 
-  // ── other restrictions (plain English) ──────────────────────────────────
-  await go("/rules/assist");
-  await p.getByLabel("Restriction, in plain English").fill("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20");
-  await submit(p.getByRole("button", { name: "Turn into a rule" })); await p.locator('[data-testid="proposal"]').waitFor();
-  ok((await p.locator('[data-testid="original-text"]').innerText()).includes("Dr. Patel can't work overnights"), "original text is shown beside the proposal");
-  ok((await p.locator('[data-testid="rule-sentence"]').innerText()).includes("Cannot work Night shifts at LBJ"), "plain English becomes a structured 'cannot work' rule");
-  ok(await p.getByLabel("Active from").inputValue() === "2027-02-03" && await p.getByLabel("Active until").inputValue() === "2027-03-20", "dates in the text become the rule's active dates");
-  ok(await p.locator('[data-testid="targets"]').getByLabel(/Patel, Oakley/).isChecked(), "the person named is picked as the target (Patel)");
-  await shot("assist-proposal");
-  await go("/rules?q=Patel"); ok((await p.locator('[data-testid="rules-table"] tbody').innerText()).includes("Nothing matches"), "nothing is saved until the admin confirms");
-  await go("/rules/assist");
-  await p.getByLabel("Restriction, in plain English").fill("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20");
-  await submit(p.getByRole("button", { name: "Turn into a rule" })); await p.locator('[data-testid="proposal"]').waitFor();
-  await p.getByLabel("Active until").fill("2027-03-27");                       // the admin edits a field before confirming
+  // ── a rule described in plain words (the built-in reader stands in for the AI here) ──
+  const describe = async (words) => {
+    await go("/rules/new"); await p.getByLabel("Describe the rule").fill(words);
+    await p.getByRole("button", { name: "Send", exact: true }).click();
+    await p.locator('[data-testid="describe-log"] .mr-6').first().waitFor();
+  };
+  await go("/rules/new"); ok(!(await p.getByLabel("Rule template").count()), "a new rule starts from a description, not a list of templates");
+  await describe("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20");
+  await p.locator('[data-testid="proposed-rule"]').waitFor();
+  const rb = await p.locator('[data-testid="read-back"]').innerText();
+  ok(rb.includes("Cannot work Night shifts at LBJ") && rb.includes("Patel") && rb.includes("2027-02-03") && rb.includes("2027-03-20"), `the description is read back as an exact rule, with who and when (${rb})`);
+  await shot("describe-proposal");
+  await go("/rules?q=Patel"); ok((await p.locator('[data-testid="rules-table"] tbody').innerText()).includes("Nothing matches"), "nothing is saved until the admin saves it");
+  await describe("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20");
+  await p.locator('[data-testid="proposed-rule"]').waitFor();
+  await p.getByRole("button", { name: "Adjust the details" }).click();
+  ok(await p.locator('[data-testid="targets"]').getByLabel(/Patel, Oakley/).isChecked() && await p.getByLabel("Active from").inputValue() === "2027-02-03", "the details form opens with the same rule filled in");
+  await p.getByLabel("Active until").fill("2027-03-27");                       // the admin edits a field before saving
   await save("Save and publish");
   await go("/rules?q=Patel"); const pr = await p.locator('[data-testid="rules-table"] tbody').innerText();
-  ok(pr.includes("AI-assisted") && pr.includes("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20") && pr.includes("2027-03-27") && pr.includes("Enforced"), "confirmed rule is saved with the admin's edit, marked AI-assisted, original text kept");
-  await go("/rules/assist");
-  await p.getByLabel("Restriction, in plain English").fill("Keep the new interns happy during their first month");
-  await submit(p.getByRole("button", { name: "Turn into a rule" })); await p.locator('[data-testid="proposal"]').waitFor();
-  ok((await p.locator('[data-testid="proposal"]').innerText()).includes("could not be matched to a template"), "text that cannot be mapped is proposed as a custom rule, not guessed");
-  ok(await p.getByRole("button", { name: "Save and publish" }).isDisabled(), "a rule that needs review cannot be published");
-  await save("Save as draft");
-  await go("/rules?engine=needs+review"); ok((await p.locator('[data-testid="rules-table"] tbody').innerText()).includes("Keep the new interns happy"), "the custom rule is saved flagged for review");
-  ok((await text()).includes("need review"), "the rules list says how many rules need review");
-  await p.locator("tbody tr", { hasText: "Keep the new interns happy" }).getByRole("link", { name: "Review" }).click(); await p.waitForURL(/rules\//);
-  ok((await p.locator('[data-testid="review-panel"]').innerText()).includes("could not be matched to a rule template"), "the review panel says why it needs review");
+  ok(pr.includes("AI-assisted") && pr.includes("Dr. Patel can't work overnights at LBJ from Feb 3 to Mar 20") && pr.includes("2027-03-27") && pr.includes("Enforced"), "the saved rule has the admin's edit, is marked AI-assisted and keeps the original words");
+  await describe("Keep the new interns happy during their first month");
+  ok(!(await p.locator('[data-testid="proposed-rule"]').count()) && (await p.locator('[data-testid="describe-log"]').innerText()).includes("could not read that one as a rule the engine can count"),
+    "words that cannot be counted are not guessed into a rule: it says so");
+  await go("/rules/assist"); ok(p.url().includes("/rules/new"), "the old plain-English page leads to the same describe screen");
+  await go("/rules/r_custom");
+  ok((await p.locator('[data-testid="review-panel"]').innerText()).includes("could not be matched to a rule template"), "an older free-text rule that needs review says why");
   ok(await p.locator('[data-testid="rule-chat"]').count() === 1, "a rule has a conversation panel beside it");
-  await p.getByLabel("Rule template").selectOption({ label: "Max nights in a row" }); await p.getByLabel("Number").fill("3");
-  await p.getByRole("radio", { name: "Roles" }).check(); await p.locator('[data-testid="targets"]').getByLabel("PGY-1").check();
-  await p.getByText("Hard: must never be broken").click();
-  await save("Save as draft"); await go("/rules?q=interns+happy");
-  await p.locator("tbody tr", { hasText: "nights in a row" }).getByRole("link").first().click(); await p.waitForURL(/rules\//);
-  ok(!(await p.locator('[data-testid="review-panel"]').count()) && (await text()).includes("reviewed"), "choosing a template and saving clears the review flag, and records who reviewed it");
-  await submit(p.locator('[data-testid="publish-bar"]').getByRole("button", { name: "Publish" }));
-  ok((await p.locator('[data-testid="publish-bar"]').innerText()).includes("Published"), "... and it can then be published");
   await go("/rules/r_custom"); await submit(p.getByRole("button", { name: /Mark as reviewed/ }));
   ok((await text()).includes("stays a note only") && (await p.locator('[data-testid="publish-bar"]').innerText()).includes("note only"), "a free-text rule can be reviewed and kept as a note only");
   await go("/rules"); await p.locator("tbody tr", { hasText: "No more than 60 scheduled clinical hours" }).getByRole("link").first().click(); await p.waitForURL(/rules\//);
   ok(!(await p.getByRole("button", { name: "Delete" }).count()), "system rules cannot be deleted");
-  await signIn("Dr. Nguyen"); await go("/rules/new");
+  await signIn("Dr. Nguyen"); await describe("PGY-1s can't work more than 3 nights in a row"); await p.locator('[data-testid="proposed-rule"]').waitFor();
   ok(!(await p.getByRole("button", { name: "Save and publish" }).count()) && (await text()).includes("An administrator publishes it"), "a chief can draft rules but not publish them");
   await signIn("Pat Coordinator");
 

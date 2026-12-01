@@ -16,7 +16,7 @@ from collections import defaultdict
 from math import gcd
 import numpy as np
 from scipy import sparse
-from .problem import Problem, DAY, COVER_STAGES, clock
+from .problem import Problem, DAY, COVER_STAGES, clock, in_window
 from .model import Block
 from . import mip, validator
 
@@ -156,6 +156,8 @@ def greedy(P: Problem):
                 tier = back
             cands.append(((tier, (count[r.id] + 1) / max(r.shifts_max, 1), nights[r.id], rng.random()), r))
         for _, r in sorted(cands, key=lambda c: c[0]):
+            if not _pair_fits(P, r.id, s, load):
+                continue
             if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
                 assignment[r.id].append(s.key)
                 load[r.id].append(s); byday[r.id][s.day] = s
@@ -175,11 +177,28 @@ def greedy(P: Problem):
                 continue
             if P.is_night(s) and nights[r.id] >= P.R(r).max_nights:
                 continue
+            if not _pair_fits(P, r.id, s, load):
+                continue
             if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
                 assignment[r.id].append(s.key)
                 load[r.id].append(s); byday[r.id][s.day] = s
                 count[r.id] += 1; nights[r.id] += P.is_night(s); filled[s.key] += 1
     return assignment
+
+
+def _pair_fits(P: Problem, rid, s, load):
+    """Can rid take shift s without breaking a hard two-person rule, given what is placed so far?"""
+    for q in P.pairs:
+        if not q["hard"]:
+            continue
+        if q["a"] == rid and in_window(q, s.day):
+            other = [t for t in load[q["b"]] if not t.hist]
+            if q["together"] != any(P.overlap(s, t) for t in other):
+                return False
+        elif q["b"] == rid and not q["together"]:
+            if any(P.overlap(s, t) for t in load[q["a"]] if not t.hist and in_window(q, t.day)):
+                return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +223,23 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
     def feas(rid, bd):
         return not validator.check_resident(P, P.by_id[rid], P.hist[rid] + list(bd.values()), check_min=False)
 
+    involves = defaultdict(list)
+    for q in P.pairs:
+        involves[q["a"]].append(q); involves[q["b"]].append(q)
+
+    def pairs_ok(changes):
+        """No hard two-person rule broken more than now, and the soft ones (all together) no worse."""
+        qs = {id(q): q for rid in changes for q in involves[rid]}.values()
+        soft_old = soft_new = 0
+        for q in qs:
+            old = P.pair_breaches(q, list(cur[q["a"]].values()), list(cur[q["b"]].values()))
+            new = P.pair_breaches(q, list(changes.get(q["a"], cur[q["a"]]).values()), list(changes.get(q["b"], cur[q["b"]]).values()))
+            if q["hard"] and new > old:
+                return False
+            if not q["hard"]:
+                soft_old += q["weight"] * old; soft_new += q["weight"] * new
+        return soft_new <= soft_old
+
     def with_(bd, d, s):
         nb = dict(bd)
         if s is None:
@@ -214,7 +250,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
 
     def better(a, na, b, nb):
         va, vb = vec(a, na), vec(b, nb)
-        if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb):
+        if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb) and pairs_ok({a: na, b: nb}):
             cur[a], cur[b], V[a], V[b] = na, nb, va, vb
             return True
         return False
@@ -269,7 +305,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
                     if c == b or t.key not in ok[c] or t.day in cur[c] or len(cur[c]) >= P.by_id[c].shifts_max:
                         continue
                     nc = with_(cur[c], t.day, t)
-                    if feas(c, nc):
+                    if feas(c, nc) and pairs_ok({b: nb, c: nc}):
                         cur[b], cur[c], V[b], V[c] = nb, nc, vec(b, nb), vec(c, nc)
                         return True
         return False
@@ -286,7 +322,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
                 for rid in rng.sample(ids, len(ids)):
                     if s.key in ok[rid] and s.day not in cur[rid] and len(cur[rid]) < P.by_id[rid].shifts_max:
                         nb = with_(cur[rid], s.day, s)
-                        if feas(rid, nb):
+                        if feas(rid, nb) and pairs_ok({rid: nb}):
                             cur[rid], V[rid] = nb, vec(rid, nb)
                             filled[s.key] += 1; moves += 1; improved = True
                             break
@@ -303,7 +339,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
                 if filled[s.key] >= s.cap or s.key not in ok[rid] or s.day in cur[rid]:
                     continue
                 nb = with_(cur[rid], s.day, s)
-                if feas(rid, nb):
+                if feas(rid, nb) and pairs_ok({rid: nb}):
                     cur[rid], V[rid] = nb, vec(rid, nb)
                     filled[s.key] += 1; moves += 1; improved = True
         for d in rng.sample(range(P.n_days), P.n_days):
@@ -318,7 +354,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
                         continue
                     na, nb = with_(cur[a], d, sb), with_(cur[b], d, sa)
                     va, vb = vec(a, na), vec(b, nb)
-                    if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb):
+                    if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb) and pairs_ok({a: na, b: nb}):
                         cur[a], cur[b], V[a], V[b] = na, nb, va, vb
                         moves += 1; improved = True
             for a in on:                                     # one resident hands a shift to another
@@ -330,7 +366,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
                         continue
                     na, nb = with_(cur[a], d, None), with_(cur[b], d, sa)
                     va, vb = vec(a, na), vec(b, nb)
-                    if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb):
+                    if tuple(map(sum, zip(va, vb))) < tuple(map(sum, zip(V[a], V[b]))) and feas(a, na) and feas(b, nb) and pairs_ok({a: na, b: nb}):
                         cur[a], cur[b], V[a], V[b] = na, nb, va, vb
                         moves += 1; improved = True
         if got:
@@ -357,6 +393,11 @@ def trim_extras(P: Problem, assignment):
             if filled[s.key] <= s.need:
                 break
             if len(A[rid]) > P.by_id[rid].shifts_min:
+                trial = dict(A); trial[rid] = [k for k in A[rid] if k != s.key]
+                if any(P.pair_breaches(q, [P.slots[k] for k in trial[q["a"]]], [P.slots[k] for k in trial[q["b"]]])
+                       > P.pair_breaches(q, [P.slots[k] for k in A[q["a"]]], [P.slots[k] for k in A[q["b"]]])
+                       for q in P.pairs if rid in (q["a"], q["b"])):
+                    continue                                 # a two-person rule needs this shift
                 A[rid].remove(s.key); filled[s.key] -= 1; dropped += 1
     return A, dropped
 
@@ -395,6 +436,8 @@ class Scheduler:
         return {rid: [b.keys[j] for j in np.nonzero(self.x[rid] > 0.5)[0]] for rid, b in self.blocks.items()}
 
     def total(self, stage, K=None):
+        if stage not in ("open shifts", "extra places used") and K is None and any(q["stage"] == stage for q in self.P.pairs):
+            return sum(self.blocks[rid].value(self.v[rid], stage) for rid in self.blocks) + self._pair_value(stage)
         if stage == "open shifts":
             return float(sum(max(0, s.need - self.filled[s.key]) for s in self.P.slot_list))
         if stage == "extra places used":
@@ -416,6 +459,7 @@ class Scheduler:
         dat, ind, ptr, rlo, rhi = [], [], [np.zeros(1, dtype=np.int64)], [], []
         nnz = 0
         cover, mine = defaultdict(list), defaultdict(float)
+        ub_of, free_of = {}, {}
         for rid in K:
             b = B[rid]; offs[rid] = off
             lb, ub = b.lb.copy(), b.ub.copy()
@@ -426,6 +470,7 @@ class Scheduler:
                 lb[:b.nx][fixed] = self.x[rid][fixed]; ub[:b.nx][fixed] = self.x[rid][fixed]
                 free = np.nonzero(~fixed)[0]
             xr = self.x[rid]
+            ub_of[rid], free_of[rid] = ub, set(int(q) for q in free)
             for jx in free:
                 key = b.keys[jx]
                 cover[key].append(off + jx); mine[key] += xr[jx]
@@ -450,6 +495,83 @@ class Scheduler:
             lbs.append(np.zeros(2)); ubs.append(np.array([max(need, 0.0), float(s.cap - s.need)])); ints.append(np.array([True, True]))
             warm.append(np.array([open_now[-1], extra_now[-1]]))
             off += 2
+        # rules about two people: rows between residents both in K; against a resident outside K (or a column
+        # fixed by the day window) they become bounds or plain terms
+        pair_terms = defaultdict(lambda: ([], []))
+        Kset = set(K)
+
+        def cells(rid):
+            """[(slot, column or None, value)] for rid: every shift column when in K, else only what they work."""
+            if rid in Kset:
+                b = B[rid]
+                return [(P.slots[b.keys[jx]], offs[rid] + jx if jx in free_of[rid] else None, float(self.x[rid][jx])) for jx in range(b.nx)]
+            b = B[rid]
+            return [(P.slots[b.keys[jx]], None, 1.0) for jx in np.nonzero(self.x[rid] > 0.5)[0]]
+
+        def bound0(col):
+            for rid in K:
+                if offs[rid] <= col < offs[rid] + B[rid].nx:
+                    ub_of[rid][col - offs[rid]] = 0.0
+
+        def aux(warm_value):
+            nonlocal off
+            lbs.append(np.zeros(1)); ubs.append(np.array([1e9])); ints.append(np.array([True])); warm.append(np.array([warm_value]))
+            off += 1
+            return off - 1
+
+        def row(cols, coefs, lo, hi):
+            nonlocal ei, ec
+            ei += cols; ec += coefs; ep.append(len(ei)); elo.append(lo); ehi.append(hi)
+
+        for q in P.pairs:
+            if q["a"] not in Kset and q["b"] not in Kset:
+                continue
+            ca = [c for c in cells(q["a"]) if in_window(q, c[0].day)]
+            cb = cells(q["b"])
+            w, st = float(q["weight"]), q["stage"]
+            if not q["together"]:                            # apart: no two of their shifts overlap
+                for sa, ka, va in ca:
+                    for sb, kb, vb in cb:
+                        if not P.overlap(sa, sb) or (ka is None and kb is None):
+                            continue
+                        if ka is not None and kb is not None:
+                            if q["hard"]:
+                                row([ka, kb], [1.0, 1.0], -np.inf, 1.0)
+                            else:
+                                z = aux(max(0.0, va + vb - 1)); row([z, ka, kb], [1.0, -1.0, -1.0], -1.0, np.inf)
+                                pair_terms[st][0].append(z); pair_terms[st][1].append(w)
+                        else:
+                            k, fixed = (ka, vb) if ka is not None else (kb, va)
+                            if fixed > 0.5:
+                                if q["hard"]:
+                                    bound0(k)
+                                else:
+                                    pair_terms[st][0].append(k); pair_terms[st][1].append(w)
+            else:                                            # together: each of A's shifts overlaps one of B's
+                for sa, ka, va in ca:
+                    near = [(kb, vb) for sb, kb, vb in cb if P.overlap(sa, sb)]
+                    if any(kb is None and vb > 0.5 for kb, vb in near):
+                        continue                             # B already there, and staying
+                    fb = [kb for kb, _ in near if kb is not None]
+                    have = sum(vb for kb, vb in near if kb is not None)
+                    if ka is None:
+                        if va < 0.5 or not fb:
+                            continue                         # A not on it; or nothing in this region can help
+                        if q["hard"]:
+                            row(fb, [1.0] * len(fb), 1.0, np.inf)
+                        else:
+                            z = aux(max(0.0, 1 - have)); row([z] + fb, [1.0] * (len(fb) + 1), 1.0, np.inf)
+                            pair_terms[st][0].append(z); pair_terms[st][1].append(w)
+                    elif q["hard"]:
+                        if fb:
+                            row([ka] + fb, [1.0] + [-1.0] * len(fb), -np.inf, 0.0)
+                        else:
+                            bound0(ka)
+                    elif fb:
+                        z = aux(max(0.0, va - have)); row([z, ka] + fb, [1.0, -1.0] + [1.0] * len(fb), 0.0, np.inf)
+                        pair_terms[st][0].append(z); pair_terms[st][1].append(w)
+                    else:
+                        pair_terms[st][0].append(ka); pair_terms[st][1].append(w)
         nv = off
         cost = np.zeros(nv)
 
@@ -462,6 +584,8 @@ class Scheduler:
             for rid in K:
                 i, c, _ = B[rid].goal[stage]
                 ii.append(i + offs[rid]); cc.append(c)
+            if stage in pair_terms:
+                ii.append(np.array(pair_terms[stage][0], dtype=np.int64)); cc.append(np.array(pair_terms[stage][1]))
             return np.concatenate(ii), np.concatenate(cc)
 
         before = [self._region_value(s, K, (open_now, extra_now)) for s in self.P.stages]
@@ -508,6 +632,15 @@ class Scheduler:
                 newx[rid], newv[rid] = xn, vn
         if not newx:
             return False, status
+        if P.pairs:
+            now = self.assignment()
+            then = dict(now); then.update({rid: [B[rid].keys[q] for q in np.nonzero(x > 0.5)[0]] for rid, x in newx.items()})
+            for q in P.pairs:
+                if q["hard"] and (q["a"] in newx or q["b"] in newx):
+                    breaches = lambda A: P.pair_breaches(q, [P.slots[k] for k in A[q["a"]]], [P.slots[k] for k in A[q["b"]]])   # noqa: E731
+                    if breaches(then) > breaches(now):
+                        self.stats["rejected: two-person rule"] += 1
+                        return False, status
         delta = defaultdict(float)
         for rid, xn in newx.items():
             for q in np.nonzero(xn != self.x[rid])[0]:
@@ -539,7 +672,15 @@ class Scheduler:
             return float(sum(cover_now[0]))
         if stage == "extra places used":
             return float(sum(cover_now[1]))
-        return sum(self.blocks[rid].value(self.v[rid], stage) for rid in K)
+        return sum(self.blocks[rid].value(self.v[rid], stage) for rid in K) + self._pair_value(stage)
+
+    def _pair_value(self, stage):
+        """Soft two-person rules in this stage, over the whole schedule as it stands (they reach across regions)."""
+        qs = [q for q in self.P.pairs if not q["hard"] and q["stage"] == stage]
+        if not qs:
+            return 0.0
+        A = self.assignment()
+        return float(sum(q["weight"] * self.P.pair_breaches(q, [self.P.slots[k] for k in A[q["a"]]], [self.P.slots[k] for k in A[q["b"]]]) for q in qs))
 
     def _night_days(self, rid):
         b = self.blocks[rid]
@@ -573,6 +714,15 @@ class Scheduler:
             rest = [rid for rid in ids if rid not in on and cnt[rid] > P.by_id[rid].shifts_min] or [rid for rid in ids if rid not in on]
             K = set(on) | set(rng.sample(rest, min(len(rest), max(0, m - len(on)))))
             return sorted(K), (None if w is None else range(max(0, s.day - w), min(n, s.day + w + 1)))
+        pq = [q for q in P.pairs if not q["hard"] and q["stage"] == stage]
+        if pq:                                           # soft two-person rules: the two people, and a few others
+            A = self.assignment()
+            bad = [q for q in pq if P.pair_breaches(q, [P.slots[k] for k in A[q["a"]]], [P.slots[k] for k in A[q["b"]]])]
+            if bad:
+                q = rng.choice(bad)
+                pool = [x for x in ids if x not in (q["a"], q["b"])]
+                m = [4, 10, 2][it % 3]
+                return sorted({q["a"], q["b"], *rng.sample(pool, min(len(pool), m))}), None
         hot = []
         for rid in ids:
             i, c, d = self.blocks[rid].goal[stage]

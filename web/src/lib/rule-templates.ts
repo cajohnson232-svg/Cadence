@@ -46,6 +46,10 @@ export function ruleText(template: string, params: Any, names: Record<string, st
   const look = (v: Any): Any => (Array.isArray(v) ? v.map(look) : typeof v === "string" ? names[v] ?? v : v);
   const general = describeGeneral(template, params ?? {}, names);
   if (general !== null) return general;
+  if (template === "work_with") {
+    const b = look(params.participant_id ?? "?");
+    return params.together ? `Only works when ${b} is also on (every shift overlaps one of ${b}'s)` : `Never on shift at the same time as ${b}`;
+  }
   if (template === "unavailable") {
     const parts: string[] = [];
     if (params.category_ids?.length) parts.push(params.category_ids.map(look).join("/") + " shifts");

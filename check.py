@@ -44,6 +44,9 @@ for s in P.slot_list:
 for r in P.residents:
     for v in validator.check_resident(P, r, validator.worked(P, r, A)):
         (out["short"] if "contract minimum" in v or "rule minimum" in v else out["violations"]).append({"resident": r.id, "name": r.name, "text": v})
+for v in validator.pair_violations(P, A):  # rules about two people: the breach is listed under the first person
+    r = next(r for r in P.residents if v.startswith(r.name + ":"))
+    out["violations"].append({"resident": r.id, "name": r.name, "text": v})
 
 B = None
 if a.backup and backup.lines(P):           # backup days: checked against the (edited) clinical schedule
@@ -71,8 +74,13 @@ if a.examples:
             if q["label"] == a.examples:
                 for day, what in validator.personal_detail(P, r, validator.worked(P, r, A), q):
                     ex.append({"resident": r.id, "name": r.name, "day": day, "text": what})
+    for q in P.pairs:
+        if q["label"] == a.examples:
+            for day, what in validator.pair_detail(P, q, A):
+                ex.append({"resident": q["a"], "name": P.by_id[q["a"]].name, "day": day, "text": what})
     out["examples"] = sorted(ex, key=lambda e: (e["day"], e["name"]))
-    out["covered"] = sorted({r.id for r in P.residents for q in r.prules if q["label"] == a.examples})
+    out["covered"] = sorted({r.id for r in P.residents for q in r.prules if q["label"] == a.examples}
+                            | {x for q in P.pairs if q["label"] == a.examples for x in (q["a"], q["b"])})
 if a.report:
     V, opens, short = validator.validate(P, A)
     V += [b["text"] for b in out["backup"]]

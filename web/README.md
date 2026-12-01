@@ -237,8 +237,25 @@ the browser's print dialog. The colours match the shift categories in the by-per
   "Cannot work" rules and the ACGME tightenings all apply together. A built-in goal with no rule for a person is off for
   them; made hard for a person, it may not be missed at all. A rule active for only part of the interval applies on those
   days only, except a hard rule on weekly hours or minimum rest and the built-in goals, which apply to the whole interval
-  (the compile step warns). Every rule that used to be "stored only" is now enforced except "Must / must not work with"
-  (the engine schedules each person separately) and per-role headcount.
+  (the compile step warns). Every rule that used to be "stored only" is now enforced except per-role headcount.
+
+**Describing a rule instead of picking a template (1 Dec 2026).** "Describe a new rule" (`/rules/new`) starts with a box:
+say the rule in your own words ("PGY-1s shouldn't work more than 2 Sunday nights a block"). Claude asks about anything
+unclear (who, how many, hard or soft and how important, dates) and then proposes an exact rule. The proposal is **read
+back in a sentence made from the rule itself** (`rule-words.ts`), not from the AI's wording, so what you confirm is what
+the engine enforces. **Try it on the latest schedule** compiles the interval with the rule added (counted, never
+enforced) and lists who it covers and what it would have caught. Save and publish, save as a draft, or open the full
+form ("Adjust the details"). Rules that no specific kind fits use two general building blocks the engine counts exactly:
+**count** (at most / at least n matching shifts, hours, weeks, weekends or days, per block, rolling window, week,
+weekend or day) and **sequence** (no matching shift within n days before/after another kind of shift, vacation,
+conference or time off). Without an AI key the keyword reader reads single sentences and says when it cannot.
+Existing rules need no translation: they keep working as they are. A free-text rule from before can be re-read in its
+conversation panel ("turn this into a rule the engine can count").
+
+**Two people (1 Dec 2026).** "Must / must not work with" is now enforced, hard or soft: *must not* means the two are
+never on shifts that overlap in time; *must* means every shift the first person works overlaps one of the second
+person's. Rules for several first people make one rule each. `tests/pair-rules-check.ts` publishes one of each, runs
+both solvers and checks every stored shift from clock times.
 
 **Editing a schedule by hand (1 Dec 2026).** "Edit by hand" on a finished schedule opens it in a grid like By person, with
 an Open row on top. Drag a shift to another person on the same day (onto someone's shift: the two swap), onto the Open row
@@ -416,7 +433,7 @@ Not checked:
 * More than one program per site, self-service sign-up for other programs, and payment.
 * A screen for reading the audit log; replacing a calendar link that has been shared by mistake; exporting or
   deleting one person's data.
-* Two kinds of rule are still "stored only": "Must / must not work with" and per-role headcount. The review page says so.
+* One kind of rule is still "stored only": per-role headcount. The review page says so.
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.
 * Backup and the clinical schedule are decided one after the other, not together, so a clinical schedule is never

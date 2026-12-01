@@ -824,7 +824,7 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
+      "solver": "enforced",
       "params": {
         "type": "object",
         "properties": {
@@ -842,8 +842,10 @@
         ],
         "additionalProperties": false
       },
-      "enforcedScopes": [],
-      "solverNote": "Stored only: the engine schedules each person separately and cannot pair people yet."
+      "enforcedScopes": [
+        "PARTICIPANT"
+      ],
+      "solverNote": "Enforced: 'not together' means the two people are never on shifts that overlap in time; 'together' means every shift the first person works overlaps a shift of the second person."
     },
     {
       "key": "required_headcount",

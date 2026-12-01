@@ -88,10 +88,11 @@ ordered goals), which are editable like any other rule.
 | Cannot work (by date, weekday, time window, shift type, site) | hard / soft | enforced when hard. Chief days and "no overnights at County Jan-Mar" are this template |
 | Forward rotation; balance days/evenings/nights; balance two areas | soft | enforced |
 | Days between runs of nights; max share of nights; one run of nights; no night before vacation; keep days off together | soft | enforced |
-| Max consecutive shifts; max shifts per week; max nights in a row; no night then day | hard / soft | stored only |
-| Weekends worked per interval | hard / soft | stored only |
-| Must / must not work with | hard / soft | stored only |
+| Max consecutive shifts; max shifts per week; max nights in a row; no night then day | hard / soft | enforced (1 Dec 2026) |
+| Weekends worked per interval | hard / soft | enforced (1 Dec 2026) |
+| Must / must not work with | hard / soft | enforced (1 Dec 2026): apart = never on overlapping shifts; together = every shift of the first overlaps one of the second's |
 | Required headcount per shift per role | hard / soft | stored only |
+| Count / sequence (general building blocks, made from a described rule) | hard / soft | enforced |
 | Custom (free text that could not be mapped) | - | never enforced; flagged for review |
 
 "Stored only" means the rule is saved, shown and compiled, and the compiled view marks it as not yet enforced.

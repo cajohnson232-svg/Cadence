@@ -66,6 +66,27 @@ The engine still shares no code and no database access with the web app: one JSO
 * `python -m tests.test_personal_rules`: personal rules hold in a full run, the admin's order is used, fixes are carried
   out, and check.py names a broken personal rule.
 
+### General building blocks and rules about two people (1 Dec 2026)
+
+A rule the admin describes in their own words is turned into one of these, so the engine can count it exactly:
+
+* **`count`** (a personal rule): at most / at least `n` of the shifts that match a filter (`match`: categories, sites,
+  shift refs, nights, weekdays, weekend, start-time window, length), counted as `shifts`, `hours`, or the periods that
+  have one (`periods_on`) or have none (`periods_off`); per the whole interval, any `days` days in a row, each week
+  (Mon-Sun), each weekend or each day. "No more than 2 Sunday nights", "at least one full weekend off", "at least 3 day
+  shifts at MHH" are all this. A hard minimum that cannot be met is reported as a shortfall ("n short of the rule
+  minimum ..."), like a contract minimum, never as an impossible schedule.
+* **`sequence`** (a personal rule): no shift matching `then` within `within` days after (or before) a shift matching
+  `first.match`, or an event: vacation, academic time, approved time off, a request off. "No evening or night the day
+  before conference" is this.
+* **`pairs`** (top level): `{a, b, together, hard, weight, stage, label, from_day?, to_day?}`. Apart (`together: false`):
+  A and B are never on shifts that overlap in time. Together: every shift A works (on the rule's days) overlaps a shift
+  B works. Hard ones are rows of each neighbourhood model (the other person's shifts held as they are, or solved with
+  them when both are in it) and are checked at every greedy step and polish move; soft ones are a goal in their own stage.
+  The validator counts them again from clock times (`validator.pair_violations`), and check.py lists a breach under A.
+* `python -m tests.test_pairs`: hand-made breaches are found; full runs with both solvers keep hard apart and together
+  rules, and the engine and the checker agree on the soft goal; check.py names the broken rule and gives examples.
+
 ## What the admin configuration contains
 
 Everything below is input. `tests/configs/*.json` are complete examples.

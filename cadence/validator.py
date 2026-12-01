@@ -194,7 +194,46 @@ def validate(P: Problem, assignment):
     for r in P.residents:
         for v in check_resident(P, r, worked(P, r, assignment)):
             (short if "contract minimum" in v or "rule minimum" in v else V).append(f"{r.name}: {v}")
+    V += pair_violations(P, assignment)
     return V, open_slots, short
+
+
+def pair_violations(P: Problem, assignment, only=None):
+    """Hard rules about two people, checked from scratch. `only`: just the rules that involve these residents."""
+    V = []
+    for q in P.pairs:
+        if not q["hard"] or (only is not None and q["a"] not in only and q["b"] not in only):
+            continue
+        n = P.pair_breaches(q, [P.slots[k] for k in assignment.get(q["a"], ())], [P.slots[k] for k in assignment.get(q["b"], ())])
+        if n:
+            V.append(f"{P.by_id[q['a']].name}: breaks '{q['label']}': {n} time(s)")
+    return V
+
+
+def pair_detail(P: Problem, q, assignment):
+    """Where two-person rule q is broken: [(day, text)], one per breach, for showing examples."""
+    from .problem import in_window
+    A = [P.slots[k] for k in assignment.get(q["a"], ()) if not P.slots[k].hist and in_window(q, P.slots[k].day)]
+    B = [P.slots[k] for k in assignment.get(q["b"], ()) if not P.slots[k].hist]
+    who = P.by_id[q["b"]].name
+    out = []
+    for a in sorted(A, key=lambda s: s.start):
+        hit = [b for b in B if P.overlap(a, b)]
+        if q["together"] and not hit:
+            out.append((a.day, f"{a.name} {P.label(a.cal)} without {who} on"))
+        if not q["together"]:
+            out += [(a.day, f"{a.name} {P.label(a.cal)} while {who} works {b.name}") for b in hit]
+    return out
+
+
+def pair_metrics(P: Problem, assignment):
+    """Soft rules about two people: breaches x weight, by stage."""
+    M = {}
+    for q in P.pairs:
+        if not q["hard"]:
+            n = P.pair_breaches(q, [P.slots[k] for k in assignment.get(q["a"], ())], [P.slots[k] for k in assignment.get(q["b"], ())])
+            M[q["stage"]] = M.get(q["stage"], 0) + q["weight"] * n
+    return M
 
 
 def _pod_pairs_for(P, r, _cache={}):
@@ -370,6 +409,8 @@ def soft_metrics(P: Problem, assignment):
         for k, v in soft_resident(P, r, worked(P, r, assignment), share).items():
             tot[k] = tot.get(k, 0) + v
     tot["extra places used"] = extra_places(P, assignment)
+    for k, v in pair_metrics(P, assignment).items():
+        tot[k] = tot.get(k, 0) + v
     return tot
 
 

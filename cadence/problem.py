@@ -160,7 +160,18 @@ class Problem:
         # goals in strict priority order: the fixed head, then the admin's order (built-in goals and the stages of
         # personal soft rules); anything not placed keeps its default position at the end
         order = [g for g in cfg.get("goal_order", []) if g not in HEAD_STAGES]
-        extra = sorted({q["stage"] for r in self.residents for q in r.prules if not q["hard"]} - set(order) - set(STAGES))
+        # rules about two people at once: A apart from B (never on shift at the same time), or A together with B
+        # (whenever A works, B is on a shift that overlaps it)
+        self.pairs = []
+        for q in cfg.get("pairs", []):
+            q = dict(q)
+            assert q["a"] in self.by_id and q["b"] in self.by_id and q["a"] != q["b"], f"pair rule: unknown people {q}"
+            q.setdefault("hard", True); q.setdefault("weight", 1); q.setdefault("stage", "personal rules")
+            q.setdefault("label", f"{'with' if q.get('together') else 'apart from'} {self.by_id[q['b']].name}")
+            q["together"] = bool(q.get("together"))
+            self.pairs.append(q)
+        extra = sorted(({q["stage"] for r in self.residents for q in r.prules if not q["hard"]}
+                        | {q["stage"] for q in self.pairs if not q["hard"]}) - set(order) - set(STAGES))
         self.stages = list(HEAD_STAGES) + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
         assert len(set(self.stages)) == len(self.stages), "goal_order repeats a goal"
         self.block_stages = [g for g in self.stages if g not in COVER_STAGES]
@@ -340,6 +351,20 @@ class Problem:
         if event == "academic":
             return {a.day for a in self.academic if self.attends(r, a)}
         raise ValueError(event)
+
+    @staticmethod
+    def overlap(a: Shift, b: Shift) -> bool:
+        return a.start < b.end and b.start < a.end
+
+    def pair_breaches(self, q: dict, mine_a, mine_b) -> int:
+        """How many times pair rule q is broken, given the shifts A and B work in this block (independent of the
+        exact model: plain loops over clock times). Apart: each pair of their shifts that overlap. Together: each
+        of A's shifts that no shift of B overlaps. Only A's shifts on the rule's days count."""
+        mine_a = [s for s in mine_a if not s.hist and in_window(q, s.day)]
+        mine_b = [s for s in mine_b if not s.hist]
+        if q["together"]:
+            return sum(1 for a in mine_a if not any(self.overlap(a, b) for b in mine_b))
+        return sum(1 for a in mine_a for b in mine_b if self.overlap(a, b))
 
     def pinned_off(self, r, s: Shift) -> bool:
         return any(f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref) for f in r.forbid)

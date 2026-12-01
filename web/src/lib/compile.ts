@@ -145,7 +145,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   });
   order.push([pairs.length ? prio(pairs) : 6, 20, "pod balance"], [REQUESTS_PRIORITY, 21, "requests off missed"]);
   const stageOf = new Map<number, string>();          // priority -> the stage of personal soft rules with that priority
-  const personalSoft = live.filter((r) => r.level === "SOFT" && PERSONAL[r.template]);
+  const personalSoft = live.filter((r) => r.level === "SOFT" && (PERSONAL[r.template] || r.template === "work_with"));
   for (const p0 of [...new Set(personalSoft.map((r) => r.priority ?? 99))].sort((a, b) => a - b)) {
     const these = personalSoft.filter((r) => (r.priority ?? 99) === p0);
     const name = these.length === 1 ? `P${p0}: ${ruleText(these[0].template, these[0].params, names)}`.slice(0, 90) : `Priority ${p0} rules (${these.length})`;
@@ -365,6 +365,23 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
 
   warn.push(...partial);
 
+  // ---------------- rules about two people: apart (never on shift at the same time) or together ----------------
+  const here = new Set(residents.map((x) => x.id));
+  const twoPerson: Any[] = [];
+  const pairRule = (r: Any, a: string, label: string, hard: boolean) => {
+    const b = r.params.participant_id, w = span(r);
+    if (!here.has(a) || !here.has(b) || a === b) return;
+    const q: Any = { a, b, together: !!r.params.together, hard, weight: r.weight ?? 1, label };
+    if (!hard) q.stage = stageOf.get(r.priority ?? 99);
+    if (w.from_day !== null) q.from_day = w.from_day;
+    if (w.to_day !== null) q.to_day = w.to_day;
+    twoPerson.push(q);
+  };
+  for (const r of live.filter((r) => r.template === "work_with" && r.scope === "PARTICIPANT"))
+    for (const a of r.ids) pairRule(r, a as string, `${pname(a as string)}: ${ruleText(r.template, r.params, names)}`.slice(0, 120), r.level === "HARD");
+  if (draft?.template === "work_with" && draft.scope === "PARTICIPANT")   // a rule being written: counted, never enforced
+    for (const a of draft.ids) pairRule({ ...draft, priority: 99, weight: 1 }, a as string, DRAFT_LABEL, false);
+
   // ---------------- academic time: the recurring series expanded to dated sessions ----------------
   const sessions = await academicSessions(pid, addDays(start, -7), end);
   const academic = sessions.map((s) => ({
@@ -430,6 +447,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     category_order: catList.map((c) => cat(c.id)), night_categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)),
     balance_groups: Object.fromEntries(catList.map((c) => [cat(c.id), c.balanceGroup || cat(c.id)])),
     pod_pairs: podPairs, rules: cfgRules, goal_order: goalOrder, shift_templates: templates, academic_time: academic, residents, history,
+    ...(twoPerson.length ? { pairs: twoPerson } : {}),
     ...(backup.length ? { backup } : {}),
   };
   return { interval: iv, config, compiledRules: compiled, warnings: warn, sessions };

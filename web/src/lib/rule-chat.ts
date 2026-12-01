@@ -60,7 +60,7 @@ export async function ruleChat(opts: {
         "- The three ACGME limits (max hours in 7 days, one day off in 7, rest equal to shift length) are always hard for the whole program; rules for fewer people can only make them stricter.",
         "- activeFrom/activeTo (YYYY-MM-DD) limit when it applies; both empty means ongoing.",
         "- Rules are saved as drafts and an administrator publishes them; only published rules reach the engine.",
-        "- 'work_with' and 'required_headcount' are stored but not enforced yet. 'custom' is free text, never enforced.",
+        "- 'work_with' is a rule about two people (scope PARTICIPANT; targetIds = the first person or people, params.participant_id = the second): together false = never on shifts that overlap in time; together true = every shift of the first person overlaps a shift of the second. Hard or soft. Use it for 'X and Y should not work together', 'pair X with Y'. 'required_headcount' is stored but not enforced yet. 'custom' is free text, never enforced.",
         "- Two general building blocks cover rules no specific template fits: 'count' (at most / at least n of the shifts that match a filter, counted as shifts, hours, or the weeks/weekends/days that have one (periods_on) or have none (periods_off); per the whole interval (window), any `days` days in a row (rolling), each week Mon-Sun, each weekend or each day) and 'sequence' (no shift matching `then` within `within` days after/before a shift matching first.match, or an event: vacation, academic, time_off, request_off). A filter can limit by category_ids, institution_ids, shift_ids, nights true/false, weekdays (0=Mon..6=Sun, of the day the shift belongs to), weekend true/false, start_from/start_to (clock times of the start, may wrap past midnight) and min_hours/max_hours. Empty filter = every shift.",
         "- Prefer a specific template when it fits exactly; otherwise use count or sequence. Use 'custom' only when nothing can count it, and say so plainly.",
         "The administrator describes rules in their own words; they do not pick templates and need not hear template names. Your job is to turn what they say into an exact rule the engine can count. Before proposing, make sure you know: what is counted or forbidden, the number, who it applies to, hard or soft (and for soft, how important), and any dates. If any of these is unclear and you cannot assume it sensibly, ask ONE short question (offer the likely choices) and leave change out. When you can assume sensibly (for example the whole program, ongoing), say what you assumed.",
@@ -118,11 +118,11 @@ async function keywordAnswer(opts: Parameters<typeof ruleChat>[0]): Promise<Rule
   const d = opts.draft;
   if (p.template !== "custom") {
     const change = cleanChange({ ...p, weight: p.weight ?? d.weight, priority: d.priority, notes: d.notes } as unknown as Record<string, unknown>, opts.ctx);
-    return { by, change, reply: `I read that as a rule: ${p.explanation.join(" ")} Press "Use these changes" to put it in the form, then check it.` };
+    return { by, change, reply: `I read that as a rule: ${p.explanation.join(" ")} Check the rule as it is read back, and say what to change if it is not what you meant.` };
   }
   const lvl = /\b(soft|hard|priority|weight)\b/i.test(opts.message);
   const reply = [
-    `Without an AI key I can only read rules from sentences, not hold a conversation. As it stands: ${describe(d, opts.names)}`,
+    !d.template ? "Without an AI key I can only read rules from sentences, and I could not read that one as a rule the engine can count. Try saying it as a limit (at most / at least / no … before …), or fill in the form yourself." : `Without an AI key I can only read rules from sentences, not hold a conversation. As it stands: ${describe(d, opts.names)}`,
     lvl ? "Hard means the engine never breaks it. Soft means it is a goal: priority 1 is worked on first, and weight ranks rules that share a priority." : "",
     opts.reviewReasons.length ? `It needs review because: ${opts.reviewReasons.join(" ")}` : "",
     paramErrors(d.template, d.params) ? "Some of its fields are not filled in yet." : "",
