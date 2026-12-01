@@ -887,6 +887,339 @@
       "enforcedScopes": []
     },
     {
+      "key": "count",
+      "group": "Build your own",
+      "label": "Count shifts (at most / at least)",
+      "sentence": "",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "Counts the shifts that match (or their hours, or the weeks, weekends or days that have one) and holds the number to at most or at least N, over the interval, any N days in a row, each week, each weekend or each day. A hard minimum that cannot be met shows as a shortfall, like a contract minimum.",
+      "params": {
+        "type": "object",
+        "$defs": {
+          "match": {
+            "type": "object",
+            "properties": {
+              "category_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "ShiftCategory"
+                },
+                "uniqueItems": true
+              },
+              "institution_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Institution"
+                },
+                "uniqueItems": true
+              },
+              "shift_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Shift"
+                },
+                "uniqueItems": true
+              },
+              "nights": {
+                "type": "boolean"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "weekend": {
+                "type": "boolean"
+              },
+              "start_from": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+              },
+              "start_to": {
+                "type": "string",
+                "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              },
+              "min_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              },
+              "max_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "properties": {
+          "match": {
+            "$ref": "#/$defs/match"
+          },
+          "op": {
+            "enum": [
+              "max",
+              "min"
+            ]
+          },
+          "n": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "unit": {
+            "enum": [
+              "shifts",
+              "hours",
+              "periods_on",
+              "periods_off"
+            ]
+          },
+          "per": {
+            "enum": [
+              "window",
+              "rolling",
+              "week",
+              "weekend",
+              "day"
+            ]
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 62
+          }
+        },
+        "required": [
+          "op",
+          "n"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "unit": {
+                  "enum": [
+                    "periods_on",
+                    "periods_off"
+                  ]
+                }
+              },
+              "required": [
+                "unit"
+              ]
+            },
+            "then": {
+              "properties": {
+                "per": {
+                  "enum": [
+                    "week",
+                    "weekend",
+                    "day"
+                  ]
+                }
+              },
+              "required": [
+                "per"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "per": {
+                  "const": "rolling"
+                }
+              },
+              "required": [
+                "per"
+              ]
+            },
+            "then": {
+              "required": [
+                "days"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "sequence",
+      "group": "Build your own",
+      "label": "No shift right after (or before) something",
+      "sentence": "",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "After (or before) a matching shift, or vacation, time off, a request off or academic time, no matching shift within the next (or previous) N days.",
+      "params": {
+        "type": "object",
+        "$defs": {
+          "match": {
+            "type": "object",
+            "properties": {
+              "category_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "ShiftCategory"
+                },
+                "uniqueItems": true
+              },
+              "institution_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Institution"
+                },
+                "uniqueItems": true
+              },
+              "shift_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Shift"
+                },
+                "uniqueItems": true
+              },
+              "nights": {
+                "type": "boolean"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "weekend": {
+                "type": "boolean"
+              },
+              "start_from": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+              },
+              "start_to": {
+                "type": "string",
+                "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              },
+              "min_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              },
+              "max_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "properties": {
+          "first": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "event": {
+                    "enum": [
+                      "vacation",
+                      "academic",
+                      "time_off",
+                      "request_off"
+                    ]
+                  }
+                },
+                "required": [
+                  "event"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "match": {
+                    "$ref": "#/$defs/match"
+                  }
+                },
+                "required": [
+                  "match"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "direction": {
+            "enum": [
+              "after",
+              "before"
+            ]
+          },
+          "within": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14
+          },
+          "then": {
+            "$ref": "#/$defs/match"
+          }
+        },
+        "required": [
+          "first",
+          "then",
+          "direction",
+          "within"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "custom",
       "group": "Other",
       "label": "Custom (needs manual review)",

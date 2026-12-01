@@ -13,6 +13,7 @@ import type { ChatTurn, RuleChange, RuleChatAnswer } from "@/lib/rule-chat";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { DOW, cn } from "@/lib/util";
+import { describeGeneral, type Match } from "@/lib/rule-words";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -26,13 +27,23 @@ const LABELS: Record<string, string> = {
   weekdays: "On these days of the week", start: "From this time of day", category_ids: "These shift types", institution_ids: "At these places",
   participant_id: "The other person", together: "They must be on shift together (untick for: must NOT be together)", shift_id: "Shift", role_id: "Role",
   count: "How many", text: "The restriction, in words",
+  match: "Which shifts count", op: "At most or at least", unit: "Count", per: "Over", first: "After or before what", direction: "Direction",
+  within: "Within this many days", then: "Shifts not allowed then",
 };
+const ENUMS: Record<string, Record<string, string>> = {
+  op: { max: "At most", min: "At least" },
+  unit: { shifts: "shifts", hours: "hours of shifts", periods_on: "weeks / weekends / days that have one", periods_off: "weeks / weekends / days that have none" },
+  per: { window: "the whole interval", rolling: "any N days in a row", week: "each week (Mon–Sun)", weekend: "each weekend", day: "each day" },
+  direction: { after: "after", before: "before" },
+};
+const EVENTS: Record<string, string> = { vacation: "vacation", academic: "academic time", time_off: "time off (vacation or required day off)", request_off: "a day requested off" };
 const SCOPE_WORD: Record<string, string> = { PROGRAM: "the whole program", INSTITUTION: "institutions", ROLE: "roles", PARTICIPANT: "participants" };
 
 type ChatFn = (ruleId: string | null, history: ChatTurn[], message: string, draft: RuleDraft) => Promise<RuleChatAnswer | { error: string }>;
-type Msg = ChatTurn & { change?: RuleChange | null; by?: string; applied?: boolean };
+type Msg = ChatTurn & { change?: RuleChange | null; by?: string; applied?: boolean; readBack?: string };
+type ExamplesFn = (draft: RuleDraft) => Promise<{ where: string; covered: number; examples: { name: string; text: string }[]; unmatched: number } | { error: string }>;
 
-export function RuleForm({ action, initial, refs, cancelHref, canPublish, published = false, goals = [], chat, chatHistory = [], ruleId = null, starters }: {
+export function RuleForm({ action, initial, refs, cancelHref, canPublish, published = false, goals = [], chat, chatHistory = [], ruleId = null, starters, examples }: {
   action: (prev: RuleFormState, fd: FormData) => Promise<RuleFormState>;
   initial: RuleDraft;
   refs: RuleRefs;
@@ -44,7 +55,10 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
   chatHistory?: Msg[];
   ruleId?: string | null;
   starters?: string[];
+  examples?: ExamplesFn;
 }) {
+  const [tried, setTried] = useState<Awaited<ReturnType<ExamplesFn>> | null>(null);
+  const [trying, setTrying] = useState(false);
   const [state, formAction, pending] = useActionState(action, {} as RuleFormState);
   const [d, setD] = useState<RuleDraft>(state.draft ?? initial);
   const [find, setFind] = useState("");
@@ -59,6 +73,8 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
     const nt = TEMPLATES.find((x) => x.key === key);
     const params: Record<string, Any> = {};
     if (nt) for (const [k, s] of Object.entries<Any>(nt.params.properties ?? {})) if (s.type === "boolean") params[k] = false;
+    if (key === "count") Object.assign(params, { op: "max", unit: "shifts", per: "window", match: {} });
+    if (key === "sequence") Object.assign(params, { first: { event: "vacation" }, direction: "after", within: 1, then: {} });
     const scope = nt && !nt.scopes.includes(d.scope) ? nt.scopes[0] : d.scope;
     set({
       template: key, params, scope, targetIds: scope === d.scope ? d.targetIds : [],
@@ -76,6 +92,11 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
   };
   const sentence = () => {
     if (!t) return "";
+    if (t.key === "count" || t.key === "sequence") {
+      const names: Record<string, string> = {};
+      for (const ref of ["ShiftCategory", "Institution", "Shift"] as const) for (const o of refs[ref]) names[o.value] = name(ref, o.value);
+      return describeGeneral(t.key, { op: "max", per: "window", unit: "shifts", direction: "after", within: 1, ...d.params, n: d.params.n ?? "…", first: d.params.first ?? { event: "vacation" } }, names) ?? "";
+    }
     if (t.key === "unavailable") {
       const p = d.params, parts: string[] = [];
       if (p.category_ids?.length) parts.push(p.category_ids.map((i: string) => name("ShiftCategory", i)).join("/") + " shifts");
@@ -103,6 +124,28 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
     const id = "p_" + k;
     const label = t.key === "unavailable" && k === "hours" ? "For this many hours" : LABELS[k] ?? k;
     const ref = s["x-ref"] ?? s.items?.["x-ref"];
+    if (s.$ref)
+      return <div key={k} className="sm:col-span-2"><Label>{label}</Label><MatchEditor value={v ?? {}} onChange={(m) => setParam(k, m)} refs={refs} /><Err k={`params.${k}`} /></div>;
+    if (s.oneOf) {                                         // after/before: an event, or shifts that match
+      const ev = v?.event ?? (v?.match ? "" : "vacation");
+      return (
+        <div key={k} className="sm:col-span-2"><Label htmlFor={id}>{label}</Label>
+          <Select id={id} value={v?.match ? "__shift" : ev} onChange={(e) => setParam(k, e.target.value === "__shift" ? { match: {} } : { event: e.target.value })}>
+            {Object.entries(EVENTS).map(([x, l]) => <option key={x} value={x}>{l}</option>)}<option value="__shift">a shift (choose which)</option>
+          </Select>
+          {v?.match && <div className="mt-2"><MatchEditor value={v.match} onChange={(m) => setParam(k, { match: m })} refs={refs} /></div>}
+          <Err k={`params.${k}`} /></div>
+      );
+    }
+    if (s.enum) {
+      return (
+        <div key={k}><Label htmlFor={id}>{label}</Label>
+          <Select id={id} value={v ?? s.enum[0]} onChange={(e) => setParam(k, e.target.value)}>
+            {s.enum.map((x: string) => <option key={x} value={x}>{ENUMS[k]?.[x] ?? x}</option>)}
+          </Select><Err k={`params.${k}`} /></div>
+      );
+    }
+    if (t.key === "count" && k === "days" && d.params.per !== "rolling") return null;
     if (s.type === "boolean")
       return <label key={k} className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={!!v} onChange={(e) => setParam(k, e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-brand)]" />{label}</label>;
     if (s.type === "array" && s.items?.type === "integer")
@@ -246,6 +289,19 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
               <div><span className="text-muted">Reads as: </span>{sentence()}</div>
               <div><span className="text-muted">For: </span>{who}<span className="text-muted"> · </span>{d.level === "HARD" ? "hard" : `soft, priority ${d.priority || "?"}, weight ${d.weight || "?"}`}<span className="text-muted"> · </span>{when}</div>
             </div>
+            {examples && ["count", "sequence", "max_shifts_per_week", "max_nights_in_a_row", "no_night_then_day", "weekends_per_interval", "max_shifts_per_interval",
+              "max_nights_per_interval", "max_night_runs", "max_days_in_a_row", "max_consecutive_shifts", "unavailable", "max_hours_rolling_week", "min_hours_off_between_shifts"].includes(t.key) && (
+              <div className="text-sm">
+                <button type="button" className="text-brand hover:underline" disabled={trying} onClick={async () => { setTrying(true); setTried(await examples(d)); setTrying(false); }} data-testid="try-rule">
+                  {trying ? "Checking…" : "Try it on the latest schedule"}</button>
+                {tried && ("error" in tried ? <p className="mt-1 text-amber-800">{tried.error}</p> : (
+                  <div className="mt-1 rounded-md bg-surface p-2" data-testid="rule-examples">
+                    On {tried.where}: covers {tried.covered} {tried.covered === 1 ? "person" : "people"}; would have caught {tried.examples.length || "nothing"}.
+                    {tried.examples.length > 0 && <ul className="mt-1 list-disc pl-5 text-xs">{tried.examples.map((e, i) => <li key={i}><b>{e.name}</b>: {e.text}</li>)}</ul>}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className={cn("rounded-md px-3 py-2 text-sm", t.solver === "enforced" && !d.needsReview && t.key !== "custom" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")} data-testid="engine-note">{engineNote}</div>
           </>
         )}
@@ -278,7 +334,7 @@ function RuleChat({ chat, ruleId, draft, initial, onApply, name, starters }: {
     const r = await chat(ruleId, history, message, draft);
     setBusy(false);
     if ("error" in r) { setError(r.error); return; }
-    setMsgs((m) => [...m, { role: "assistant", content: r.reply, change: r.change, by: r.fellBack ? `${r.by}, because ${r.fellBack}` : r.by }]);
+    setMsgs((m) => [...m, { role: "assistant", content: r.reply, change: r.change, readBack: r.readBack, by: r.fellBack ? `${r.by}, because ${r.fellBack}` : r.by }]);
   };
   const summary = (c: RuleChange) => {
     const t = TEMPLATES.find((x) => x.key === c.template);
@@ -307,7 +363,7 @@ function RuleChat({ chat, ruleId, draft, initial, onApply, name, starters }: {
             {m.change && (
               <div className="mt-2 rounded-md border border-brand/40 bg-surface p-2 text-xs">
                 <div className="mb-1 font-medium">Proposed change</div>
-                <div className="text-muted">{summary(m.change)}</div>
+                <div className="text-muted" data-testid="chat-read-back">{m.readBack ?? summary(m.change)}</div>
                 <button type="button" disabled={m.applied} onClick={() => { onApply(m.change!); setMsgs((all) => all.map((x, j) => (j === i ? { ...x, applied: true } : x))); }}
                   className="mt-1.5 rounded bg-brand px-2 py-1 font-medium text-white disabled:opacity-50">{m.applied ? "Put in the form" : "Use these changes"}</button>
               </div>
@@ -326,5 +382,49 @@ function RuleChat({ chat, ruleId, draft, initial, onApply, name, starters }: {
         </div>
       </div>
     </aside>
+  );
+}
+
+/** Which shifts a general rule counts or forbids. Everything left empty matches every shift. */
+function MatchEditor({ value, onChange, refs }: { value: Match; onChange: (m: Match) => void; refs: RuleRefs }) {
+  const m = value ?? {};
+  const set = (patch: Partial<Match>) => {
+    const next: Any = { ...m, ...patch };
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === "" || (Array.isArray(next[k]) && !next[k].length)) delete next[k];
+    onChange(next);
+  };
+  const toggle = (k: "category_ids" | "institution_ids" | "shift_ids", id: string, on: boolean) => set({ [k]: on ? [...(m[k] ?? []), id] : (m[k] ?? []).filter((x) => x !== id) });
+  const box = "flex items-center gap-1.5 rounded border border-line bg-white px-2 py-1 text-xs has-[:checked]:border-brand has-[:checked]:bg-brand-soft";
+  return (
+    <div className="space-y-2 rounded-md border border-line bg-surface p-3 text-sm" data-testid="match-editor">
+      <div className="flex flex-wrap items-center gap-1.5"><span className="w-28 text-xs text-muted">Shift types</span>
+        {refs.ShiftCategory.map((o) => <label key={o.value} className={box}><input type="checkbox" className="size-3.5" checked={(m.category_ids ?? []).includes(o.value)} onChange={(e) => toggle("category_ids", o.value, e.target.checked)} />{o.label}</label>)}
+        <Select value={m.nights === undefined ? "" : m.nights ? "yes" : "no"} onChange={(e) => set({ nights: e.target.value === "" ? undefined : e.target.value === "yes" })} className="h-7 w-auto text-xs" aria-label="Nights">
+          <option value="">nights or not</option><option value="yes">nights only</option><option value="no">no nights</option>
+        </Select>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5"><span className="w-28 text-xs text-muted">Places</span>
+        {refs.Institution.map((o) => <label key={o.value} className={box}><input type="checkbox" className="size-3.5" checked={(m.institution_ids ?? []).includes(o.value)} onChange={(e) => toggle("institution_ids", o.value, e.target.checked)} />{o.label.replace(/^.*? · /, "")}</label>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5"><span className="w-28 text-xs text-muted">Days</span>
+        {DOW.map((dn, i) => <label key={dn} className={box}><input type="checkbox" className="size-3.5" checked={(m.weekdays ?? []).includes(i)} onChange={(e) => set({ weekdays: e.target.checked ? [...(m.weekdays ?? []), i].sort() : (m.weekdays ?? []).filter((x) => x !== i) })} />{dn}</label>)}
+        <Select value={m.weekend === undefined ? "" : m.weekend ? "yes" : "no"} onChange={(e) => set({ weekend: e.target.value === "" ? undefined : e.target.value === "yes" })} className="h-7 w-auto text-xs" aria-label="Weekend">
+          <option value="">any day</option><option value="yes">weekends only</option><option value="no">weekdays only</option>
+        </Select>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5"><span className="w-28 text-xs text-muted">Starting between</span>
+        <Input type="time" value={m.start_from ?? ""} onChange={(e) => set({ start_from: e.target.value || undefined })} className="h-7 w-28 text-xs" aria-label="Starting from" />
+        <span className="text-xs">and</span>
+        <Input type="time" value={m.start_to ?? ""} onChange={(e) => set({ start_to: e.target.value || undefined })} className="h-7 w-28 text-xs" aria-label="Starting before" />
+        <span className="ml-3 text-xs text-muted">Length</span>
+        <Input type="number" min={0} step="any" placeholder="min h" value={m.min_hours ?? ""} onChange={(e) => set({ min_hours: e.target.value ? Number(e.target.value) : undefined })} className="h-7 w-20 text-xs" aria-label="At least hours" />
+        <Input type="number" min={0} step="any" placeholder="max h" value={m.max_hours ?? ""} onChange={(e) => set({ max_hours: e.target.value ? Number(e.target.value) : undefined })} className="h-7 w-20 text-xs" aria-label="At most hours" />
+      </div>
+      <details open={!!m.shift_ids?.length}><summary className="cursor-pointer text-xs text-brand">Particular shifts{m.shift_ids?.length ? ` (${m.shift_ids.length})` : ""}</summary>
+        <div className="mt-1 grid max-h-40 gap-x-3 overflow-y-auto sm:grid-cols-2">
+          {refs.Shift.map((o) => <label key={o.value} className="flex items-center gap-1.5 text-xs"><input type="checkbox" className="size-3.5" checked={(m.shift_ids ?? []).includes(o.value)} onChange={(e) => toggle("shift_ids", o.value, e.target.checked)} />{o.label}</label>)}
+        </div>
+      </details>
+    </div>
   );
 }

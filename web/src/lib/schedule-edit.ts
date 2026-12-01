@@ -40,7 +40,7 @@ export async function editorRows(sid: string): Promise<{ rows: EditRow[]; start:
 }
 
 /** Run the engine's independent checker on a schedule given as rows. `report` also returns the full stored report. */
-export async function checkRows(config: Any, rows: EditRow[], report = false): Promise<CheckResult & { report?: Any }> {
+export async function checkRows(config: Any, rows: EditRow[], report = false, examples?: string): Promise<CheckResult & { report?: Any; examples?: Any[]; covered?: string[] }> {
   const dir = mkdtempSync(join(tmpdir(), "cadence-check-"));
   try {
     const clinical = rows.filter((r) => !r.backup && r.participantId);
@@ -49,6 +49,7 @@ export async function checkRows(config: Any, rows: EditRow[], report = false): P
     writeFileSync(join(dir, "backup.json"), JSON.stringify(rows.filter((r) => r.backup && r.participantId).map((r) => ({ resident: r.participantId, day: r.day, ref: r.shiftId ?? r.name }))));
     const args = ["-u", "check.py", join(dir, "config.json"), "--schedule", join(dir, "schedule.json"), "--backup", join(dir, "backup.json"), "--result", join(dir, "out.json")];
     if (report) args.push("--report");
+    if (examples) args.push("--examples", examples);
     await new Promise<void>((ok, bad) => {
       const child = spawn(/*turbopackIgnore: true*/ python(), args, { cwd: engineDir(), stdio: ["ignore", "ignore", "pipe"] });
       let e = "";

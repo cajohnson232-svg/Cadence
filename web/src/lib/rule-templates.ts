@@ -3,6 +3,7 @@
 import Ajv2020 from "ajv/dist/2020";
 import lib from "./rule-templates.json";
 import { DOW } from "./util";
+import { describeGeneral } from "./rule-words";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -43,6 +44,8 @@ export function ruleText(template: string, params: Any, names: Record<string, st
   const t = TEMPLATE[template];
   if (!t) return template;
   const look = (v: Any): Any => (Array.isArray(v) ? v.map(look) : typeof v === "string" ? names[v] ?? v : v);
+  const general = describeGeneral(template, params ?? {}, names);
+  if (general !== null) return general;
   if (template === "unavailable") {
     const parts: string[] = [];
     if (params.category_ids?.length) parts.push(params.category_ids.map(look).join("/") + " shifts");

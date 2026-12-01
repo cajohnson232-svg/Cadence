@@ -44,8 +44,7 @@ export default async function RulesPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <PageHeader title="Rules" description="Every constraint and preference in one place, for the whole program or for chosen institutions, roles or people. Hard rules must never be broken; soft rules are goals the engine works through in priority order. New and changed rules are drafts until an administrator publishes them. Vacations, requests off and academic days become rules automatically for each interval (see an interval's Compiled rules tab).">
-        <Link href="/rules/assist" className={buttonVariants({ variant: "outline" })}>Describe in plain English</Link>
-        <Link href="/rules/new" className={buttonVariants()}>New rule</Link>
+        <Link href="/rules/new" className={buttonVariants()}>New rule: describe it</Link>
       </PageHeader>
       <Flash sp={sp} />
       {(review > 0 || drafts > 0) && (

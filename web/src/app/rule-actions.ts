@@ -8,10 +8,12 @@ import { db } from "@/lib/db";
 import { requireAdmin, type Session } from "@/lib/auth";
 import { friendlyDbError } from "@/lib/crud";
 import { cleanParams, interpreterContext, ruleRefs, softGoals, targetRows, validateDraft } from "@/lib/rules";
-import { paramErrors } from "@/lib/rule-templates";
+import { TEMPLATE, paramErrors, ruleText } from "@/lib/rule-templates";
 import { reviewReasons, type RuleDraft, type RuleFormState } from "@/lib/rule-types";
-import { ruleChat, type ChatTurn, type RuleChatAnswer } from "@/lib/rule-chat";
+import { ruleChat, type ChatTurn, type RuleChange, type RuleChatAnswer } from "@/lib/rule-chat";
 import { interpretWithFallback, type Proposal } from "@/lib/rule-interpreter";
+import { compileInterval, DRAFT_LABEL, PERSONAL_TEMPLATES } from "@/lib/compile";
+import { checkRows, editorRows } from "@/lib/schedule-edit";
 
 const back = (path: string, kind: "notice" | "error", text: string): never => redirect(`${path}?${kind}=${encodeURIComponent(text)}`);
 const audit = (s: Session, entityId: string, action: string, changes?: object) =>
@@ -128,9 +130,44 @@ export async function chatAboutRule(ruleId: string | null, history: ChatTurn[], 
     message: text, draft, ctx, names, goals, status: rule ? (rule.status === "PUBLISHED" ? "published" : "draft") : "new, not saved",
     reviewReasons: reviewReasons(draft, paramErrors(draft.template, cleanParams(draft.template, draft.params))),
   });
+  if (answer.change) answer.readBack = readBack(answer.change, names);
   if (ruleId) await db.aiMessage.createMany({ data: [
     { programId: s.programId, ruleId, role: "user", content: text, createdById: s.userId },
-    { programId: s.programId, ruleId, role: "assistant", content: answer.reply, data: { change: answer.change, by: answer.by } as object, createdById: s.userId },
+    { programId: s.programId, ruleId, role: "assistant", content: answer.reply, data: { change: answer.change, by: answer.by, readBack: answer.readBack } as object, createdById: s.userId },
   ] });
   return answer;
+}
+
+
+/** Where a rule being written would apply on a real schedule: the latest published schedule (or the latest finished
+ *  draft), checked against the rule as if it were in force. Nothing is saved. */
+export async function ruleExamples(draft: RuleDraft): Promise<{ where: string; covered: number; examples: { name: string; text: string }[]; unmatched: number } | { error: string }> {
+  const s = await requireAdmin();
+  const { errors, data, targetIds } = await validateDraft(draft, s.programId);
+  if (!data || Object.keys(errors).length) return { error: "Finish the rule first: " + Object.values(errors).join("; ") };
+  if (!PERSONAL_TEMPLATES.has(data.template)) return { error: "Examples are shown for rules that count shifts; this kind of rule is checked as a whole when a schedule is made." };
+  // a schedule the engine made (or one edited by hand from it), for the latest interval that has one: published first
+  const made = { interval: { programId: s.programId }, runStatus: "DONE" as const, source: { in: ["SOLVER" as const, "MANUAL" as const] } };
+  const latest = await db.schedule.findFirst({ where: made, orderBy: { interval: { startDate: "desc" } }, select: { intervalId: true } });
+  const sch = latest && (await db.schedule.findFirst({ where: { ...made, intervalId: latest.intervalId, status: "PUBLISHED" }, include: { interval: true } })
+    ?? await db.schedule.findFirst({ where: { ...made, intervalId: latest.intervalId }, orderBy: { finishedAt: "desc" }, include: { interval: true } }));
+  if (!sch) return { error: "There is no finished schedule to try it on yet." };
+  const compiled = await compileInterval(sch.intervalId, { extra: { ...data, targets: targetRows(data.scope, targetIds) } });
+  const { rows } = await editorRows(sch.id);
+  try {
+    const r = await checkRows(compiled.config, rows, false, DRAFT_LABEL);
+    return { where: `${sch.label ?? "Schedule"}, ${sch.interval.name}${sch.status === "PUBLISHED" ? " (published)" : ""}`, covered: (r.covered ?? []).length,
+      examples: (r.examples ?? []).slice(0, 40).map((e: { name: string; text: string }) => ({ name: e.name, text: e.text })), unmatched: r.unmatched };
+  } catch (e) {
+    return { error: `The check could not run: ${(e as Error).message}` };
+  }
+}
+
+/** The proposed rule in words, made from the rule itself (never from the AI's text), so a misreading shows. */
+function readBack(c: RuleChange, names: Record<string, string>): string {
+  const params = cleanParams(c.template, c.params);
+  if (paramErrors(c.template, params)) return `(incomplete) ${TEMPLATE[c.template]?.label ?? c.template}`;
+  const who = c.scope === "PROGRAM" ? "everyone" : c.targetIds.map((id) => names[id] ?? id).join(", ") || "nobody chosen yet";
+  const when = c.activeFrom || c.activeTo ? `from ${c.activeFrom || "the start"} to ${c.activeTo || "no end date"}` : "ongoing";
+  return `${ruleText(c.template, params, names)}. For ${who}. ${c.level === "HARD" ? "Hard: never broken" : `Soft: a goal, priority ${c.priority}, weight ${c.weight}`}. ${when.charAt(0).toUpperCase() + when.slice(1)}.`;
 }

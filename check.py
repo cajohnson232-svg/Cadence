@@ -21,6 +21,7 @@ ap.add_argument("--schedule", required=True)
 ap.add_argument("--backup")
 ap.add_argument("--report", action="store_true")
 ap.add_argument("--result")
+ap.add_argument("--examples", help="list where the personal rules with this label are broken (for a rule being written)")
 a = ap.parse_args()
 
 P = Problem.load(a.config)
@@ -63,6 +64,15 @@ if a.backup and backup.lines(P):           # backup days: checked against the (e
         out["backup"].append({"resident": rid, "text": v})
 
 out["goals"] = {k: v for k, v in validator.soft_metrics(P, A).items()}
+if a.examples:
+    ex = []
+    for r in P.residents:
+        for q in r.prules:
+            if q["label"] == a.examples:
+                for day, what in validator.personal_detail(P, r, validator.worked(P, r, A), q):
+                    ex.append({"resident": r.id, "name": r.name, "day": day, "text": what})
+    out["examples"] = sorted(ex, key=lambda e: (e["day"], e["name"]))
+    out["covered"] = sorted({r.id for r in P.residents for q in r.prules if q["label"] == a.examples})
 if a.report:
     V, opens, short = validator.validate(P, A)
     V += [b["text"] for b in out["backup"]]

@@ -9,7 +9,7 @@ import type { RuleDraft, RuleScope } from "./rule-types";
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 export type RuleChange = Pick<RuleDraft, "template" | "params" | "scope" | "targetIds" | "level" | "weight" | "priority" | "activeFrom" | "activeTo" | "notes">;
-export type RuleChatAnswer = { reply: string; change: RuleChange | null; by: string; fellBack?: string };
+export type RuleChatAnswer = { reply: string; change: RuleChange | null; by: string; fellBack?: string; readBack?: string };
 
 const SCOPES: RuleScope[] = ["PROGRAM", "INSTITUTION", "ROLE", "PARTICIPANT"];
 const date = (d: unknown) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : "");
@@ -61,11 +61,16 @@ export async function ruleChat(opts: {
         "- activeFrom/activeTo (YYYY-MM-DD) limit when it applies; both empty means ongoing.",
         "- Rules are saved as drafts and an administrator publishes them; only published rules reach the engine.",
         "- 'work_with' and 'required_headcount' are stored but not enforced yet. 'custom' is free text, never enforced.",
-        "Answer in plain, brief sentences, the way a colleague would. Ask a question back when the request is ambiguous.",
+        "- Two general building blocks cover rules no specific template fits: 'count' (at most / at least n of the shifts that match a filter, counted as shifts, hours, or the weeks/weekends/days that have one (periods_on) or have none (periods_off); per the whole interval (window), any `days` days in a row (rolling), each week Mon-Sun, each weekend or each day) and 'sequence' (no shift matching `then` within `within` days after/before a shift matching first.match, or an event: vacation, academic, time_off, request_off). A filter can limit by category_ids, institution_ids, shift_ids, nights true/false, weekdays (0=Mon..6=Sun, of the day the shift belongs to), weekend true/false, start_from/start_to (clock times of the start, may wrap past midnight) and min_hours/max_hours. Empty filter = every shift.",
+        "- Prefer a specific template when it fits exactly; otherwise use count or sequence. Use 'custom' only when nothing can count it, and say so plainly.",
+        "The administrator describes rules in their own words; they do not pick templates and need not hear template names. Your job is to turn what they say into an exact rule the engine can count. Before proposing, make sure you know: what is counted or forbidden, the number, who it applies to, hard or soft (and for soft, how important), and any dates. If any of these is unclear and you cannot assume it sensibly, ask ONE short question (offer the likely choices) and leave change out. When you can assume sensibly (for example the whole program, ongoing), say what you assumed.",
+        "Never claim a rule can be enforced if the templates cannot express it: say what you can enforce instead.",
+        "Answer in plain, brief sentences, the way a colleague would.",
         "If the administrator asks for a change, or your answer recommends one they agree with, set change to the WHOLE revised rule (every field), using only ids from the lists given. Otherwise leave change out.",
         "Never invent people, roles, places or shifts.",
       ].join("\n");
       const ctxText = `${contextBlock({ today: opts.ctx.today, roles: opts.ctx.roles, institutions: opts.ctx.institutions, categories: opts.ctx.categories, participants: opts.ctx.participants })}
+Shifts (id: name @ institution): ${(opts.ctx.shifts ?? []).map((x) => `${x.id}: ${x.name} @ ${x.institution}`).join("; ")}
 
 Templates:
 ${JSON.stringify(templates)}

@@ -14,6 +14,7 @@ export type InterpreterContext = {
   roles: Named[];
   institutions: (Named & { shortCode: string })[];
   categories: (Named & { isNight: boolean })[];
+  shifts?: (Named & { institution: string })[];   // for rules that name particular shifts
 };
 export type Proposal = {
   template: string;

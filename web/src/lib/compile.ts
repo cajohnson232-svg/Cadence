@@ -46,9 +46,17 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
   max_night_runs: (q) => ({ kind: "max_night_runs", n: q.n }), max_shifts_per_week: (q) => ({ kind: "max_shifts_per_week", n: q.n }),
   no_night_then_day: () => ({ kind: "no_night_then_day" }), max_nights_in_a_row: (q) => ({ kind: "max_nights_in_a_row", n: q.n }),
   weekends_per_interval: (q) => ({ kind: "weekends", min: q.min ?? 0, max: q.max }), unavailable: () => ({ kind: "unavailable" }),
+  count: (q) => ({ kind: "count", match: q.match ?? {}, op: q.op, n: q.n, unit: q.unit ?? "shifts", per: q.per ?? "window", ...(q.days ? { days: q.days } : {}) }),
+  sequence: (q) => ({ kind: "sequence", first: q.first, then: q.then ?? {}, direction: q.direction ?? "after", within: q.within ?? 1 }),
 };
+export const PERSONAL_TEMPLATES = new Set(Object.keys(PERSONAL));
+// the general rules: each one is its own rule, so they add up instead of the most specific one winning
+const GENERAL = ["count", "sequence"];
 
-export async function compileInterval(intervalId: string) {
+/** `extra`: a rule being written, compiled as if published (to show where it would apply); its personal rules are
+ *  labelled DRAFT_LABEL so the checker can find them. */
+export const DRAFT_LABEL = "__rule_being_written__";
+export async function compileInterval(intervalId: string, opts: { extra?: Any } = {}) {
   const warn: string[] = [];
   const compiled: Compiled[] = [];
   const iv = await db.interval.findUniqueOrThrow({ where: { id: intervalId } });
@@ -83,7 +91,8 @@ export async function compileInterval(intervalId: string) {
     where: { programId: pid, enabled: true, archivedAt: null, AND: [{ OR: [{ activeFrom: null }, { activeFrom: { lte: end } }] }, { OR: [{ activeTo: null }, { activeTo: { gte: start } }] }] },
     include: { targets: true },
     orderBy: [{ level: "asc" }, { priority: { sort: "asc", nulls: "last" } }, { id: "asc" }],
-  });
+  }) as Any[];
+  const draft = opts.extra ? { ...opts.extra, id: DRAFT_LABEL, ids: new Set((opts.extra.targets ?? []).map(targetId)) } : null;
   const target = (r: Any) => targetText(r, names);
   const span = (r: Any) => {
     const lo = r.activeFrom && r.activeFrom > start ? idx(r.activeFrom) : null, hi = r.activeTo && r.activeTo < end ? idx(r.activeTo) : null;
@@ -256,10 +265,21 @@ export async function compileInterval(intervalId: string) {
     // ---- the rules for this person: the most specifically set ones of each kind, as engine limits, goal settings and personal rules ----
     const limits: Any = {}, prules: Any[] = [], goals: Any = {};
     const add = (r: Any, hard: boolean) => {
-      const w = span(r), q: Any = { ...PERSONAL[r.template](r.params), hard, weight: r.weight ?? 1, label: ruleText(r.template, r.params, names).slice(0, 120) };
+      const w = span(r), q: Any = { ...PERSONAL[r.template](r.params), hard, weight: r.weight ?? 1, label: r.id === DRAFT_LABEL ? DRAFT_LABEL : ruleText(r.template, r.params, names).slice(0, 120) };
       if (!hard) q.stage = stageOf.get(r.priority ?? 99);
       if (w.from_day !== null) q.from_day = w.from_day;
       if (w.to_day !== null) q.to_day = w.to_day;
+      const engineMatch = (m: Any) => {               // ids -> the engine's names for categories and sites (shift ids are refs)
+        if (!m) return {};
+        const o: Any = {};
+        if (m.category_ids?.length) o.categories = m.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
+        if (m.institution_ids?.length) o.sites = m.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
+        if (m.shift_ids?.length) o.refs = m.shift_ids;
+        for (const k of ["nights", "weekdays", "weekend", "start_from", "start_to", "min_hours", "max_hours"]) if (m[k] !== undefined && m[k] !== null) o[k] = m[k];
+        return o;
+      };
+      if (q.kind === "count") q.match = engineMatch(q.match);
+      if (q.kind === "sequence") { q.then = engineMatch(q.then); if (q.first?.match) q.first = { match: engineMatch(q.first.match) }; }
       if (r.template === "unavailable") {
         const u = r.params;
         if (u.weekdays !== undefined && u.weekdays !== null) q.weekdays = u.weekdays;
@@ -289,6 +309,10 @@ export async function compileInterval(intervalId: string) {
     for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval"])
       for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
     for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
+    for (const r of rulesFor(p, sites, GENERAL, true)) add(r, r.level === "HARD");
+    if (draft && PERSONAL[draft.template] && (draft.scope === "PROGRAM" || (draft.scope === "PARTICIPANT" && draft.ids.has(p.id))
+      || (draft.scope === "ROLE" && draft.ids.has(p.roleId)) || (draft.scope === "INSTITUTION" && [...draft.ids].some((i) => sites.has(i as string)))))
+      add(draft, false);                              // a rule being written: counted (never enforced) to show where it applies
     // built-in goals: off when no rule asks for them; hard when the rule for this person is hard; its numbers from that rule
     for (const [tpl, stage] of ENGINE_GOALS) {
       const tier = rulesFor(p, sites, [tpl]);

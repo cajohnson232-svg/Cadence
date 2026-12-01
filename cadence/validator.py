@@ -397,3 +397,56 @@ def extra_places(P: Problem, assignment):
         for k in keys:
             filled[k] = filled.get(k, 0) + 1
     return sum(max(0, filled.get(s.key, 0) - s.need) for s in P.slot_list)
+
+
+def personal_detail(P: Problem, r: Resident, shifts, q):
+    """Where a schedule breaks one personal rule, for showing examples: [(day, what)], days of this block."""
+    k, out = q["kind"], []
+    lab = lambda d: P.label(d) if d >= 0 else "the previous interval"            # noqa: E731
+    if k == "count":
+        f, unit, op = q.get("match") or {}, q.get("unit", "shifts"), q.get("op", "max")
+        groups = P.count_groups(q)
+        if unit in ("shifts", "hours"):
+            hours = unit == "hours"
+            cap = q["n"]
+            for g in groups:
+                gs = set(g)
+                got = sum((s.dur / 60 if hours else 1) for s in shifts if s.day in gs and P.matches(f, s))
+                if (op == "max" and got > cap) or (op == "min" and got < cap):
+                    first, last = max(min(g), 0), min(max(g), P.n_days - 1)
+                    span = lab(first) if first == last else f"{lab(first)} to {lab(last)}"
+                    hit = [f"{s.name} {lab(s.day)}" for s in sorted(shifts, key=lambda s: s.start) if s.day in gs and P.matches(f, s)]
+                    what = f"{got:g} {'hour' if hours else 'shift'}{'' if got == 1 else 's'}"
+                    if op == "max":
+                        out.append((first, f"{what} ({', '.join(hit[:6])}{', …' if len(hit) > 6 else ''}); at most {cap:g}"
+                                           + ("" if q.get("per", "window") == "window" else f" {span}")))
+                    else:
+                        out.append((first, f"only {what} {span}; at least {cap:g}"))
+        else:
+            over, short = _count(P, shifts, q)
+            if over or short:
+                on = [g for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts)]
+                out.append((max(min(on[0]), 0) if on else 0, f"{len(on)} of {len(groups)} {q.get('per')}s with one ({'over' if over else 'short'} by {over or short:g})"))
+        return out
+    if k == "sequence":
+        fm, then = q.get("first") or {}, q.get("then") or {}
+        sign = 1 if q.get("direction", "after") == "after" else -1
+        within, win = int(q.get("within", 1)), (lambda d: in_window(q, d))
+        cur = [s for s in shifts if not s.hist]
+        if fm.get("event"):
+            for e in sorted(P.event_days(r, fm["event"])):
+                for j in range(1, within + 1):
+                    for b in cur:
+                        if b.day == e + sign * j and win(b.day) and P.matches(then, b):
+                            out.append((b.day, f"{b.name} {lab(b.day)}, {j} day(s) {'after' if sign > 0 else 'before'} {fm['event'].replace('_', ' ')} on {lab(e)}"))
+        else:
+            for a in shifts:
+                if not P.matches(fm["match"], a):
+                    continue
+                for j in range(1, within + 1):
+                    for b in shifts:
+                        if b.day == a.day + sign * j and not (a.hist and b.hist) and win(max(a.day, b.day)) and P.matches(then, b):
+                            out.append((max(a.day, b.day), f"{b.name} {lab(b.day)}, {j} day(s) {'after' if sign > 0 else 'before'} {a.name} {lab(a.day)}"))
+        return out
+    over, short = personal_over_short(P, r, shifts, q)
+    return [(0, f"{'over' if over else 'short'} by {over or short:g}")] if over or short else []

@@ -38,12 +38,29 @@ export function cleanParams(template: string, raw: Record<string, Any>): Record<
   const out: Record<string, Any> = {};
   for (const [k, schema] of Object.entries<Any>(props)) {
     const v = raw?.[k];
+    if (schema.$ref) { if (v && typeof v === "object") out[k] = cleanMatch(v); continue; }
+    if (schema.oneOf) {                                                   // sequence.first: an event, or a shift filter
+      if (v?.event) out[k] = { event: String(v.event) };
+      else if (v?.match && typeof v.match === "object") out[k] = { match: cleanMatch(v.match) };
+      continue;
+    }
     if (schema.type === "boolean") { out[k] = v === true || v === "true"; continue; }
     if (v === undefined || v === null || v === "") continue;
     if (schema.type === "array") { if (Array.isArray(v) && v.length) out[k] = schema.items?.type === "integer" ? v.map(Number).sort((a: number, b: number) => a - b) : v.map(String); continue; }
     out[k] = schema.type === "integer" || schema.type === "number" ? Number(v) : String(v);
   }
   return out;
+}
+
+/** A shift filter as the general rules use it: only known keys, nothing empty. */
+export function cleanMatch(m: Record<string, Any>): Record<string, Any> {
+  const o: Record<string, Any> = {};
+  for (const k of ["category_ids", "institution_ids", "shift_ids"]) if (Array.isArray(m[k]) && m[k].length) o[k] = [...new Set(m[k].map(String))];
+  if (Array.isArray(m.weekdays) && m.weekdays.length) o.weekdays = [...new Set(m.weekdays.map(Number))].sort();
+  for (const k of ["nights", "weekend"]) if (m[k] === true || m[k] === false) o[k] = m[k];
+  for (const k of ["start_from", "start_to"]) if (typeof m[k] === "string" && m[k]) o[k] = m[k];
+  for (const k of ["min_hours", "max_hours"]) if (m[k] !== undefined && m[k] !== null && m[k] !== "" && Number(m[k]) > 0) o[k] = Number(m[k]);
+  return o;
 }
 
 type TargetRow = { institutionId: string | null; roleId: string | null; participantId: string | null };
@@ -104,6 +121,15 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
     if (!ref || params[k] === undefined) continue;
     for (const id of Array.isArray(params[k]) ? params[k] : [params[k]]) if (!has(ref, id)) errors[`params.${k}`] = "That choice no longer exists";
   }
+  if (d.template === "count" || d.template === "sequence") {            // ids inside the shift filters
+    const filters = d.template === "count" ? [["params.match", params.match]] : [["params.then", params.then], ["params.first", params.first?.match]];
+    for (const [key, m] of filters as [string, Any][]) {
+      if (!m) continue;
+      for (const [k, ref] of [["category_ids", "ShiftCategory"], ["institution_ids", "Institution"], ["shift_ids", "Shift"]] as const)
+        if ((m[k] ?? []).some((id: string) => !has(ref, id))) errors[key] = "One of those shifts, types or places no longer exists";
+    }
+    if (d.template === "count" && params.unit !== "hours" && !Number.isInteger(Number(params.n))) errors["params.n"] = "A whole number";
+  }
   if (d.template === "work_with" && d.scope === "PARTICIPANT" && ids.includes(params.participant_id)) errors["params.participant_id"] = "Choose a different person";
   if (d.template === "balance_areas" && params.area_a && params.area_a === params.area_b) errors["params.area_b"] = "Choose two different areas";
   if (d.template === "weekends_per_interval" && params.max < params.min) errors["params.max"] = "Must be at least the minimum";
@@ -136,11 +162,13 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
 
 /** What the plain-English readers may know about the program: names and ids only. */
 export async function interpreterContext(programId: string) {
-  const [people, roles, inst, cats] = await Promise.all([
+  const [people, roles, inst, cats, shifts] = await Promise.all([
     db.participant.findMany({ where: { programId, archivedAt: null } }), db.role.findMany({ where: { programId, archivedAt: null } }),
     db.institution.findMany({ where: { programId, archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
+    db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
   ]);
   return {
+    shifts: shifts.map((x) => ({ id: x.id, name: x.name, institution: x.institution.shortCode })),
     today: new Date().toISOString().slice(0, 10),
     participants: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, lastName: p.lastName, roleId: p.roleId })),
     roles: roles.map((r) => ({ id: r.id, name: r.name })), institutions: inst.map((i) => ({ id: i.id, name: i.name, shortCode: i.shortCode })),
