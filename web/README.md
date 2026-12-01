@@ -277,9 +277,9 @@ every hard rule still holds; it is saved as "Run 3 (AI fix of Run 2)". If the pl
 schedule, the engine builds a new one around it and says so. Without an AI key, the keyword reader understands requests
 like "keep Adams off 1/12" or "give Kim the NM on Jan 15", or a goal to work on first.
 
-**Other restrictions**: type a sentence, get a proposed rule next to your original text with a note on how it
-was read, edit any field, then confirm. Nothing is saved before the confirm click; the original wording is kept
-on the rule; text that cannot be mapped is saved as a custom rule flagged for manual review.
+**Other restrictions** now lead to the same describe screen ("Describe a new rule"): a sentence becomes a proposed rule,
+read back from the rule itself, with the original wording kept on the rule. Nothing is saved before Save; text that
+cannot be counted is not guessed into a rule.
 
 **Resident page** (`/me`): own assignments, vacation, academic time, published shifts, requests with allowance
 used, a form to submit a request (within allowance, deadline and the open switch), and the private calendar link.
@@ -327,7 +327,7 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
-    node e2e/flows.cjs            # 69 checks in a real browser (Playwright): the input screens, and rules (several targets, hard/soft, drafts, publish, review, chiefs)
+    node e2e/flows.cjs            # 64 checks in a real browser (Playwright): the input screens, and rules (several targets, hard/soft, drafts, publish, review, describing a rule, chiefs)
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)
     npm run db:reset && npx tsx tests/engine-check.ts  # 46 checks on the engine runner, including optimize, no browser needed
@@ -339,6 +339,7 @@ Everything signs in through the real sign-in form.
     npx tsx tests/ai-check.ts                          # 22 checks on the Claude readers and conversations (rule, schedule, broken-rule explanation) against a stand-in API server (and the fallback)
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
+    npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 
     # a new hosted site, from first visit to start over (61 checks, about 2 minutes). Needs an EMPTY database:
@@ -360,8 +361,8 @@ leaving a second program untouched.
 `flows.cjs` covers: access by role; the hub tabs; allowance counted per day; resident submit, stop at the
 allowance, admin approve and turn off; overlapping assignments and intervals refused; end before start;
 end time across midnight; area must match institution; admin override; conflicts shown on lists; archive
-instead of delete and restore; rule form validation; plain-English flow including "nothing saved until
-confirmed", edit before confirm, and the custom fallback; system rules not deletable; approval setting.
+instead of delete and restore; rule form validation; describing a rule (read back with who and when, nothing saved
+until Save, edit before saving, words that cannot be counted not guessed); system rules not deletable; approval setting.
 
 `schedule.cjs` covers: the generate panel and its warnings; a run in progress, with a second one refused; cancel;
 the result opening by itself; the summary accounting for every shift; both grids showing each filled shift once;
