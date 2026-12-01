@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import html
 from collections import defaultdict
-from .problem import Problem, DAY, STAGES, clock
+from .problem import Problem, DAY, clock
 from . import validator
 
 COL = {0: "#fde68a", 1: "#fdba74", 2: "#f9a8d4", 3: "#a5b4fc"}
@@ -105,7 +105,7 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
     scale = {"day/evening/night balance": 10.0, "site split": 100.0}
     stage = {name: (first, last, status) for name, first, last, status in run["stages"]}
     goals = [{"name": g, "score": (float(sum(n for _, n in opens)) if g == "open shifts" else soft.get(g, 0) / scale.get(g, 1.0)),
-              "start": stage.get(g, (0, 0, ""))[0], "status": stage.get(g, (0, 0, "optimal"))[2]} for g in STAGES]
+              "start": stage.get(g, (0, 0, ""))[0], "status": stage.get(g, (0, 0, "optimal"))[2]} for g in P.stages]
     return {
         "version": 1, "name": P.name, "start_date": P.start_date.isoformat(), "n_days": P.n_days,
         "engine": {"backend": run["backend"], "strategy": run["strategy"], "seconds": round(run["seconds"], 1),

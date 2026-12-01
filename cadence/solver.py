@@ -16,8 +16,8 @@ from collections import defaultdict
 from math import gcd
 import numpy as np
 from scipy import sparse
-from .problem import Problem, DAY, STAGES, COVER_STAGES, clock
-from .model import BLOCK_STAGES, Block
+from .problem import Problem, DAY, COVER_STAGES, clock
+from .model import Block
 from . import mip, validator
 
 WEEK = 7 * DAY
@@ -121,7 +121,13 @@ def greedy(P: Problem):
     ok_static = {r.id: {s.key for s in P.slot_list if P.static_block_reason(r, s) is None} for r in R}
     assignment = {r.id: [] for r in R}
     rng = random.Random(1)
-    units = [s for s in P.slot_list for _ in range(s.need)]
+    taken = defaultdict(int)
+    for r in R:                                  # shifts a fix asked for go first, to the person they were asked for
+        for s in P.slot_list:
+            if P.pinned_on(r, s) and s.key in ok_static[r.id] and s.day not in byday[r.id]:
+                assignment[r.id].append(s.key); load[r.id].append(s); byday[r.id][s.day] = s
+                count[r.id] += 1; nights[r.id] += P.is_night(s); taken[s.key] += 1
+    units = [s for s in P.slot_list for _ in range(max(0, s.need - taken[s.key]))]
     units.sort(key=lambda s: (0 if P.is_night(s) else 1, s.day, -s.min_pgy, s.start))
     # each resident's fair number of nights: aim to work them as ONE run
     tot_cap = sum(r.shifts_max for r in R) or 1
@@ -134,12 +140,12 @@ def greedy(P: Problem):
             bd = byday[r.id]
             if s.key not in ok_static[r.id] or s.day in bd or count[r.id] >= r.shifts_max:
                 continue
-            if is_n and nights[r.id] >= P.rules.max_nights:
+            if is_n and nights[r.id] >= P.R(r).max_nights:
                 continue
             prev, nxt = bd.get(s.day - 1), bd.get(s.day + 1)
-            if prev and s.start - prev.end < P.rest_after(prev):
+            if prev and s.start - prev.end < P.rest_after(prev, r):
                 continue
-            if nxt and nxt.start - s.end < P.rest_after(s):
+            if nxt and nxt.start - s.end < P.rest_after(s, r):
                 continue
             back = int(bool(prev and P.cat_order[s.cat] < P.cat_order[prev.cat])
                        or bool(nxt and P.cat_order[nxt.cat] < P.cat_order[s.cat]))
@@ -167,7 +173,7 @@ def greedy(P: Problem):
                 break
             if filled[s.key] >= s.cap or s.key not in ok_static[r.id] or s.day in byday[r.id]:
                 continue
-            if P.is_night(s) and nights[r.id] >= P.rules.max_nights:
+            if P.is_night(s) and nights[r.id] >= P.R(r).max_nights:
                 continue
             if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
                 assignment[r.id].append(s.key)
@@ -193,7 +199,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
 
     def vec(rid, bd):
         m = validator.soft_resident(P, P.by_id[rid], P.hist[rid] + list(bd.values()), share)
-        return tuple(m[s] for s in BLOCK_STAGES)
+        return tuple(m[s] for s in P.block_stages)
 
     def feas(rid, bd):
         return not validator.check_resident(P, P.by_id[rid], P.hist[rid] + list(bd.values()), check_min=False)
@@ -367,8 +373,8 @@ class Scheduler:
         self.blocks = {r.id: Block(P, r, share) for r in P.residents}
         self.x, self.v = {}, {}
         self.filled = defaultdict(int)
-        g = gcd(100, P.rules.max_night_fraction_pct)
-        self.scale = {s: 1.0 for s in STAGES}
+        g = P.night_g
+        self.scale = {s: 1.0 for s in self.P.stages}
         self.scale["day/evening/night balance"] = 10.0
         self.scale["site split"] = 100.0
         self.scale["night share over limit"] = 6000.0 / g           # -> hours
@@ -458,19 +464,19 @@ class Scheduler:
                 ii.append(i + offs[rid]); cc.append(c)
             return np.concatenate(ii), np.concatenate(cc)
 
-        before = [self._region_value(s, K, (open_now, extra_now)) for s in STAGES]
+        before = [self._region_value(s, K, (open_now, extra_now)) for s in self.P.stages]
         for i in range(j):                                   # earlier goals may not get worse
-            ti, tc = terms(STAGES[i])
+            ti, tc = terms(self.P.stages[i])
             if len(ti):
                 ei += list(ti); ec += list(tc); ep.append(len(ei))
                 elo.append(-np.inf); ehi.append(before[i] + 1e-6)
-        ti, tc = terms(STAGES[j])
+        ti, tc = terms(self.P.stages[j])
         big = 1000.0 if blend else 1.0
-        np.add.at(cost, ti, tc * big / (self.scale[STAGES[j]] if blend else 1.0))
+        np.add.at(cost, ti, tc * big / (self.scale[self.P.stages[j]] if blend else 1.0))
         if blend:                                            # later goals as a tie-break only
-            for l in range(j + 1, len(STAGES)):
-                ti, tc = terms(STAGES[l])
-                np.add.at(cost, ti, tc / self.scale[STAGES[l]])
+            for l in range(j + 1, len(self.P.stages)):
+                ti, tc = terms(self.P.stages[l])
+                np.add.at(cost, ti, tc / self.scale[self.P.stages[l]])
         if not np.any(cost):
             return False, "nothing to do"
         A = sparse.csr_matrix((np.concatenate(dat + [np.array(ec, dtype=float)]),
@@ -515,11 +521,11 @@ class Scheduler:
         tot_after = {key: self.filled[key] + delta.get(key, 0.0) for key in cover}
         open_after = [max(0.0, P.slots[key].need - tot_after[key]) for key in cover]
         extra_after = [max(0.0, tot_after[key] - P.slots[key].need) for key in cover]
-        after = [self._region_value(s, K, (open_after, extra_after)) for s in STAGES]
-        lead_b = [round(before[i] / self.scale[STAGES[i]], 6) for i in range(j + 1)]
-        lead_a = [round(after[i] / self.scale[STAGES[i]], 6) for i in range(j + 1)]
-        tail_b = sum(before[i] / self.scale[STAGES[i]] for i in range(j + 1, len(STAGES)))
-        tail_a = sum(after[i] / self.scale[STAGES[i]] for i in range(j + 1, len(STAGES)))
+        after = [self._region_value(s, K, (open_after, extra_after)) for s in self.P.stages]
+        lead_b = [round(before[i] / self.scale[self.P.stages[i]], 6) for i in range(j + 1)]
+        lead_a = [round(after[i] / self.scale[self.P.stages[i]], 6) for i in range(j + 1)]
+        tail_b = sum(before[i] / self.scale[self.P.stages[i]] for i in range(j + 1, len(self.P.stages)))
+        tail_a = sum(after[i] / self.scale[self.P.stages[i]] for i in range(j + 1, len(self.P.stages)))
         if lead_a > lead_b or (lead_a == lead_b and tail_a >= tail_b - 1e-9):
             for rid in newx:                                 # no gain: undo
                 self.x[rid], self.v[rid] = oldx[rid], oldv[rid]
@@ -543,8 +549,8 @@ class Scheduler:
     def pick(self, j, it):
         P, rng, n = self.P, self.rng, self.P.n_days
         ids = [r.id for r in P.residents]
-        stage = STAGES[j]
-        if stage == STAGES[0]:
+        stage = self.P.stages[j]
+        if stage == self.P.stages[0]:
             opens = [s for s in P.slot_list if self.filled[s.key] < s.need]
             s = rng.choice(opens)
             m, w = [(16, 2), (10, 4), (22, 1), (6, 10), (12, 3)][it % 5]
@@ -617,18 +623,18 @@ class Scheduler:
                 raise ValueError(f"the schedule to start from breaks {len(V)} hard rule(s), e.g. {V[0]}")
             g = {r.id: list(initial.get(r.id, [])) for r in P.residents}
             self.load(g)
-            self.log(f"Starting from the given schedule: {int(self.total(STAGES[0]))} of {total_need} shifts open")
+            self.log(f"Starting from the given schedule: {int(self.total(self.P.stages[0]))} of {total_need} shifts open")
         else:
             self.progress("first schedule")
             g = greedy(P)
             self.load(g)
-            self.log(f"Greedy warm start: {int(self.total(STAGES[0]))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
+            self.log(f"Greedy warm start: {int(self.total(self.P.stages[0]))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
         if polish_seconds:
             tp = time.time()
-            self.progress("swaps", open=int(self.total(STAGES[0])))
+            self.progress("swaps", open=int(self.total(self.P.stages[0])))
             g, moves = polish(P, g, polish_seconds, seed=self.rng.randrange(10 ** 6))
             self.load(g)
-            self.log(f"Swap polish: {moves} improving moves, {int(self.total(STAGES[0]))} shifts open ({time.time() - tp:.0f}s)")
+            self.log(f"Swap polish: {moves} improving moves, {int(self.total(self.P.stages[0]))} shifts open ({time.time() - tp:.0f}s)")
         g, dropped = trim_extras(P, self.assignment())
         if dropped:
             self.load(g)
@@ -636,12 +642,12 @@ class Scheduler:
         bad = self.model_check()
         if bad:
             self.log(f"WARNING: warm-start schedule breaks {bad} model rows - model and validator disagree")
-        weight = {STAGES.index(k): w for k, w in (("open shifts", 4.0), ("contract shortfall", 2.0), ("backward rotations", 3.0))}
+        weight = {self.P.stages.index(k): w for k, w in (("open shifts", 4.0), ("contract shortfall", 2.0), ("backward rotations", 3.0))}
         ids, deadline = [r.id for r in P.residents], time.time() + seconds
         first, status = {}, {}
         for sweep in range(1, 9):
             progressed = False
-            for j, stage in enumerate(STAGES):
+            for j, stage in enumerate(self.P.stages):
                 ts, v0 = time.time(), self.total(stage)
                 first.setdefault(stage, v0)
                 if v0 <= 1e-9:
@@ -651,8 +657,8 @@ class Scheduler:
                 left = deadline - time.time()
                 if left < 1.0 or status[stage] == "optimal":
                     continue
-                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total(STAGES[0])))
-                todo = [l for l in range(j, len(STAGES)) if self.total(STAGES[l]) > 1e-9]
+                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total(self.P.stages[0])))
+                todo = [l for l in range(j, len(self.P.stages)) if self.total(self.P.stages[l]) > 1e-9]
                 budget = left * weight.get(j, 1.0) / sum(weight.get(l, 1.0) for l in todo)
                 if strategy == "full":
                     _, st = self.region(ids, None, j, max(budget, 1.0), blend=False)
@@ -680,7 +686,7 @@ class Scheduler:
             if strategy == "full" or not progressed or deadline - time.time() < 1.0:
                 break
         report = [(st, first.get(st, 0.0) / self.scale[st], self.total(st) / self.scale[st], status.get(st, "optimal"))
-                  for st in STAGES]
+                  for st in self.P.stages]
         return {"assignment": self.assignment(), "stages": report, "seconds": time.time() - t0,
                 "strategy": strategy, "backend": self.backend, "stats": dict(self.stats), "decisions": nx}
 

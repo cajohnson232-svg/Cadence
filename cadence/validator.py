@@ -8,7 +8,7 @@ times, so a modelling bug in the solver cannot hide here.
 """
 from __future__ import annotations
 from math import gcd
-from .problem import Problem, Resident, DAY, clock
+from .problem import Problem, Resident, DAY, WEEKEND_DAYS, GOAL_KINDS, clock, in_window
 
 WEEK = 7 * DAY
 
@@ -42,7 +42,7 @@ def past_broken_weeks(P: Problem, r: Resident):
 def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     """Hard-rule violations for one resident, given every shift they work
     (previous-block shifts included). Returns plain-English strings."""
-    V, R = [], P.rules
+    V, R = [], P.R(r)
     shifts = sorted(shifts, key=lambda s: s.start)
     cur = [s for s in shifts if not s.hist]
     sessions = [a for a in P.academic if a.day not in r.vacation and r.id not in a.excused
@@ -60,6 +60,8 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
             V.append(f"{tag}: scheduled on vacation")
         if s.cal in r.mandatory_off:
             V.append(f"{tag}: scheduled on a mandatory day off")
+        if any(f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref) for f in r.forbid):
+            V.append(f"{tag}: asked to keep this person off it")
         if r.chief_days and any(s.start < b and a < s.end for a, b in P.chief_windows):
             V.append(f"{tag}: overlaps chief time")
         for u in r.unavailable:                      # personal "cannot work" rules, checked from scratch
@@ -147,6 +149,21 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     if runs > R.max_night_runs:
         V.append(f"{runs} separate runs of nights (limit {R.max_night_runs})")
 
+    for q in r.require:                              # a fix asked for: this exact shift must be worked
+        if not any(s.day == q["day"] and s.ref == q["ref"] for s in cur):
+            V.append(f"not on the {q.get('name') or 'required'} shift on {P.label(q['day'])} that was asked for")
+    # goals made hard for this person, and their hard personal rules: re-counted from scratch
+    hard_goals = [g for g in GOAL_KINDS if P.goal_mode(r, g) == "hard"]
+    if hard_goals:
+        m = soft_resident(P, r, shifts, P.share(), raw=True)
+        for g in hard_goals:
+            if m.get(g):
+                V.append(f"breaks '{g}' (a hard rule for them): {m[g]:g}")
+    for q in r.prules:
+        if q["hard"]:
+            n = personal_breaches(P, r, shifts, q)
+            if n:
+                V.append(f"breaks '{q['label']}': {n:g} time(s)")
     if len(cur) > r.shifts_max:
         V.append(f"{len(cur)} shifts (contract maximum {r.shifts_max})")
     if check_min and len(cur) < r.shifts_min:
@@ -188,9 +205,9 @@ def _pod_pairs_for(P, r, _cache={}):
     return _cache[key]
 
 
-def soft_resident(P: Problem, r: Resident, shifts, share):
+def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     """Soft-goal scores for one resident, recomputed from scratch (lower is better)."""
-    R = P.rules
+    R = P.R(r)
     cur = [s for s in shifts if not s.hist]
     byday = {s.day: s for s in shifts}
     nights = {d for d, s in byday.items() if s.cat in P.night_cats}
@@ -208,7 +225,7 @@ def soft_resident(P: Problem, r: Resident, shifts, share):
         1 for d in starts if any(e in nights for e in range(d - R.min_gap_between_night_runs, d - 1)))
     M["nights into vacation"] = sum(1 for s in cur if s.end > (s.cal + 1) * DAY and s.cal + 1 in r.vacation)
     nm, tm = sum(s.dur for s in cur if s.cat in P.night_cats), sum(s.dur for s in cur)
-    g = gcd(100, R.max_night_fraction_pct)
+    g = P.night_g
     M["night share over limit"] = max(0, (100 * nm - R.max_night_fraction_pct * tm) // g)
     M["pod balance"] = 0
     for site, a, b in _pod_pairs_for(P, r):
@@ -224,7 +241,64 @@ def soft_resident(P: Problem, r: Resident, shifts, share):
     M["extra / over-long night runs"] = max(0, len(starts) - 1) + sum(
         1 for d in range(-(k - 1), P.n_days - k + 1) if all(e in nights for e in range(d, d + k)))
     M["requests off missed"] = sum(r.requests_off.get(s.cal, 0) for s in cur)   # by calendar date of the shift
+    for gk in GOAL_KINDS:                          # switched off, or made hard, for this person: not a soft score
+        if not raw and P.goal_mode(r, gk) != "soft":
+            M[gk] = 0
+    for st in P.block_stages:
+        M.setdefault(st, 0)
+    for q in r.prules:
+        if not q["hard"]:
+            M[q["stage"]] += q["weight"] * personal_breaches(P, r, shifts, q)
     return M
+
+
+def personal_breaches(P: Problem, r: Resident, shifts, q):
+    """How far a schedule breaks one personal rule, counted from scratch (hours over, for the weekly-hours rule)."""
+    shifts = sorted(shifts, key=lambda s: s.start)
+    cur = [s for s in shifts if not s.hist]
+    H, n = P.rules.history_days, P.n_days
+    win = lambda d: in_window(q, d)                                     # noqa: E731
+    days = {}
+    for s in shifts:
+        days.setdefault(s.day, []).append(s)
+    nights = {d for d, g in days.items() if any(s.cat in P.night_cats for s in g)}
+    k = q["kind"]
+    if k == "max_shifts":
+        return max(0, sum(1 for s in cur if win(s.day)) - q["n"])
+    if k == "max_nights":
+        return max(0, sum(1 for s in cur if win(s.day) and s.cat in P.night_cats) - q["n"])
+    if k == "max_night_runs":
+        return max(0, sum(1 for d in nights if 0 <= d and d - 1 not in nights and win(d)) - q["n"])
+    # a hard rule may not be held against what the previous interval already worked: there the cap is what was worked
+    cap = lambda c, window, on: max(c, sum(1 for e in window if e < 0 and e in on)) if q["hard"] else c   # noqa: E731
+    if k in ("max_days_in_a_row", "max_nights_in_a_row"):
+        L, on = q["n"], (set(days) if k == "max_days_in_a_row" else nights)
+        return sum(max(0, sum(e in on for e in range(w, w + L + 1)) - cap(L, range(w, w + L + 1), on))
+                   for w in range(-H, n - L) if w + L >= 0 and any(win(e) for e in range(w, w + L + 1) if e >= 0))
+    if k == "max_shifts_per_week":
+        return sum(max(0, sum(e in days for e in range(max(w, -H), w + 7)) - cap(q["n"], range(max(w, -H), w + 7), days))
+                   for w in range(-6, n) if any(0 <= e < n and win(e) for e in range(w, w + 7)))
+    if k == "no_night_then_day":
+        return sum(1 for d in range(-1, n - 1) if d + 1 >= 0 and win(d + 1) and d in nights
+                   and any(s.cat not in P.night_cats and not s.hist for s in days.get(d + 1, ())))
+    if k == "weekends":
+        worked = {d - (P.weekday(d) - 5) for d in days if 0 <= d < n and win(d) and P.weekday(d) in WEEKEND_DAYS
+                  and any(not s.hist for s in days[d])}
+        out = max(0, len(worked) - q["max"]) if q.get("max") is not None else 0
+        return out + (max(0, q["min"] - len(worked)) if q.get("min") else 0)
+    if k == "unavailable":
+        return sum(1 for s in cur if P._unavailable(q, s))
+    if k == "max_week_hours":
+        cap, out = int(round(q["hours"] * 60)), 0
+        for w in range(-6, n):
+            if any(0 <= e < n and win(e) for e in range(w, w + 7)):
+                lo, hi = w * DAY, (w + 7) * DAY
+                out += max(0, sum(max(0, min(s.end, hi) - max(s.start, lo)) for s in shifts) - cap)
+        return out / 60
+    if k == "min_rest_hours":
+        gap = int(round(q["hours"] * 60))
+        return sum(1 for a in shifts for b in cur if 1 <= b.day - a.day <= 3 and b.start - a.end < gap and win(b.day))
+    raise ValueError(f"unknown personal rule {k}")
 
 
 def soft_metrics(P: Problem, assignment):

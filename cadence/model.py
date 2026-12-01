@@ -12,10 +12,9 @@ from collections import defaultdict
 from math import gcd
 import numpy as np
 from scipy import sparse
-from .problem import Problem, Resident, DAY, STAGES, COVER_STAGES
+from .problem import Problem, Resident, DAY, STAGES, COVER_STAGES, WEEKEND_DAYS, in_window
 
 WEEK = 7 * DAY
-BLOCK_STAGES = [s for s in STAGES if s not in COVER_STAGES]     # the others live on the coverage rows
 
 
 class Block:
@@ -24,8 +23,9 @@ class Block:
         self.lb, self.ub, self.integ = [], [], []
         self.rows = []                      # (idx, coef, lo, hi)
         self.defs = []                      # helper variables: (var, kind, [(idx, coef, bound)])
-        self.terms = {s: ([], [], []) for s in BLOCK_STAGES}   # stage -> (idx, coef, day)
+        self.terms = {s: ([], [], []) for s in P.block_stages}   # stage -> (idx, coef, day)
         self.notes = []
+        self.P = P
         self._build(P, share)
         self._finalize()
 
@@ -69,12 +69,18 @@ class Block:
         return v
 
     def _goal(self, stage, var, coef=1, day=-99):
+        mode = self.P.goal_mode(self.r, stage)
+        if mode == "off":
+            return
+        if mode == "hard":              # a goal made a rule for this person: its count must be 0
+            self.ub[var] = 0
+            return
         i, c, d = self.terms[stage]
         i.append(var); c.append(coef); d.append(day)
 
     # ---- the model -------------------------------------------------------------
     def _build(self, P, share):
-        r, R, n, H = self.r, P.rules, P.n_days, P.rules.history_days
+        r, R, n, H = self.r, P.R(self.r), P.n_days, P.rules.history_days
         slots = [s for s in P.slot_list if P.static_block_reason(r, s) is None]
         hist = P.hist[r.id]
         x = {s.key: self._var(0, 1, True) for s in slots}
@@ -82,8 +88,12 @@ class Block:
         self.keys = [s.key for s in slots]
         self.xday = np.array([s.day for s in slots], dtype=np.int32)
         self.xnight = np.array([P.is_night(s) for s in slots], dtype=bool)
+        for s in slots:                               # a fix asked for: this person must work this shift
+            if P.pinned_on(r, s):
+                self.lb[x[s.key]] = 1
         for h in hist:
             x[h.key] = self._var(1, 1, True)          # previous block: already worked
+        fixed = {x[h.key] for h in hist}
         mine = slots + hist
         byday = defaultdict(list)
         for s in mine:
@@ -110,7 +120,7 @@ class Block:
 
         # rest after a shift >= its own length (carries across the block boundary)
         for a in mine:
-            need = P.rest_after(a)
+            need = P.rest_after(a, r)
             for d in (a.day + 1, a.day + 2, a.day + 3):
                 clash = [b for b in byday.get(d, ()) if b.start - a.end < need and not b.hist]
                 if clash:
@@ -236,7 +246,7 @@ class Block:
         for s in slots:                              # no overnight shift running into vacation
             if s.end > (s.cal + 1) * DAY and s.cal + 1 in r.vacation:
                 self._goal("nights into vacation", X(s), day=s.day)
-        g = gcd(100, R.max_night_fraction_pct)       # nights <= 45% of scheduled time
+        g = P.night_g                                # nights <= 45% of scheduled time
         ex = self._aux("min", 0, 100 * n * DAY, [(
             [(X(s), -((100 * s.dur if P.is_night(s) else 0) - R.max_night_fraction_pct * s.dur) // g) for s in slots], 0)])
         self._goal("night share over limit", ex)
@@ -266,6 +276,102 @@ class Block:
         for s in slots:                              # requests off are for calendar dates
             if s.cal in r.requests_off:
                 self._goal("requests off missed", X(s), r.requests_off[s.cal], day=s.day)
+
+        # ---------------- personal rules (hard: a row; soft: excess counted in the rule's own stage) ----------------
+        for q in r.prules:
+            win = lambda d, q=q: in_window(q, d)                                  # noqa: E731
+            cur_days = [d for d in range(n) if win(d)]
+
+            def limit(terms, cap, day=-99, q=q):
+                """sum(terms) <= cap: a row when hard, else the excess over cap is a goal."""
+                terms = self._merge(terms)
+                if not terms:
+                    return
+                if q["hard"]:                        # what the previous interval already worked is not held against it
+                    self._row(terms, hi=max(cap, sum(c for v, c in terms if v in fixed)))
+                else:
+                    top = sum(c for _, c in terms if c > 0)
+                    if top <= cap:
+                        return
+                    v = self._aux("min", 0, top - cap, [(neg(terms), -cap)])
+                    self._prule_goal(q, v, day)
+
+            def at_least(terms, low, day=-99, q=q):
+                if low <= 0:
+                    return
+                if q["hard"]:
+                    self._row(terms, lo=low)
+                else:
+                    self._prule_goal(q, self._aux("min", 0, low, [(terms, low)]), day)
+
+            k = q["kind"]
+            if k == "max_shifts":
+                limit([t for d in cur_days for t in work(d)], q["n"])
+            elif k == "max_nights":
+                limit([t for d in cur_days for t in night(d)], q["n"])
+            elif k == "max_night_runs":
+                limit([(v, 1) for d, v in start.items() if win(d)], q["n"])
+            elif k in ("max_days_in_a_row", "max_nights_in_a_row"):
+                L, f = q["n"], (work if k == "max_days_in_a_row" else night)
+                for w in range(-H, n - L):
+                    window = range(w, w + L + 1)
+                    if w + L >= 0 and any(win(e) for e in window if e >= 0) and all(f(e) for e in window):
+                        limit([t for e in window for t in f(e)], L, day=max(w, 0))
+            elif k == "max_shifts_per_week":
+                for w in range(-6, n):
+                    window = [e for e in range(w, w + 7) if e >= -H]
+                    if any(e >= 0 and e < n and win(e) for e in window):
+                        limit([t for e in window for t in work(e)], q["n"], day=max(w, 0))
+            elif k == "no_night_then_day":
+                for d in range(-1, n - 1):
+                    if win(d + 1) and d + 1 >= 0:
+                        later = [(X(s), 1) for s in byday.get(d + 1, ()) if not P.is_night(s)]
+                        if night(d) and later:
+                            limit(night(d) + later, 1, day=d + 1)
+            elif k == "weekends":
+                weeks = defaultdict(list)                       # Saturday's index -> that weekend's shifts
+                for d in cur_days:
+                    if P.weekday(d) in WEEKEND_DAYS:
+                        weeks[d - (P.weekday(d) - 5)].extend(work(d))
+                weeks = {w: t for w, t in weeks.items() if t}
+                if q.get("max") is not None:
+                    on = [self._aux("min", 0, 1, [([(v, -c)], 0) for v, c in t]) for t in weeks.values()]
+                    limit([(v, 1) for v in on], q["max"])
+                if q.get("min"):
+                    got = [self._aux("max", 0, 1, [(neg(t), 0)]) for t in weeks.values()]
+                    at_least([(v, 1) for v in got], q["min"])
+            elif k == "unavailable":
+                for s in slots:
+                    if P._unavailable(q, s):
+                        if q["hard"]:
+                            self.ub[X(s)] = 0
+                        else:
+                            self._prule_goal(q, X(s), s.day)
+            elif k == "max_week_hours":                  # soft: hours over the limit in the 7 days from each midnight
+                cap = int(round(q["hours"] * 60))
+                for w in range(-6, n):
+                    lo_, hi_ = w * DAY, (w + 7) * DAY
+                    if not any(0 <= e < n and win(e) for e in range(w, w + 7)):
+                        continue
+                    terms = [(X(s), max(0, min(s.end, hi_) - max(s.start, lo_))) for e in range(w - 1, w + 8) for s in byday.get(e, ())]
+                    terms = [(v, c) for v, c in terms if c]
+                    if sum(c for _, c in terms) > cap:
+                        v = self._aux("min", 0, 7 * DAY, [(neg(terms), -cap)])
+                        self._prule_goal(q, v, max(w, 0), scale=60)
+            elif k == "min_rest_hours":                  # soft: each pair of shifts closer than this
+                gap = int(round(q["hours"] * 60))
+                for a in mine:
+                    for d in (a.day + 1, a.day + 2, a.day + 3):
+                        for b in byday.get(d, ()):
+                            if b.hist or b.start - a.end >= gap or not win(b.day):
+                                continue
+                            v = self._aux("min", 0, 1, [([(X(a), -1), (X(b), -1)], -1)])
+                            self._prule_goal(q, v, b.day)
+
+    def _prule_goal(self, q, var, day=-99, scale=1):
+        """A personal soft rule's breach: weight x amount, in that rule's stage (hard ones never get here)."""
+        i, c, d = self.terms[q["stage"]]
+        i.append(var); c.append(q["weight"] / scale); d.append(day)
 
     # ---- numeric form ------------------------------------------------------------
     def _finalize(self):

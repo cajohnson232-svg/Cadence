@@ -10,8 +10,8 @@ every phase so a caller can show what the engine is doing. Both are written to a
 renamed, so a reader never sees half a file.
 """
 import argparse, json, os, time
-from cadence.problem import Problem, STAGES
-from cadence import solver, validator, report, backup
+from cadence.problem import Problem
+from cadence import solver, validator, report, backup, schedio
 
 ap = argparse.ArgumentParser()
 ap.add_argument("config")
@@ -48,21 +48,29 @@ progress("capacity check")
 errors, warnings = solver.precheck(P)
 for e in errors: print("PRE-CHECK IMPOSSIBLE:", e)
 for w in warnings: print("pre-check warning:", w)
+for r in P.residents:                 # a fix that asks for a shift nobody could give this person is dropped, with a note
+    keep = []
+    for q in r.require:
+        s_ = next((s for s in P.slot_list if s.day == q["day"] and s.ref == q["ref"]), None)
+        why = "that shift does not run that day" if s_ is None else P.static_block_reason(r, s_)
+        if why:
+            warnings.append(f"{r.name}: the {q.get('name') or 'requested'} shift on {P.label(q['day'])} asked for cannot be given ({why}).")
+        else:
+            keep.append(q)
+    r.require = keep
 initial = None
 if a.initial:
-    # match each stored shift to a shift of these inputs by day, shift id (when given), name and clock times,
-    # so two shifts that share a name and times (at two hospitals, say) can never be confused
-    slot = {(s.day, s.name, s.start, s.end): s.key for s in P.slot_list}
-    by_ref = {(s.day, s.ref, s.name, s.start, s.end): s.key for s in P.slot_list}
-    initial, missing = {r.id: [] for r in P.residents}, 0
-    for e in json.load(open(a.initial)):
-        k = by_ref.get((e["day"], str(e["ref"]), e["name"], e["start"], e["end"])) if e.get("ref") else slot.get((e["day"], e["name"], e["start"], e["end"]))
-        if k is None or e["resident"] not in initial:
-            missing += 1
-        else:
-            initial[e["resident"]].append(k)
+    entries = json.load(open(a.initial))
+    initial, missing = schedio.match(P, entries)
     if missing:
         raise SystemExit(f"AssertionError: {missing} shift(s) of the schedule to optimize no longer match the inputs")
+    if any(r.forbid or r.require for r in P.residents):
+        initial = schedio.apply_pins(P, initial)
+        V0, _, _ = validator.validate(P, initial)
+        if V0:            # the fixes asked for cannot be made by editing the schedule alone: build a new one around them
+            print(f"The requested changes break {len(V0)} hard rule(s) in the old schedule (e.g. {V0[0]}); building a new schedule instead.")
+            warnings.append("The requested changes could not be made by editing the old schedule alone, so a new schedule was built around them.")
+            initial = None
 S = solver.Scheduler(P, backend=a.backend, progress=progress)
 res = S.run(strategy=a.strategy, seconds=a.seconds, polish_seconds=a.polish_seconds, initial=initial)
 A = res["assignment"]

@@ -9,7 +9,8 @@ negative values are the tail of the previous block ("history").
 """
 from __future__ import annotations
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from math import gcd
 from datetime import date, timedelta
 
 DAY = 1440
@@ -76,6 +77,11 @@ class Resident:
     only_refs: frozenset | None = None                  # if set, the only shift templates this person may work
     site_share: dict = field(default_factory=dict)     # site -> target % of this person's shifts (soft, see "site split")
     max_consecutive_days: int | None = None             # personal limit on days worked in a row (else the program's)
+    limits: dict = field(default_factory=dict)          # personal values of program Rules fields (see Problem.R)
+    goals: dict = field(default_factory=dict)           # built-in goal -> "off" | "soft" | "hard" for this person (missing = soft)
+    prules: list = field(default_factory=list)          # personal rules, hard or soft (see PERSONAL_KINDS)
+    forbid: list = field(default_factory=list)          # [{day, ref?}] shifts this person must not get (a fix asked for)
+    require: list = field(default_factory=list)         # [{day, ref}] shifts this person must get (a fix asked for)
 
 
 @dataclass
@@ -139,9 +145,31 @@ class Problem:
             site_share={k: int(v) for k, v in (r.get("site_share") or {}).items()},
             max_consecutive_days=int(r["max_consecutive_days"]) if r.get("max_consecutive_days") else None,
             unavailable=[dict(u, start_min=to_min(u["start"]) if u.get("start") is not None else None,
-                              dur_min=to_min(u.get("hours", 24))) for u in r.get("unavailable", [])])
+                              dur_min=to_min(u.get("hours", 24))) for u in r.get("unavailable", [])],
+            limits=_limits(r.get("limits") or {}), goals=dict(r.get("goals") or {}),
+            prules=[_prule(q) for q in r.get("rules", [])],
+            forbid=list(r.get("forbid", [])), require=list(r.get("require", [])))
             for r in cfg["residents"]]
         self.by_id = {r.id: r for r in self.residents}
+        self._R = {}
+        for r in self.residents:
+            for g, mode in r.goals.items():
+                assert g in GOAL_KINDS and mode in ("off", "soft", "hard"), f"{r.id}: unknown goal setting {g}={mode}"
+            for q in r.prules:
+                assert q["kind"] in PERSONAL_KINDS, f"{r.id}: unknown personal rule {q['kind']}"
+        # goals in strict priority order: the fixed head, then the admin's order (built-in goals and the stages of
+        # personal soft rules); anything not placed keeps its default position at the end
+        order = [g for g in cfg.get("goal_order", []) if g not in HEAD_STAGES]
+        extra = sorted({q["stage"] for r in self.residents for q in r.prules if not q["hard"]} - set(order) - set(STAGES))
+        self.stages = list(HEAD_STAGES) + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
+        assert len(set(self.stages)) == len(self.stages), "goal_order repeats a goal"
+        self.block_stages = [g for g in self.stages if g not in COVER_STAGES]
+        # one unit for every person's night share (a percentage of minutes): gcd of 100 and every limit in use
+        g = gcd(100, self.rules.max_night_fraction_pct)
+        for r in self.residents:
+            g = gcd(g, self.R(r).max_night_fraction_pct)
+        self.night_g = g
+        self._share = None
         for r in self.residents:
             assert self.max_run(r) is None or self.max_run(r) >= 1, f"{r.id}: max_consecutive_days must be at least 1"
 
@@ -218,15 +246,36 @@ class Problem:
     def label(self, d: int) -> str:
         return self.date(d).strftime("%a %m/%d")
 
+    def R(self, r) -> "Rules":
+        """The rules as they apply to this person: the program's, with their personal values on top."""
+        if r.id not in self._R:
+            self._R[r.id] = replace(self.rules, **r.limits) if r.limits else self.rules
+        return self._R[r.id]
+
+    def goal_mode(self, r, goal) -> str:
+        return r.goals.get(goal, "soft")
+
+    def share(self):
+        if self._share is None:
+            self._share = self.balance_share()
+        return self._share
+
     def max_run(self, r):
         """Most days in a row this person may work (None = no limit)."""
-        return r.max_consecutive_days or self.rules.max_consecutive_days or None
+        return r.max_consecutive_days or self.R(r).max_consecutive_days or None
 
     def is_night(self, s: Shift) -> bool:
         return s.cat in self.night_cats
 
-    def rest_after(self, s: Shift) -> int:
-        return max(int(-(-s.dur * self.rules.rest_ratio // 1)), self.rules.min_rest_minutes)
+    def rest_after(self, s: Shift, r=None) -> int:
+        R = self.R(r) if r is not None else self.rules
+        return max(int(-(-s.dur * R.rest_ratio // 1)), R.min_rest_minutes)
+
+    def pinned_off(self, r, s: Shift) -> bool:
+        return any(f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref) for f in r.forbid)
+
+    def pinned_on(self, r, s: Shift) -> bool:
+        return any(q["day"] == s.day and q["ref"] == s.ref for q in r.require)
 
     def attends(self, r: Resident, a: Academic) -> bool:
         if r.id in a.excused or a.day in r.vacation:
@@ -265,6 +314,8 @@ class Problem:
             return "vacation"
         if s.cal in r.mandatory_off:
             return "mandatory request off"
+        if self.pinned_off(r, s):
+            return "asked to keep off this shift"
         if r.chief_days and any(s.start < b and a < s.end for a, b in self.chief_windows):
             return "chief time"
         for u in r.unavailable:
@@ -293,3 +344,48 @@ STAGES = ["open shifts", "contract shortfall", "extra places used", "site split"
 # goals that live on the coverage rows rather than on one resident: places left open below a shift's minimum
 # headcount, and optional places used above it (kept to what the goals above need: reaching contract minimums)
 COVER_STAGES = ("open shifts", "extra places used")
+HEAD_STAGES = ("open shifts", "contract shortfall", "extra places used")
+# built-in goals that can be switched off, kept soft or made hard for one person
+GOAL_KINDS = ("backward rotations", "day/evening/night balance", "night runs too close", "nights into vacation",
+              "night share over limit", "isolated days off", "extra / over-long night runs")
+# personal rules: each is hard (a constraint) or soft (a goal in its own stage, counted `weight` times per breach),
+# and may apply only between from_day and to_day (days of the block; missing = no limit)
+PERSONAL_KINDS = {
+    "max_week_hours": "hours",          # clinical hours in the 7 days from each midnight (soft only: hard -> limits)
+    "min_rest_hours": "hours",          # hours off between two shifts (soft only: hard -> limits)
+    "max_days_in_a_row": "n",           # days worked in a row (soft only: hard -> max_consecutive_days)
+    "max_shifts": "n",                  # shifts in the window
+    "max_nights": "n",                  # night shifts in the window
+    "max_night_runs": "n",              # separate runs of nights starting in the window
+    "max_shifts_per_week": "n",         # shifts in any 7 days in a row
+    "no_night_then_day": None,          # a night, then a shift that is not a night the next day
+    "max_nights_in_a_row": "n",         # nights on consecutive days
+    "weekends": None,                   # min / max weekends worked (a weekend = a Saturday or Sunday shift)
+    "unavailable": None,                # soft "cannot work": the same matching as Resident.unavailable
+}
+WEEKEND_DAYS = (5, 6)
+
+
+def _limits(d: dict) -> dict:
+    out = dict(d)
+    if "max_week_hours" in out:
+        out["max_week_minutes"] = to_min(out.pop("max_week_hours"))
+    if "min_rest_hours" in out:
+        out["min_rest_minutes"] = to_min(out.pop("min_rest_hours"))
+    return out
+
+
+def _prule(q: dict) -> dict:
+    q = dict(q)
+    q.setdefault("hard", False)
+    q.setdefault("weight", 1)
+    q.setdefault("label", q["kind"])
+    q.setdefault("stage", "personal rules")
+    if q["kind"] == "unavailable":
+        q["start_min"] = to_min(q["start"]) if q.get("start") is not None else None
+        q["dur_min"] = to_min(q.get("hours", 24))
+    return q
+
+
+def in_window(q: dict, d: int) -> bool:
+    return (q.get("from_day") is None or d >= q["from_day"]) and (q.get("to_day") is None or d <= q["to_day"])

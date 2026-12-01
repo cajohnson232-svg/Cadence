@@ -9,7 +9,6 @@ every soft-goal score.
 import random
 import numpy as np
 from cadence.problem import Problem, STAGES
-from cadence.model import BLOCK_STAGES
 from cadence.generate import make_config
 from cadence.model import Block
 from cadence import validator
@@ -32,6 +31,29 @@ for cfg in configs.values():
     for i, r in enumerate(cfg["residents"]):
         if i % 3 == 0 and len(sites) >= 2 and not r.get("sites"):
             r["site_share"] = {sites[0]: 60 + 5 * (i % 4), sites[1]: 40 - 5 * (i % 4)}
+# personal rules of every kind, hard and soft, some only for part of the block; goals switched off or made hard
+# for some people; personal limits; and an admin goal order with personal-rule stages placed in it
+pc = make_config((8, 10, 12), 12, seed=31, late_nights=True)
+pc["goal_order"] = ["priority 2 rules", "day/evening/night balance", "backward rotations", "night share over limit"]
+KINDS = [("max_shifts", {"n": 9}), ("max_nights", {"n": 2}), ("max_night_runs", {"n": 1}), ("max_days_in_a_row", {"n": 3}),
+         ("max_nights_in_a_row", {"n": 2}), ("max_shifts_per_week", {"n": 4}), ("no_night_then_day", {}),
+         ("weekends", {"min": 2, "max": 2}), ("unavailable", {"weekdays": [2], "start": "06:00", "hours": 10}),
+         ("max_week_hours", {"hours": 40}), ("min_rest_hours", {"hours": 30})]
+GOALS = ["backward rotations", "day/evening/night balance", "night runs too close", "nights into vacation",
+         "night share over limit", "isolated days off", "extra / over-long night runs"]
+for i, r in enumerate(pc["residents"]):
+    kind, par = KINDS[i % len(KINDS)]
+    hard = i % 3 == 1 and kind not in ("max_week_hours", "min_rest_hours")
+    r["rules"] = [dict(par, kind=kind, hard=hard, weight=1 + i % 4, label=kind, stage=("priority 2 rules" if i % 2 else "late rules"),
+                       **({"from_day": 3, "to_day": 20} if i % 4 == 0 else {}))]
+    kind2, par2 = KINDS[(i * 7 + 3) % len(KINDS)]
+    r["rules"].append(dict(par2, kind=kind2, hard=False, weight=2, label=kind2, stage="priority 2 rules"))
+    if i % 5 == 0:
+        r["goals"] = {GOALS[i % len(GOALS)]: "hard", GOALS[(i + 3) % len(GOALS)]: "off"}
+    if i % 4 == 3:
+        r["limits"] = {"max_nights": 4, "max_week_hours": 50, "min_rest_hours": 12, "rest_ratio": 1.5, "max_night_fraction_pct": 40,
+                       "max_night_runs": 1, "min_gap_between_night_runs": 9, "balance_tolerance_shifts": 2}
+configs["personal rules, goal settings and limits"] = pc
 runs_seen = 0
 for name, cfg in configs.items():
     P = Problem(cfg)
@@ -70,7 +92,7 @@ for name, cfg in configs.items():
             if model_ok:
                 legal += 1
                 soft = validator.soft_resident(P, r, shifts, share)
-                for st in BLOCK_STAGES:
+                for st in P.block_stages:
                     assert abs(b.value(v, st) - soft[st]) < 1e-6, (name, r.name, st, b.value(v, st), soft[st])
             else:
                 illegal += 1
@@ -78,5 +100,8 @@ for name, cfg in configs.items():
     print(f"{name}: model and validator agree on {legal + illegal} random schedules "
           f"({legal} legal with identical soft scores, {illegal} illegal)")
 assert runs_seen, "no schedule exercised the days-in-a-row limit"
+P = Problem(pc)
+assert P.stages[:5] == ["open shifts", "contract shortfall", "extra places used", "priority 2 rules", "day/evening/night balance"], P.stages
+assert P.stages[-1] == "late rules", P.stages
 print(f"{runs_seen} of the illegal schedules break the days-in-a-row limit")
 print("MODEL AND VALIDATOR AGREE")
