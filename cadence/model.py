@@ -282,7 +282,7 @@ class Block:
             win = lambda d, q=q: in_window(q, d)                                  # noqa: E731
             cur_days = [d for d in range(n) if win(d)]
 
-            def limit(terms, cap, day=-99, q=q):
+            def limit(terms, cap, day=-99, q=q, scale=1):
                 """sum(terms) <= cap: a row when hard, else the excess over cap is a goal."""
                 terms = self._merge(terms)
                 if not terms:
@@ -294,15 +294,19 @@ class Block:
                     if top <= cap:
                         return
                     v = self._aux("min", 0, top - cap, [(neg(terms), -cap)])
-                    self._prule_goal(q, v, day)
+                    self._prule_goal(q, v, day, scale)
 
-            def at_least(terms, low, day=-99, q=q):
+            def at_least(terms, low, day=-99, q=q, scale=1):
+                """sum(terms) >= low. Never a row, even when hard: like the contract minimum, a shortfall goes in the
+                "contract shortfall" stage (so an impossible minimum never makes the whole schedule impossible) and the
+                checker reports it with the contract shortfalls. Soft: the shortfall is a goal in the rule's stage."""
                 if low <= 0:
                     return
+                v = self._aux("min", 0, low, [(self._merge(terms), low)])
                 if q["hard"]:
-                    self._row(terms, lo=low)
+                    self._goal("contract shortfall", v, 1 / scale, day)
                 else:
-                    self._prule_goal(q, self._aux("min", 0, low, [(terms, low)]), day)
+                    self._prule_goal(q, v, day, scale)
 
             k = q["kind"]
             if k == "max_shifts":
@@ -347,6 +351,52 @@ class Block:
                             self.ub[X(s)] = 0
                         else:
                             self._prule_goal(q, X(s), s.day)
+            elif k == "count":
+                f, unit, op = q.get("match") or {}, q.get("unit", "shifts"), q.get("op", "max")
+                hours = unit == "hours"
+                cap = int(round(q["n"] * 60)) if hours else int(q["n"])
+                groups = P.count_groups(q)
+
+                def matching(days, f=f, hours=hours):
+                    return [(X(s), s.dur if hours else 1) for e in days for s in byday.get(e, ()) if P.matches(f, s)]
+                if unit in ("shifts", "hours"):
+                    for g in groups:
+                        (limit if op == "max" else at_least)(matching(g), cap, day=max(g[0], 0), scale=60 if hours else 1)
+                else:                                    # periods: how many groups have (on) / lack (off) a matching shift
+                    G = len(groups)
+                    ts = [self._merge(matching(g)) for g in groups]
+                    lo_on = [self._aux("min", 0, 1, [([(v, -c)], 0) for v, c in t]) for t in ts if t]     # >= any shift in it
+                    hi_on = [self._aux("max", 0, 1, [(neg(t), 0)]) for t in ts if t]                     # <= its shift count
+                    want_on_max = (op == "max") == (unit == "periods_on")
+                    if want_on_max:     # at most n with a shift, or at least n without one: periods worked <= cap'
+                        limit([(v, 1) for v in lo_on], cap if unit == "periods_on" else G - cap)
+                    else:               # at least n with a shift, or at most n without one: periods worked >= low'
+                        at_least([(v, 1) for v in hi_on], cap if unit == "periods_on" else G - cap)
+            elif k == "sequence":
+                fm, then = q.get("first") or {}, q.get("then") or {}
+                after = q.get("direction", "after") == "after"
+                within = int(q.get("within", 1))
+                if fm.get("event"):                      # an event on fixed days: the shifts near them are simply out
+                    for e in sorted(P.event_days(r, fm["event"])):
+                        for j in range(1, within + 1):
+                            d = e + j if after else e - j
+                            if 0 <= d < n and win(d):
+                                for s in byday.get(d, ()):
+                                    if P.matches(then, s):
+                                        if q["hard"]:
+                                            self.ub[X(s)] = 0
+                                        else:
+                                            self._prule_goal(q, X(s), d)
+                else:                                    # a matching shift, then a matching shift within k days of it
+                    for a in mine:
+                        if not P.matches(fm["match"], a):
+                            continue
+                        for j in range(1, within + 1):
+                            d = a.day + j if after else a.day - j
+                            for b in byday.get(d, ()):
+                                if (a.hist and b.hist) or not win(max(a.day, b.day)) or not P.matches(then, b):
+                                    continue
+                                limit([(X(a), 1), (X(b), 1)], 1, day=max(a.day, b.day))
             elif k == "max_week_hours":                  # soft: hours over the limit in the 7 days from each midnight
                 cap = int(round(q["hours"] * 60))
                 for w in range(-6, n):

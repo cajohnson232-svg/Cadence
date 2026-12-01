@@ -24,6 +24,10 @@ R[2]["rules"] = [{"kind": "weekends", "max": 1, "hard": True, "label": "one week
 R[3]["rules"] = [{"kind": "unavailable", "weekdays": [0], "hard": False, "weight": 3, "stage": "priority 3 rules", "label": "rather not Mondays"}]
 R[4]["goals"] = {"backward rotations": "hard", "isolated days off": "off"}
 R[5]["limits"] = {"max_nights": 3, "max_week_hours": 48}
+# the general building blocks, hard: count (at most 1 weekend worked) and sequence (no day shift within 2 days after a night)
+R[8]["rules"] = [{"kind": "count", "match": {}, "unit": "periods_on", "op": "max", "n": 1, "per": "weekend", "hard": True, "label": "one weekend"}]
+R[9]["rules"] = [{"kind": "sequence", "first": {"match": {"nights": True}}, "direction": "after", "within": 2, "then": {"nights": False},
+                  "hard": True, "label": "no day shift within 2 days after a night"}]
 P = Problem(cfg)
 assert P.stages[3:6] == ["night share over limit", "priority 3 rules", "backward rotations"], P.stages
 
@@ -38,8 +42,13 @@ assert len(night(R[5]["id"])) <= 3
 week = [P.slots[k] for k in A[R[1]["id"]] if 7 <= P.slots[k].day <= 13]
 assert len(week) <= 3, week
 mondays = sum(1 for k in A[R[3]["id"]] if P.weekday(P.slots[k].day) == 0)
+weekends = {P.slots[k].day - (P.weekday(P.slots[k].day) - 5) for k in A[R[8]["id"]] if P.weekday(P.slots[k].day) >= 5}
+assert len(weekends) <= 1, weekends
+mine9 = sorted((P.slots[k] for k in A[R[9]["id"]]), key=lambda x: x.day)
+assert not any(P.is_night(a) and not P.is_night(b) and 1 <= b.day - a.day <= 2 for a in mine9 for b in mine9), "night then day"
 print(f"1. generated: no hard rule broken, {sum(n for _, n in opens)} open; {R[0]['name']} {len(night(R[0]['id']))} nights (max 2), "
-      f"{R[1]['name']} {len(week)} shifts in the light week (max 3), {R[3]['name']} {mondays} Monday(s) (soft)")
+      f"{R[1]['name']} {len(week)} shifts in the light week (max 3), {R[3]['name']} {mondays} Monday(s) (soft); "
+      f"count and sequence rules hold ({len(weekends)} weekend worked; no day shift within 2 days after a night)")
 goals = {name: last for name, _, last, _ in res["stages"]}
 assert goals["priority 3 rules"] == 3 * mondays
 

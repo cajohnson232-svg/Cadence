@@ -271,6 +271,76 @@ class Problem:
         R = self.R(r) if r is not None else self.rules
         return max(int(-(-s.dur * R.rest_ratio // 1)), R.min_rest_minutes)
 
+    def matches(self, f: dict, s: Shift) -> bool:
+        """Does shift s pass filter f (see _match)? The day is the day the shift belongs to (a night that starts after
+        midnight belongs to the evening before), so "Sunday nights" means nights that belong to a Sunday."""
+        if not f:
+            return True
+        if f.get("categories") and s.cat not in f["categories"]:
+            return False
+        if f.get("sites") and s.site not in f["sites"]:
+            return False
+        if f.get("refs") and s.ref not in f["refs"]:
+            return False
+        if f.get("nights") is not None and (s.cat in self.night_cats) != bool(f["nights"]):
+            return False
+        wd = self.weekday(s.day)
+        if f.get("weekdays") is not None and wd not in f["weekdays"]:
+            return False
+        if f.get("weekend") is not None and (wd in WEEKEND_DAYS) != bool(f["weekend"]):
+            return False
+        if f.get("days") is not None and s.day not in f["days"]:
+            return False
+        if "_from" in f:
+            t, a, b = (s.start - s.day * DAY) % DAY, f["_from"], f["_to"]
+            if not (a <= t < b if a < b else (t >= a or t < b)):
+                return False
+        if f.get("min_hours") and s.dur < f["min_hours"] * 60:
+            return False
+        if f.get("max_hours") and s.dur > f["max_hours"] * 60:
+            return False
+        return True
+
+    def count_groups(self, q: dict) -> list:
+        """The groups of days a count rule is held to, in order. per window: one group, the rule's days in this
+        interval; per rolling: every `days` consecutive days touching the rule's days (the previous interval's last
+        week included); per week (Monday to Sunday), weekend (Saturday and Sunday) or day: the rule's days in this
+        interval, grouped."""
+        n, H, per = self.n_days, self.rules.history_days, q.get("per", "window")
+        mine = [d for d in range(n) if in_window(q, d)]
+        if per == "window":
+            return [mine] if mine else []
+        if per == "rolling":
+            k = int(q["days"])
+            out = []
+            for w in range(max(-H, 1 - k), max(n - k, 1 - k) + 1):
+                g = [e for e in range(w, w + k) if e >= -H]
+                if any(0 <= e < n and in_window(q, e) for e in g):
+                    out.append(g)
+            return out
+        groups = {}
+        for d in mine:
+            wd = self.weekday(d)
+            if per == "week":
+                groups.setdefault(d - wd, []).append(d)
+            elif per == "weekend" and wd in WEEKEND_DAYS:
+                groups.setdefault(d - (wd - 5), []).append(d)
+            elif per == "day":
+                groups[d] = [d]
+        return [groups[k] for k in sorted(groups)]
+
+    def event_days(self, r, event: str) -> set:
+        """Days of this block (and the week before) on which this person has the event."""
+        if event == "vacation":
+            return set(r.vacation)
+        if event == "time_off":
+            return set(r.vacation) | set(r.mandatory_off)
+        if event == "request_off":
+            return set(r.requests_off)
+        if event == "academic":
+            return {a.day for a in self.academic if self.attends(r, a)}
+        raise ValueError(event)
+
     def pinned_off(self, r, s: Shift) -> bool:
         return any(f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref) for f in r.forbid)
 
@@ -362,7 +432,10 @@ PERSONAL_KINDS = {
     "max_nights_in_a_row": "n",         # nights on consecutive days
     "weekends": None,                   # min / max weekends worked (a weekend = a Saturday or Sunday shift)
     "unavailable": None,                # soft "cannot work": the same matching as Resident.unavailable
+    "count": None,                      # at most / at least n matching shifts (or hours, or periods), see Problem.count_groups
+    "sequence": None,                   # after (or before) a matching shift or an event, no matching shift within k days
 }
+EVENTS = ("vacation", "academic", "time_off", "request_off")
 WEEKEND_DAYS = (5, 6)
 
 
@@ -384,7 +457,32 @@ def _prule(q: dict) -> dict:
     if q["kind"] == "unavailable":
         q["start_min"] = to_min(q["start"]) if q.get("start") is not None else None
         q["dur_min"] = to_min(q.get("hours", 24))
+    for key in ("match", "then"):
+        if key in q:
+            q[key] = _match(q[key])
+    if q["kind"] == "sequence":
+        f = q.get("first") or {}
+        assert (f.get("event") in EVENTS) != bool(f.get("match") is not None), "sequence.first: an event or a match"
+        if f.get("match") is not None:
+            q["first"] = dict(f, match=_match(f["match"]))
+        assert q.get("direction", "after") in ("after", "before") and int(q.get("within", 1)) >= 1
+    if q["kind"] == "count":
+        assert q.get("op", "max") in ("max", "min") and q.get("per", "window") in ("window", "rolling", "week", "weekend", "day")
+        assert q.get("unit", "shifts") in ("shifts", "hours", "periods_on", "periods_off")
+        assert not (q.get("unit", "shifts").startswith("periods") and q.get("per", "window") in ("window", "rolling")), \
+            "count: periods are counted per week, weekend or day"
+        assert q.get("per") != "rolling" or int(q.get("days", 0)) >= 1, "count: a rolling span needs days"
     return q
+
+
+def _match(f) -> dict:
+    """A shift filter: whatever it leaves out matches everything. Times are clock times of the shift's start."""
+    f = dict(f or {})
+    if f.get("start_from") is not None or f.get("start_to") is not None:
+        f["_from"] = to_min(f.get("start_from") or "00:00") % DAY
+        f["_to"] = to_min(f.get("start_to") or "24:00")
+        f["_to"] = f["_to"] if f["_to"] == DAY else f["_to"] % DAY
+    return f
 
 
 def in_window(q: dict, d: int) -> bool:

@@ -161,9 +161,11 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                 V.append(f"breaks '{g}' (a hard rule for them): {m[g]:g}")
     for q in r.prules:
         if q["hard"]:
-            n = personal_breaches(P, r, shifts, q)
-            if n:
-                V.append(f"breaks '{q['label']}': {n:g} time(s)")
+            over, short = personal_over_short(P, r, shifts, q)
+            if over:
+                V.append(f"breaks '{q['label']}': {over:g} time(s)")
+            if short and check_min:
+                V.append(f"{short:g} short of the rule minimum '{q['label']}'")
     if len(cur) > r.shifts_max:
         V.append(f"{len(cur)} shifts (contract maximum {r.shifts_max})")
     if check_min and len(cur) < r.shifts_min:
@@ -191,7 +193,7 @@ def validate(P: Problem, assignment):
             open_slots.append((s, s.need - f))
     for r in P.residents:
         for v in check_resident(P, r, worked(P, r, assignment)):
-            (short if "contract minimum" in v else V).append(f"{r.name}: {v}")
+            (short if "contract minimum" in v or "rule minimum" in v else V).append(f"{r.name}: {v}")
     return V, open_slots, short
 
 
@@ -249,11 +251,62 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     for q in r.prules:
         if not q["hard"]:
             M[q["stage"]] += q["weight"] * personal_breaches(P, r, shifts, q)
+        else:                                 # a hard rule's minimum: counted with the contract shortfall
+            M["contract shortfall"] += personal_over_short(P, r, shifts, q)[1]
     return M
 
 
 def personal_breaches(P: Problem, r: Resident, shifts, q):
-    """How far a schedule breaks one personal rule, counted from scratch (hours over, for the weekly-hours rule)."""
+    """How far a schedule breaks one personal rule, counted from scratch (in hours, for rules counted in hours)."""
+    over, short = personal_over_short(P, r, shifts, q)
+    return over + short
+
+
+def personal_over_short(P: Problem, r: Resident, shifts, q):
+    """(over, short): how far over a maximum, and how far under a minimum, one personal rule is. A hard rule's
+    shortfall is reported like a contract shortfall (never a hard violation), since a minimum can be impossible."""
+    k = q["kind"]
+    if k == "weekends":
+        worked = _weekends_worked(P, shifts, q)
+        return (max(0, len(worked) - q["max"]) if q.get("max") is not None else 0,
+                max(0, q["min"] - len(worked)) if q.get("min") else 0)
+    if k == "count":
+        return _count(P, shifts, q)
+    return _over(P, r, shifts, q), 0
+
+
+def _weekends_worked(P, shifts, q):
+    n = P.n_days
+    return {s.day - (P.weekday(s.day) - 5) for s in shifts if not s.hist and 0 <= s.day < n and in_window(q, s.day)
+            and P.weekday(s.day) in WEEKEND_DAYS}
+
+
+def _count(P, shifts, q):
+    f, unit, op = q.get("match") or {}, q.get("unit", "shifts"), q.get("op", "max")
+    groups = P.count_groups(q)
+    if unit in ("shifts", "hours"):
+        hours = unit == "hours"
+        cap = int(round(q["n"] * 60)) if hours else int(q["n"])
+        size = (lambda s: s.dur) if hours else (lambda s: 1)               # noqa: E731
+        over = short = 0
+        for g in groups:
+            gs = set(g)
+            got = sum(size(s) for s in shifts if s.day in gs and P.matches(f, s))
+            if op == "max":
+                c = max(cap, sum(size(s) for s in shifts if s.hist and s.day in gs and P.matches(f, s))) if q["hard"] else cap
+                over += max(0, got - c)
+            else:
+                short += max(0, cap - got)
+        return (over / 60, short / 60) if hours else (over, short)
+    G, cap = len(groups), int(q["n"])
+    on = sum(1 for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts))
+    if unit == "periods_on":
+        return (max(0, on - cap), 0) if op == "max" else (0, max(0, cap - on))
+    # periods off: at most n off = at least G-n worked (a minimum); at least n off = at most G-n worked (a maximum)
+    return (0, max(0, (G - cap) - on)) if op == "max" else (max(0, on - max(0, G - cap)), 0)
+
+
+def _over(P: Problem, r: Resident, shifts, q):
     shifts = sorted(shifts, key=lambda s: s.start)
     cur = [s for s in shifts if not s.hist]
     H, n = P.rules.history_days, P.n_days
@@ -288,6 +341,15 @@ def personal_breaches(P: Problem, r: Resident, shifts, q):
         return out + (max(0, q["min"] - len(worked)) if q.get("min") else 0)
     if k == "unavailable":
         return sum(1 for s in cur if P._unavailable(q, s))
+    if k == "sequence":
+        fm, then = q.get("first") or {}, q.get("then") or {}
+        sign = 1 if q.get("direction", "after") == "after" else -1
+        within = int(q.get("within", 1))
+        if fm.get("event"):
+            return sum(1 for e in P.event_days(r, fm["event"]) for j in range(1, within + 1) for b in cur
+                       if b.day == e + sign * j and 0 <= b.day < n and win(b.day) and P.matches(then, b))
+        return sum(1 for a in shifts if P.matches(fm["match"], a) for j in range(1, within + 1) for b in shifts
+                   if b.day == a.day + sign * j and not (a.hist and b.hist) and win(max(a.day, b.day)) and P.matches(then, b))
     if k == "max_week_hours":
         cap, out = int(round(q["hours"] * 60)), 0
         for w in range(-6, n):

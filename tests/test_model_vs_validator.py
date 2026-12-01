@@ -38,7 +38,21 @@ pc["goal_order"] = ["priority 2 rules", "day/evening/night balance", "backward r
 KINDS = [("max_shifts", {"n": 9}), ("max_nights", {"n": 2}), ("max_night_runs", {"n": 1}), ("max_days_in_a_row", {"n": 3}),
          ("max_nights_in_a_row", {"n": 2}), ("max_shifts_per_week", {"n": 4}), ("no_night_then_day", {}),
          ("weekends", {"min": 2, "max": 2}), ("unavailable", {"weekdays": [2], "start": "06:00", "hours": 10}),
-         ("max_week_hours", {"hours": 40}), ("min_rest_hours", {"hours": 30})]
+         ("max_week_hours", {"hours": 40}), ("min_rest_hours", {"hours": 30}),
+         # the general building blocks: count (shifts, hours or periods; per window, rolling days, week, weekend, day)
+         # and sequence (after or before a matching shift or an event)
+         ("count", {"match": {"nights": True, "weekdays": [6]}, "op": "max", "n": 1}),
+         ("count", {"match": {"sites": ["MHH"], "categories": ["day"]}, "op": "min", "n": 3}),
+         ("count", {"match": {}, "unit": "hours", "op": "max", "n": 30, "per": "rolling", "days": 5}),
+         ("count", {"match": {"weekend": True}, "unit": "periods_off", "op": "min", "n": 1, "per": "weekend"}),
+         ("count", {"match": {}, "unit": "periods_on", "op": "max", "n": 2, "per": "week"}),
+         ("count", {"match": {"start_from": "18:00", "start_to": "03:00"}, "op": "max", "n": 1, "per": "week"}),
+         ("count", {"match": {"categories": ["evening"]}, "unit": "periods_off", "op": "max", "n": 3, "per": "day"}),
+         ("count", {"match": {"min_hours": 10}, "unit": "hours", "op": "min", "n": 20, "per": "week"}),
+         ("sequence", {"first": {"event": "academic"}, "direction": "before", "within": 1, "then": {"categories": ["evening", "night"]}}),
+         ("sequence", {"first": {"event": "vacation"}, "direction": "after", "within": 2, "then": {}}),
+         ("sequence", {"first": {"match": {"nights": True}}, "direction": "after", "within": 2, "then": {"categories": ["day"]}}),
+         ("sequence", {"first": {"match": {"categories": ["day"]}}, "direction": "before", "within": 1, "then": {"nights": True}})]
 GOALS = ["backward rotations", "day/evening/night balance", "night runs too close", "nights into vacation",
          "night share over limit", "isolated days off", "extra / over-long night runs"]
 for i, r in enumerate(pc["residents"]):
@@ -48,6 +62,10 @@ for i, r in enumerate(pc["residents"]):
                        **({"from_day": 3, "to_day": 20} if i % 4 == 0 else {}))]
     kind2, par2 = KINDS[(i * 7 + 3) % len(KINDS)]
     r["rules"].append(dict(par2, kind=kind2, hard=False, weight=2, label=kind2, stage="priority 2 rules"))
+    if i % 6 == 2:     # hard minimums: never a row; the shortfall counts with the contract shortfall
+        r["rules"].append({"kind": "count", "match": {"nights": True}, "op": "min", "n": 3, "hard": True, "label": "at least 3 nights"})
+        r["rules"].append({"kind": "count", "match": {}, "unit": "periods_off", "op": "max", "n": 1, "per": "weekend", "hard": True,
+                           "label": "at most one weekend off"})
     if i % 5 == 0:
         r["goals"] = {GOALS[i % len(GOALS)]: "hard", GOALS[(i + 3) % len(GOALS)]: "off"}
     if i % 4 == 3:

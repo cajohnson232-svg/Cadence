@@ -42,7 +42,7 @@ for s in P.slot_list:
         out["open"].append({"day": s.day, "name": s.name, "ref": s.ref, "start": s.start, "end": s.end, "missing": s.need - f})
 for r in P.residents:
     for v in validator.check_resident(P, r, validator.worked(P, r, A)):
-        (out["short"] if "contract minimum" in v else out["violations"]).append({"resident": r.id, "name": r.name, "text": v})
+        (out["short"] if "contract minimum" in v or "rule minimum" in v else out["violations"]).append({"resident": r.id, "name": r.name, "text": v})
 
 B = None
 if a.backup and backup.lines(P):           # backup days: checked against the (edited) clinical schedule
