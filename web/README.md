@@ -381,6 +381,11 @@ following the steps in `Dockerfile` (site built with no settings file; engine in
 started as an unprivileged user with only the hosting service's settings; brand-new database), and
 `accounts.cjs` passes against that.
 
+The 1 Dec 2026 changes (rules, editing by hand, the AI conversations) were checked with every suite above except
+`e2e/accounts.cjs`, plus the engine's own Python suites (`tests/test_model_vs_validator.py` now includes personal rules,
+and the new `tests/test_personal_rules.py`), with both engines (HiGHS and OR-Tools CP-SAT). Migration 0007 was also
+applied to a database holding data from before it.
+
 Not checked:
 
 * **The Docker build itself and a real deployment.** Docker's base images could not be downloaded here, and
