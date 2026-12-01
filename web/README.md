@@ -158,12 +158,15 @@ it does not use are not stored and are not open shifts; the review's "Shifts fil
 lists extra people separately. A shift with a minimum of 0 is a shift nobody has to work. The Coverage tab shows
 ranges as 1–2.
 
-**Claude in the app.** With `ANTHROPIC_API_KEY` set, three things are read by Claude: Other Restrictions, backup rules
-and special-day changes. What is sent: the sentence typed, and the names and ids of the program's roles, shifts,
-categories and institutions needed to understand it; for Other Restrictions only, also participants' names and ids
-(so "Adams cannot work nights" can name a person). No schedules, time off, notes or email addresses are sent. Claude's answer is always a
-proposal the admin checks and edits before saving. If the key is missing, wrong or the service fails, the built-in
-keyword reader is used and the screen says which one read the text. `ANTHROPIC_MODEL` picks the model
+**Claude in the app.** With `ANTHROPIC_API_KEY` set, Claude reads Other Restrictions, backup rules and special-day
+changes, holds the conversations about a rule and about a schedule, and explains a rule broken by a move made by hand.
+What is sent: what was typed, and the names and ids of the program's roles, shifts, categories and institutions needed
+to understand it; for rules and the schedule conversation, also participants' names and ids (so "Adams cannot work
+nights" can name a person). **Since 1 Dec 2026 the schedule conversation also sends that schedule** (who works which
+shift on which day, contract ranges, vacation days, goal scores, the hard rules broken and the rules in force) and the
+reasons given earlier in the program's conversations. No time-off reasons, notes or email addresses are sent. Claude's answer
+is always a proposal the admin checks before anything is saved or run. If the key is missing, wrong or the service fails,
+the built-in keyword reader is used and the screen says which one answered. `ANTHROPIC_MODEL` picks the model
 (default `claude-sonnet-5-5`).
 
 **Interval hub** (`/intervals/<id>`): Coverage (shifts x days with headcount, special staffing days and
@@ -396,7 +399,8 @@ Not checked:
 * No security review, audit or penetration test has been done.
 * **Claude itself has not been called from here**: the Anthropic API was not reachable. The calls were tested against a
   stand-in server that answers the way the API documents (`tests/ai-check.ts`), and every screen was tested with the
-  keyword reader. The first real test is on your site once the key is added.
+  keyword reader. The first real test is on your site once the key is added. This includes the rule and schedule
+  conversations and the broken-rule explanations added on 1 Dec 2026.
 * The calendar feed has been checked for format and content, not subscribed to from Google or Apple.
 
 ## Not built yet
@@ -408,7 +412,6 @@ Not checked:
 * A screen for reading the audit log; replacing a calendar link that has been shared by mistake; exporting or
   deleting one person's data.
 * Two kinds of rule are still "stored only": "Must / must not work with" and per-role headcount. The review page says so.
-* The AI conversations have been tested against a stand-in for Anthropic's API, not the real one (no key here).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.
 * Backup and the clinical schedule are decided one after the other, not together, so a clinical schedule is never

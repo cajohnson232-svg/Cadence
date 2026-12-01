@@ -132,8 +132,10 @@ they understand far more. Either way you see the result and can edit it before a
 time of writing, that is roughly a cent or two. Check anthropic.com/pricing for current prices.
 
 **What is sent to Anthropic** each time: the sentence typed, and the names of the program's roles, shifts, shift
-categories and institutions; for Other Restrictions, also participants' names. Never schedules, time off, notes or
-email addresses. See "Before real people's data goes in".
+categories and institutions; for Other Restrictions and the rule conversation, also participants' names. Never notes,
+time-off reasons or email addresses. The conversation about a schedule (added 1 Dec 2026) also sends that schedule:
+who works which shift on which day, vacation days, contract ranges, goal scores and the rules in force, and the reasons
+given earlier in the program's conversations. See "Before real people's data goes in".
 
 `ANTHROPIC_MODEL` chooses the model (default `claude-sonnet-5-5`). An old setting called `RULE_PARSER` from the
 previous version is no longer used and can be deleted from the Environment tab.
