@@ -189,3 +189,23 @@ publishing. A special-day extra shift must copy a normal shift, whose grid then 
 
 Built: see `web/README.md`. The schema file in the app (`web/prisma/schema.prisma`) is the same as
 `datamodel/schema.prisma`.
+
+## Added for rules for several people, publishing, and the AI (1 Dec 2026)
+
+The app's schema (`web/prisma/schema.prisma`, migration `0007_rule_targets_publish_ai`) now differs from the copy in
+`datamodel/`, which is kept as it was for the older Python data-model test.
+
+* **RuleTarget** (new): who a rule applies to when it is not the whole program, one row per institution, role or
+  participant, all of the kind its scope names. Replaces the single `institutionId` / `roleId` / `participantId` on
+  **Rule**. A role, person or institution a rule still names cannot be deleted (archived instead, as everywhere else).
+* **Rule**: `status` (DRAFT or PUBLISHED; only published rules reach the engine; administrators publish), `publishedAt`
+  and `publishedById`, and `reviewedAt` and `reviewedById` (who cleared "needs review"). The migration publishes every
+  existing rule except those still needing review.
+* **AiMessage** (new): the conversations with Claude about a rule or a schedule. `kind` is `chat`, `plan` (changes
+  proposed for a schedule) or `why` (the administrator's reason for a change, given to the AI in later conversations).
+* **Schedule** source MANUAL is now used for a schedule edited by hand; its report records the schedule it came from
+  and the changes made.
+* The rule library allows almost every template for every scope, hard or soft. Every template is enforced by the
+  engine except "Must / must not work with", per-role headcount and custom (free text). For each person, the rules set
+  most specifically for them win (participant over role over institution over program); the ACGME limits can only be
+  tightened. The engine now follows the soft rules' priorities (`goal_order`).
