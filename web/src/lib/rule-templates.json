@@ -8,14 +8,21 @@
       "label": "Max clinical hours in any 7 days",
       "sentence": "No more than {hours} scheduled clinical hours in any rolling 7-day period",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
-        "HARD"
+        "HARD",
+        "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -30,7 +37,8 @@
           "hours"
         ],
         "additionalProperties": false
-      }
+      },
+      "solverNote": "An ACGME limit: the whole-program rule is always hard. A rule for an institution, roles or people can only be stricter, and can be soft (a goal to stay under)."
     },
     {
       "key": "one_day_off_in_seven",
@@ -47,7 +55,7 @@
       "enforcedScopes": [
         "PROGRAM"
       ],
-      "solverNote": "Always on in the engine; it cannot be switched off.",
+      "solverNote": "An ACGME limit, always on for everyone and always hard.",
       "params": {
         "type": "object",
         "properties": {},
@@ -60,14 +68,20 @@
       "label": "Rest after a shift relative to its length",
       "sentence": "Time off after a shift is at least {ratio} x the length of that shift",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
         "HARD"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -82,7 +96,8 @@
           "ratio"
         ],
         "additionalProperties": false
-      }
+      },
+      "solverNote": "An ACGME limit, always hard. A rule for an institution, roles or people can only be stricter."
     },
     {
       "key": "min_hours_off_between_shifts",
@@ -91,6 +106,7 @@
       "sentence": "At least {hours} hours off between shifts",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -100,9 +116,11 @@
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
-      "solverNote": "Enforced as a hard program-wide rule. Role, participant and soft versions are stored only.",
       "params": {
         "type": "object",
         "properties": {
@@ -125,15 +143,18 @@
       "sentence": "No more than {n} days worked in a row (a day with a shift; a night counts on the day it belongs to; the previous interval's last week counts too)",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
       "levels": [
-        "HARD"
+        "HARD",
+        "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -167,7 +188,7 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
+      "solver": "enforced",
       "params": {
         "type": "object",
         "properties": {
@@ -181,7 +202,14 @@
           "n"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "The same as days worked in a row (one shift a day at most)."
     },
     {
       "key": "max_shifts_per_week",
@@ -190,6 +218,7 @@
       "sentence": "No more than {n} shifts in any 7 days",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -197,7 +226,7 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
+      "solver": "enforced",
       "params": {
         "type": "object",
         "properties": {
@@ -211,7 +240,13 @@
           "n"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ]
     },
     {
       "key": "max_shifts_per_interval",
@@ -220,15 +255,18 @@
       "sentence": "No more than {n} shifts in the interval",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
       "levels": [
-        "HARD"
+        "HARD",
+        "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -254,6 +292,7 @@
       "sentence": "A night shift is never followed by a day shift the next day",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -261,13 +300,19 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
-      "solverNote": "In practice already covered by the rest rule and the forward-rotation goal.",
+      "solver": "enforced",
+      "solverNote": "A night, then any shift that is not a night the next day.",
       "params": {
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ]
     },
     {
       "key": "max_nights_per_interval",
@@ -276,15 +321,20 @@
       "sentence": "No more than {n} night shifts in the interval",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
       "levels": [
-        "HARD"
+        "HARD",
+        "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -307,14 +357,21 @@
       "label": "Max runs of nights per interval",
       "sentence": "No more than {n} separate runs of night shifts in the interval",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
-        "HARD"
+        "HARD",
+        "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -338,6 +395,7 @@
       "sentence": "No more than {n} night shifts in a row",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -345,8 +403,7 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
-      "solverNote": "The engine has the soft version as part of 'single run of nights'.",
+      "solver": "enforced",
       "params": {
         "type": "object",
         "properties": {
@@ -360,7 +417,13 @@
           "n"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ]
     },
     {
       "key": "single_night_run",
@@ -368,14 +431,21 @@
       "label": "One run of nights per person",
       "sentence": "Aim for a single run of nights per person, at most {max_length} nights long",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -398,14 +468,21 @@
       "label": "Days between runs of nights",
       "sentence": "At least {days} days between runs of nights",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -428,14 +505,21 @@
       "label": "Max share of nights",
       "sentence": "No more than {percent}% of a person's scheduled hours are nights",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -458,14 +542,21 @@
       "label": "No night shift heading into vacation",
       "sentence": "No overnight shift that ends on a vacation day",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -479,14 +570,21 @@
       "label": "Forward (clockwise) rotation",
       "sentence": "Shifts rotate forward (day, evening, swing, night); avoid backward steps from one day to the next",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -500,14 +598,21 @@
       "label": "Balance days / evenings / nights",
       "sentence": "Each person's days, evenings and nights stay within {tolerance_shifts} shift(s) of their fair share",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -539,7 +644,7 @@
       "enforcedScopes": [
         "INSTITUTION"
       ],
-      "solverNote": "One tolerance applies to every area pair; the engine uses the smallest one set.",
+      "solverNote": "Set for the institution whose two areas are balanced. One tolerance applies to every area pair; the engine uses the smallest one set.",
       "params": {
         "type": "object",
         "properties": {
@@ -571,14 +676,21 @@
       "label": "Keep days off together",
       "sentence": "Prefer two or more days off in a row over isolated single days off",
       "scopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "levels": [
+        "HARD",
         "SOFT"
       ],
       "solver": "enforced",
       "enforcedScopes": [
-        "PROGRAM"
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
       ],
       "params": {
         "type": "object",
@@ -593,6 +705,7 @@
       "sentence": "Between {min} and {max} weekends worked in the interval",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -600,7 +713,7 @@
         "HARD",
         "SOFT"
       ],
-      "solver": "stored",
+      "solver": "enforced",
       "params": {
         "type": "object",
         "properties": {
@@ -620,7 +733,14 @@
           "max"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "A weekend counts when the person works a shift that belongs to the Saturday or the Sunday."
     },
     {
       "key": "unavailable",
@@ -629,6 +749,7 @@
       "sentence": "Cannot work the matching shifts. Leave a field empty to match everything",
       "scopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
@@ -639,10 +760,11 @@
       "solver": "enforced",
       "enforcedScopes": [
         "PROGRAM",
+        "INSTITUTION",
         "ROLE",
         "PARTICIPANT"
       ],
-      "solverNote": "Enforced when hard. The date range comes from the rule's active dates. Soft versions are stored only. Chief days are this template: Thursdays from 00:00 for 13 hours.",
+      "solverNote": "The date range comes from the rule's active dates. Chief days are this template: Thursdays from 00:00 for 13 hours.",
       "params": {
         "type": "object",
         "properties": {
@@ -719,7 +841,9 @@
           "together"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": [],
+      "solverNote": "Stored only: the engine schedules each person separately and cannot pair people yet."
     },
     {
       "key": "required_headcount",
@@ -735,7 +859,7 @@
         "SOFT"
       ],
       "solver": "stored",
-      "solverNote": "The engine staffs each shift to its total headcount and role eligibility; per-role minimums are not enforced yet.",
+      "solverNote": "Stored only: the engine staffs each shift to its total headcount and role eligibility; per-role minimums are not enforced yet.",
       "params": {
         "type": "object",
         "properties": {
@@ -759,7 +883,8 @@
           "count"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": []
     },
     {
       "key": "custom",
@@ -777,7 +902,7 @@
         "SOFT"
       ],
       "solver": "stored",
-      "solverNote": "Free text that could not be mapped to a template. Never enforced automatically.",
+      "solverNote": "Free text that could not be matched to a template. Never enforced automatically: review it to pick a template, or keep it as a note.",
       "params": {
         "type": "object",
         "properties": {
@@ -790,7 +915,8 @@
           "text"
         ],
         "additionalProperties": false
-      }
+      },
+      "enforcedScopes": []
     }
   ],
   "systemRules": [
@@ -895,5 +1021,10 @@
   "builtInPriorities": {
     "balance_areas": 6,
     "requests_off": 9
-  }
+  },
+  "acgme": [
+    "max_hours_rolling_week",
+    "one_day_off_in_seven",
+    "rest_equal_to_shift_length"
+  ]
 }

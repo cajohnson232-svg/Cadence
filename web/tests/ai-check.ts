@@ -43,18 +43,18 @@ async function main() {
 
   // 1. a rule
   reply = (b) => tool(b.tool_choice.name, { template: "unavailable", params: { category_ids: ["cat_night"], institution_ids: ["inst_lbj"] }, scope: "PARTICIPANT",
-    participantId: "p08", roleId: "role_made_up", level: "HARD", activeFrom: "2027-01-01", activeTo: "2027-03-31", needsReview: false, explanation: ["Kim cannot work nights at LBJ."] });
+    targetIds: ["p08", "role_made_up"], level: "HARD", activeFrom: "2027-01-01", activeTo: "2027-03-31", needsReview: false, explanation: ["Kim cannot work nights at LBJ."] });
   const r1 = await interpretWithFallback("Kim can't do overnights at LBJ Jan-Mar", ctx);
   const req = seen.at(-1)!;
   ok(req.headers["x-api-key"] === "test-key-123" && req.headers["anthropic-version"] === "2023-06-01", "the request carries the key and the API version");
   ok(req.body.model === "claude-sonnet-5-5" && req.body.tool_choice?.type === "tool" && req.body.tool_choice.name === "propose_rule" && req.body.tools[0].input_schema.properties.template.enum.includes("unavailable"),
     "it asks the model to answer by filling in one fixed form (forced tool use)");
   ok(/p08: Harper Kim/.test(req.body.messages[0].content) && !/@/.test(req.body.messages[0].content), "it sends names and ids, not email addresses");
-  ok(r1.proposal.template === "unavailable" && r1.proposal.participantId === "p08" && r1.proposal.roleId === null && r1.proposal.activeTo === "2027-03-31" && !r1.fellBack,
+  ok(r1.proposal.template === "unavailable" && JSON.stringify(r1.proposal.targetIds) === '["p08"]' && r1.proposal.activeTo === "2027-03-31" && !r1.fellBack,
     "Claude's rule is used, with an id it was not given (a made-up role) dropped");
-  reply = (b) => tool(b.tool_choice.name, { template: "not_a_template", params: {}, scope: "PARTICIPANT", participantId: "someone_else", level: "HARD", needsReview: false, explanation: [] });
+  reply = (b) => tool(b.tool_choice.name, { template: "not_a_template", params: {}, scope: "PARTICIPANT", targetIds: ["someone_else"], level: "HARD", needsReview: false, explanation: [] });
   const r2 = await interpretWithFallback("something odd", ctx);
-  ok(r2.proposal.template === "custom" && r2.proposal.needsReview && r2.proposal.participantId === null, "an unknown template becomes a custom rule flagged for review; an unknown person is dropped");
+  ok(r2.proposal.template === "custom" && r2.proposal.needsReview && r2.proposal.targetIds.length === 0, "an unknown template becomes a custom rule flagged for review; an unknown person is dropped");
 
   // 2. backup rules
   reply = (b) => tool(b.tool_choice.name, { max_per_person: 4, min_days_between: 2, rest_before_hours: 12, rest_after_hours: 0, counts_as_shift: false,

@@ -24,15 +24,18 @@ export function paramErrors(template: string, params: Any): string | null {
   return v(params) ? null : (v.errors ?? []).map((e) => `${e.instancePath.replace(/^\//, "") || "parameters"} ${e.message}`).join("; ");
 }
 
-export type EngineStatus = "enforced" | "stored only" | "needs review";
-export function engineStatus(r: { template: string; scope: string; level: string; needsReview: boolean; params: Any }): { status: EngineStatus; note: string | null } {
+export const ACGME = new Set<string>((lib as Any).acgme ?? []);
+export type EngineStatus = "enforced" | "stored only" | "needs review" | "draft" | "note only";
+/** What the engine does with a rule. Only published rules reach it; a reviewed custom rule is kept as a note. */
+export function engineStatus(r: { template: string; scope: string; level: string; needsReview: boolean; params: Any; status?: string }): { status: EngineStatus; note: string | null } {
   const t = TEMPLATE[r.template];
   if (!t) return { status: "needs review", note: "unknown template" };
   if (paramErrors(r.template, r.params)) return { status: "needs review", note: "invalid parameters" };
-  if (r.template === "custom" || r.needsReview) return { status: "needs review", note: t.solverNote ?? null };
-  let enforced = t.solver === "enforced" && (t.enforcedScopes ?? []).includes(r.scope);
-  if ((r.template === "unavailable" || r.template === "min_hours_off_between_shifts") && r.level !== "HARD") enforced = false;
-  return enforced ? { status: "enforced", note: null } : { status: "stored only", note: t.solverNote ?? null };
+  if (r.needsReview) return { status: "needs review", note: t.solverNote ?? null };
+  if (r.template === "custom") return { status: "note only", note: "Free text: shown on the compiled rules, never enforced." };
+  if (r.status === "DRAFT") return { status: "draft", note: "Not published: the engine does not use it yet." };
+  if (t.solver !== "enforced") return { status: "stored only", note: t.solverNote ?? null };
+  return { status: "enforced", note: null };
 }
 
 /** names: id -> display name for anything a parameter can point at (categories, institutions, areas, roles, people, shifts). */

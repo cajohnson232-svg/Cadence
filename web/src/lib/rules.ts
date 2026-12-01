@@ -1,7 +1,7 @@
 // Server-side helpers for the Rules screens: choices, validation, display names.
 import { db } from "./db";
-import { TEMPLATE, paramErrors } from "./rule-templates";
-import type { RuleDraft, RuleRefs } from "./rule-types";
+import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors } from "./rule-templates";
+import { SCOPE_REF, type RuleDraft, type RuleRefs } from "./rule-types";
 import { parseYmd, shiftTimes, ymd } from "./util";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,25 +46,51 @@ export function cleanParams(template: string, raw: Record<string, Any>): Record<
   return out;
 }
 
+type TargetRow = { institutionId: string | null; roleId: string | null; participantId: string | null };
+export const targetId = (t: TargetRow) => (t.institutionId ?? t.roleId ?? t.participantId)!;
+
 export function rowToDraft(r: Any): RuleDraft {
   return {
-    scope: r.scope, institutionId: r.institutionId ?? "", roleId: r.roleId ?? "", participantId: r.participantId ?? "", template: r.template, params: r.params ?? {},
+    scope: r.scope, targetIds: (r.targets ?? []).map(targetId), template: r.template, params: r.params ?? {},
     level: r.level, weight: r.weight == null ? "5" : String(r.weight), priority: r.priority == null ? "9" : String(r.priority),
     activeFrom: ymd(r.activeFrom), activeTo: ymd(r.activeTo), notes: r.notes ?? "", enabled: r.enabled, needsReview: r.needsReview,
     originalText: r.originalText ?? "", source: r.source,
   };
 }
 
-export async function validateDraft(d: RuleDraft, programId: string) {
+/** "Whole program", or the names of what it applies to. */
+export function targetText(r: { scope: string; targets?: TargetRow[] }, names: Record<string, string>): string {
+  if (r.scope === "PROGRAM") return "Whole program";
+  const got = (r.targets ?? []).map((t) => names[targetId(t)] ?? "?");
+  return got.length ? got.join(", ") : "Nobody chosen yet";
+}
+
+/** The RuleTarget rows for a validated rule. */
+export const targetRows = (scope: string, ids: string[]) =>
+  scope === "PROGRAM" ? [] : ids.map((id) => ({ institutionId: scope === "INSTITUTION" ? id : null, roleId: scope === "ROLE" ? id : null, participantId: scope === "PARTICIPANT" ? id : null }));
+
+/** The whole-program value of an ACGME limit, which rules for fewer people may only tighten. */
+async function programLimit(programId: string, template: string, key: string): Promise<number | null> {
+  const r = await db.rule.findFirst({ where: { programId, template, scope: "PROGRAM", level: "HARD", status: "PUBLISHED", enabled: true, archivedAt: null } });
+  const v = (r?.params as Any)?.[key];
+  return typeof v === "number" ? v : null;
+}
+
+export async function validateDraft(d: RuleDraft, programId: string, opts: { requireTargets?: boolean } = {}) {
   const errors: Record<string, string> = {};
   const t = TEMPLATE[d.template];
-  if (!t) return { errors: { template: "Choose a rule template" }, data: null };
-  if (!t.scopes.includes(d.scope)) errors.scope = `"${t.label}" can be set for: ${t.scopes.map((s) => s.toLowerCase()).join(", ")}`;
+  if (!t) return { errors: { template: "Choose a rule template" }, data: null, targetIds: [] as string[] };
+  if (!t.scopes.includes(d.scope)) errors.scope = `"${t.label}" can be set for: ${t.scopes.map((s) => ({ PROGRAM: "the whole program", INSTITUTION: "institutions", ROLE: "roles", PARTICIPANT: "participants" } as Any)[s]).join(", ")}`;
   if (!t.levels.includes(d.level)) errors.level = `"${t.label}" can only be ${t.levels.map((l) => l.toLowerCase()).join(" or ")}`;
+  if (ACGME.has(d.template) && d.scope === "PROGRAM" && d.level !== "HARD") errors.level = "An ACGME limit for the whole program is always hard. Add a stricter rule for some people if you want a soft goal.";
   const { refs } = await ruleRefs(programId);
   const has = (ref: keyof RuleRefs, id: string) => refs[ref].some((o) => o.value === id);
-  const target = { PROGRAM: null, INSTITUTION: ["institutionId", "Institution"], ROLE: ["roleId", "Role"], PARTICIPANT: ["participantId", "Participant"] }[d.scope] as [keyof RuleDraft, keyof RuleRefs] | null;
-  if (target && !has(target[1], d[target[0]] as string)) errors[target[0]] = `Choose the ${d.scope.toLowerCase()} this rule applies to`;
+  const ids = d.scope === "PROGRAM" ? [] : [...new Set(d.targetIds ?? [])];
+  if (d.scope !== "PROGRAM") {
+    const ref = SCOPE_REF[d.scope];
+    if (ids.some((id) => !has(ref, id))) errors.targetIds = "One of those choices no longer exists";
+    else if (!ids.length && opts.requireTargets !== false) errors.targetIds = `Choose at least one ${({ INSTITUTION: "institution", ROLE: "role", PARTICIPANT: "participant" } as Any)[d.scope]}`;
+  }
   const params = cleanParams(d.template, d.params);
   const bad = paramErrors(d.template, params);
   if (bad) {
@@ -78,22 +104,55 @@ export async function validateDraft(d: RuleDraft, programId: string) {
     if (!ref || params[k] === undefined) continue;
     for (const id of Array.isArray(params[k]) ? params[k] : [params[k]]) if (!has(ref, id)) errors[`params.${k}`] = "That choice no longer exists";
   }
-  if (d.template === "work_with" && d.scope === "PARTICIPANT" && params.participant_id === d.participantId) errors["params.participant_id"] = "Choose a different person";
+  if (d.template === "work_with" && d.scope === "PARTICIPANT" && ids.includes(params.participant_id)) errors["params.participant_id"] = "Choose a different person";
   if (d.template === "balance_areas" && params.area_a && params.area_a === params.area_b) errors["params.area_b"] = "Choose two different areas";
   if (d.template === "weekends_per_interval" && params.max < params.min) errors["params.max"] = "Must be at least the minimum";
   if (d.template === "unavailable" && !Object.keys(params).length && !d.activeFrom && !d.activeTo) errors.params = "Say what they cannot work: pick days, a time window, shift types or places, or set active dates.";
+  if (ACGME.has(d.template) && d.scope !== "PROGRAM" && !errors["params.hours"] && !errors["params.ratio"]) {     // only ever stricter
+    if (d.template === "max_hours_rolling_week") {
+      const top = await programLimit(programId, d.template, "hours");
+      if (top !== null && params.hours > top) errors["params.hours"] = `The program's ACGME limit is ${top} hours; a rule for fewer people can only be lower`;
+    }
+    if (d.template === "rest_equal_to_shift_length") {
+      const low = await programLimit(programId, d.template, "ratio");
+      if (low !== null && params.ratio < low) errors["params.ratio"] = `The program's rule is ${low} x the shift length; a rule for fewer people can only be higher`;
+    }
+  }
   const from = d.activeFrom ? parseYmd(d.activeFrom) : null, to = d.activeTo ? parseYmd(d.activeTo) : null;
   if (from && to && to < from) errors.activeTo = "Must be on or after the first date";
   let weight: number | null = null, priority: number | null = null;
   if (d.level === "SOFT") {
     weight = Number(d.weight); priority = d.priority === "" ? null : Number(d.priority);
     if (!Number.isInteger(weight) || weight < 1 || weight > 10) errors.weight = "Weight is a whole number from 1 to 10";
-    if (priority !== null && (!Number.isInteger(priority) || priority < 1 || priority > 99)) errors.priority = "Priority is a whole number, 1 = first";
+    if (priority === null) errors.priority = "Give a soft rule a priority: 1 is worked on first";
+    else if (!Number.isInteger(priority) || priority < 1 || priority > 99) errors.priority = "Priority is a whole number, 1 = first";
   }
   const data = {
-    scope: d.scope, institutionId: d.scope === "INSTITUTION" ? d.institutionId : null, roleId: d.scope === "ROLE" ? d.roleId : null,
-    participantId: d.scope === "PARTICIPANT" ? d.participantId : null, template: d.template, params, level: d.level, weight, priority,
-    activeFrom: from, activeTo: to, notes: d.notes.trim() || null, enabled: d.enabled, needsReview: d.template === "custom" ? true : d.needsReview,
+    scope: d.scope, template: d.template, params, level: d.level, weight, priority,
+    activeFrom: from, activeTo: to, notes: d.notes.trim() || null, enabled: d.enabled, needsReview: d.needsReview,
   };
-  return { errors, data };
+  return { errors, data, targetIds: ids };
+}
+
+/** What the plain-English readers may know about the program: names and ids only. */
+export async function interpreterContext(programId: string) {
+  const [people, roles, inst, cats] = await Promise.all([
+    db.participant.findMany({ where: { programId, archivedAt: null } }), db.role.findMany({ where: { programId, archivedAt: null } }),
+    db.institution.findMany({ where: { programId, archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
+  ]);
+  return {
+    today: new Date().toISOString().slice(0, 10),
+    participants: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, lastName: p.lastName, roleId: p.roleId })),
+    roles: roles.map((r) => ({ id: r.id, name: r.name })), institutions: inst.map((i) => ({ id: i.id, name: i.name, shortCode: i.shortCode })),
+    categories: cats.map((c) => ({ id: c.id, name: c.name, isNight: c.isNight })),
+  };
+}
+
+/** The program's published soft rules in priority order (plus requests off), as short lines for the form and the AI. */
+export async function softGoals(programId: string): Promise<{ priority: number; label: string }[]> {
+  const rules = await db.rule.findMany({ where: { programId, level: "SOFT", status: "PUBLISHED", enabled: true, archivedAt: null }, include: { targets: true } });
+  const { names } = await ruleRefs(programId);
+  const out = rules.map((r) => ({ priority: r.priority ?? 99, label: `${TEMPLATE[r.template]?.label ?? r.template}${r.scope === "PROGRAM" ? "" : ` (${targetText(r, names)})`}` }));
+  out.push({ priority: REQUESTS_PRIORITY, label: "Requests off (from Time Off)" });
+  return out.sort((a, b) => a.priority - b.priority || a.label.localeCompare(b.label));
 }

@@ -21,7 +21,7 @@ export async function setupNeeded(): Promise<boolean> {
 export async function addProgramDefaults(tx: Tx, programId: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const r of (templates as any).systemRules as { template: string; level: "HARD" | "SOFT"; params: object; weight?: number; priority?: number }[])
-    await tx.rule.create({ data: { programId, scope: "PROGRAM", template: r.template, params: r.params, level: r.level, weight: r.weight ?? null, priority: r.priority ?? null, source: "SYSTEM" } });
+    await tx.rule.create({ data: { programId, scope: "PROGRAM", template: r.template, params: r.params, level: r.level, weight: r.weight ?? null, priority: r.priority ?? null, source: "SYSTEM", status: "PUBLISHED", publishedAt: new Date() } });
   await tx.shiftCategory.createMany({ data: [
     { programId, name: "Day", sortOrder: 0, isNight: false },
     { programId, name: "Evening", sortOrder: 1, isNight: false },
@@ -106,10 +106,11 @@ export async function wipeProgram(programId: string): Promise<void> {
   await db.$transaction(async (tx) => {
     const p = programId;
     await tx.$executeRaw`DELETE FROM "AuditLog" WHERE "programId" = ${p}`;
+    await tx.$executeRaw`DELETE FROM "AiMessage" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "Schedule" WHERE "intervalId" IN (SELECT id FROM "Interval" WHERE "programId" = ${p})`;       // its shifts go with it
     await tx.$executeRaw`DELETE FROM "TimeOff" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "ShiftAdjustment" WHERE "programId" = ${p}`;
-    await tx.$executeRaw`DELETE FROM "Rule" WHERE "programId" = ${p}`;
+    await tx.$executeRaw`DELETE FROM "Rule" WHERE "programId" = ${p}`;                       // its targets go with it
     await tx.$executeRaw`DELETE FROM "AcademicDay" WHERE "programId" = ${p}`;                // roles, occurrences, exceptions go with it
     await tx.$executeRaw`DELETE FROM "SpecialStaffingDay" WHERE "programId" = ${p}`;         // its lines go with it
     await tx.$executeRaw`DELETE FROM "Assignment" WHERE "programId" = ${p}`;                 // its institution and shift lists go with it

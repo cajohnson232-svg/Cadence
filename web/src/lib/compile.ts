@@ -14,6 +14,7 @@ import { cleanBackupRules, describeBackupRules } from "./backup-rules";
 import { db } from "./db";
 import { academicSessions } from "./domain";
 import { REQUESTS_PRIORITY, TEMPLATE, engineStatus, ruleText } from "./rule-templates";
+import { targetId, targetText } from "./rules";
 import { addDays, dayDiff, dow, eachDay, hhmm, ymd } from "./util";
 import { categoryKeys, siteKeys } from "./engine-keys";
 
@@ -24,8 +25,28 @@ export type Compiled = {
   weight?: number | null; priority?: number | null; from?: string | null; to?: string | null; source?: string; engine: string; note?: string | null;
 };
 const WEIGHT: Record<string, number> = { HIGH: 3, MEDIUM: 2, LOW: 1 };
-const ENGINE_GOAL_ORDER = ["forward_rotation", "balance_shift_categories", "min_days_between_night_runs", "no_night_before_time_off",
-  "max_night_fraction", "balance_areas", "consecutive_days_off", "single_night_run"];
+// built-in goals: rule template -> the engine's goal; and the goal's number that a rule for fewer people can change
+const ENGINE_GOALS: [string, string][] = [["forward_rotation", "backward rotations"], ["balance_shift_categories", "day/evening/night balance"],
+  ["min_days_between_night_runs", "night runs too close"], ["no_night_before_time_off", "nights into vacation"], ["max_night_fraction", "night share over limit"],
+  ["consecutive_days_off", "isolated days off"], ["single_night_run", "extra / over-long night runs"]];
+// limits the engine holds per person: [templates, field, the stricter of several, value meaning "no limit"]
+const LIMIT_FAMILIES: [string[], string, (...v: number[]) => number, (c: Any) => number][] = [
+  [["min_hours_off_between_shifts"], "min_rest_hours", Math.max, () => 0],
+  [["max_days_in_a_row", "max_consecutive_shifts"], "max_consecutive_days", Math.min, () => 0],
+  [["max_nights_per_interval"], "max_nights", Math.min, () => 62],
+  [["max_night_runs"], "max_night_runs", Math.min, () => 62],
+];
+const GOAL_LIMIT: Record<string, [string, string]> = { balance_shift_categories: ["tolerance_shifts", "balance_tolerance_shifts"],
+  min_days_between_night_runs: ["days", "min_gap_between_night_runs"], max_night_fraction: ["percent", "max_night_fraction_pct"], single_night_run: ["max_length", "soft_max_nights_in_run"] };
+// rule templates that become a personal rule in the engine (always for soft; for hard when no simpler form fits)
+const PERSONAL: Record<string, (q: Any) => Any> = {
+  max_hours_rolling_week: (q) => ({ kind: "max_week_hours", hours: q.hours }), min_hours_off_between_shifts: (q) => ({ kind: "min_rest_hours", hours: q.hours }),
+  max_days_in_a_row: (q) => ({ kind: "max_days_in_a_row", n: q.n }), max_consecutive_shifts: (q) => ({ kind: "max_days_in_a_row", n: q.n }),
+  max_shifts_per_interval: (q) => ({ kind: "max_shifts", n: q.n }), max_nights_per_interval: (q) => ({ kind: "max_nights", n: q.n }),
+  max_night_runs: (q) => ({ kind: "max_night_runs", n: q.n }), max_shifts_per_week: (q) => ({ kind: "max_shifts_per_week", n: q.n }),
+  no_night_then_day: () => ({ kind: "no_night_then_day" }), max_nights_in_a_row: (q) => ({ kind: "max_nights_in_a_row", n: q.n }),
+  weekends_per_interval: (q) => ({ kind: "weekends", min: q.min ?? 0, max: q.max }), unavailable: () => ({ kind: "unavailable" }),
+};
 
 export async function compileInterval(intervalId: string) {
   const warn: string[] = [];
@@ -57,41 +78,82 @@ export async function compileInterval(intervalId: string) {
   };
 
   // ---------------- rules in force during the interval ----------------
+  // Every switched-on rule whose dates touch the interval is listed; only published, reviewed ones reach the engine.
   const rules = await db.rule.findMany({
     where: { programId: pid, enabled: true, archivedAt: null, AND: [{ OR: [{ activeFrom: null }, { activeFrom: { lte: end } }] }, { OR: [{ activeTo: null }, { activeTo: { gte: start } }] }] },
+    include: { targets: true },
     orderBy: [{ level: "asc" }, { priority: { sort: "asc", nulls: "last" } }, { id: "asc" }],
   });
-  const target = (r: Any) => ({ PROGRAM: "Whole program", INSTITUTION: insts[r.institutionId]?.name, ROLE: roles[r.roleId]?.name, PARTICIPANT: pname(r.participantId) } as Any)[r.scope] ?? "";
+  const target = (r: Any) => targetText(r, names);
+  const span = (r: Any) => {
+    const lo = r.activeFrom && r.activeFrom > start ? idx(r.activeFrom) : null, hi = r.activeTo && r.activeTo < end ? idx(r.activeTo) : null;
+    return { from_day: lo, to_day: hi, whole: lo === null && hi === null };
+  };
+  const partial = new Set<string>();
+  const wholeOnlyNote = (r: Any) => { if (!span(r).whole) partial.add(`'${TEMPLATE[r.template].label}' (${target(r)}) as a hard rule applies to the whole interval, not only its active dates.`); };
   const live: Any[] = [];
   for (const r of rules) {
     const { status, note } = engineStatus(r);
     if (status === "needs review" && note === "invalid parameters") warn.push(`Rule "${TEMPLATE[r.template]?.label ?? r.template}" for ${target(r)}: parameters do not match the template.`);
-    if (status === "enforced") live.push(r);
+    if (status === "enforced") live.push({ ...r, ids: new Set(r.targets.map(targetId)) });
     compiled.push({ origin: "Rule", id: r.id, template: r.template, text: ruleText(r.template, r.params, names), scope: r.scope, appliesTo: target(r), level: r.level,
       weight: r.weight, priority: r.priority, from: r.activeFrom ? ymd(r.activeFrom) : null, to: r.activeTo ? ymd(r.activeTo) : null, source: r.source, engine: status, note });
   }
-  const one = (template: string, key: string, dflt: number) => {
-    const got = live.filter((r) => r.template === template && r.scope === "PROGRAM");
-    if (!got.length) { warn.push(`No active program rule '${TEMPLATE[template].label}': the engine default (${dflt}) applies.`); return dflt; }
-    return got[0].params[key] ?? dflt;
+  const drafts = rules.filter((r) => r.status === "DRAFT" && !r.needsReview).length;
+  if (drafts) warn.push(`${drafts} rule(s) are drafts and are NOT used. An administrator publishes them on the Rules screen.`);
+  const review = rules.filter((r) => engineStatus(r).status === "needs review").length;
+  if (review) warn.push(`${review} rule(s) need review and are NOT used. Open them on the Rules screen to review them.`);
+  // the program-wide values (ACGME limits fall back to the ACGME numbers; anything else missing means no limit)
+  const prog = (template: string, level?: string) => live.filter((r) => r.template === template && r.scope === "PROGRAM" && (!level || r.level === level));
+  const tight = (template: string, key: string, pick: (...v: number[]) => number, dflt: number | null, acgme = false) => {
+    const got = prog(template, "HARD").filter((r) => span(r).whole || (acgme && (wholeOnlyNote(r), true))).map((r) => Number(r.params[key])).filter(Number.isFinite);
+    if (!got.length && acgme) warn.push(`No published whole-program '${TEMPLATE[template].label}' rule: the ACGME value (${dflt}) is used.`);
+    return got.length ? pick(...got) : dflt;
   };
+  const goalParam = (template: string, key: string, dflt: number) => { const g = prog(template); return g.length ? Number(g[0].params[key] ?? dflt) : dflt; };
   const cfgRules: Any = {
-    max_week_hours: one("max_hours_rolling_week", "hours", 60), rest_ratio: one("rest_equal_to_shift_length", "ratio", 1),
-    max_nights: one("max_nights_per_interval", "n", 8), max_night_runs: one("max_night_runs", "n", 2),
-    min_gap_between_night_runs: one("min_days_between_night_runs", "days", 7), max_night_fraction_pct: one("max_night_fraction", "percent", 45),
-    soft_max_nights_in_run: one("single_night_run", "max_length", 6), balance_tolerance_shifts: one("balance_shift_categories", "tolerance_shifts", 1),
-    max_consecutive_days: one("max_days_in_a_row", "n", 6),
+    max_week_hours: tight("max_hours_rolling_week", "hours", Math.min, 60, true), rest_ratio: tight("rest_equal_to_shift_length", "ratio", Math.max, 1, true),
+    max_nights: tight("max_nights_per_interval", "n", Math.min, n), max_night_runs: tight("max_night_runs", "n", Math.min, n),
+    max_consecutive_days: tight("max_days_in_a_row", "n", Math.min, null) ?? tight("max_consecutive_shifts", "n", Math.min, 0),
+    min_gap_between_night_runs: goalParam("min_days_between_night_runs", "days", 7), max_night_fraction_pct: goalParam("max_night_fraction", "percent", 45),
+    soft_max_nights_in_run: goalParam("single_night_run", "max_length", 6), balance_tolerance_shifts: goalParam("balance_shift_categories", "tolerance_shifts", 1),
   };
-  const rest = live.filter((r) => r.template === "min_hours_off_between_shifts").map((r) => r.params.hours);
+  const both = [tight("max_days_in_a_row", "n", Math.min, null), tight("max_consecutive_shifts", "n", Math.min, null)].filter((x) => x !== null) as number[];
+  cfgRules.max_consecutive_days = both.length ? Math.min(...both) : 0;
+  const rest = prog("min_hours_off_between_shifts", "HARD").map((r) => r.params.hours);
   if (rest.length) cfgRules.min_rest_hours = Math.max(...rest);
-  for (const always of ["one_day_off_in_seven", "forward_rotation", "consecutive_days_off", "no_night_before_time_off"])
-    if (!live.some((r) => r.template === always)) warn.push(`'${TEMPLATE[always].label}' is not active, but the engine always applies it.`);
-  const pairs = live.filter((r) => r.template === "balance_areas" && areas[r.params.area_a] && areas[r.params.area_b]);
+  const pairs = live.filter((r) => r.template === "balance_areas" && r.scope === "INSTITUTION" && areas[r.params.area_a] && areas[r.params.area_b]);
   const podPairs = pairs.map((r) => [site(areas[r.params.area_a].institutionId), areas[r.params.area_a].shortCode, areas[r.params.area_b].shortCode]);
   if (pairs.length) cfgRules.pod_tolerance_shifts = Math.min(...pairs.map((r) => r.params.tolerance_shifts));
-  const order = live.filter((r) => r.level === "SOFT" && r.priority).sort((a, b) => a.priority - b.priority).map((r) => r.template);
-  const seen = [...new Set(order)].filter((t) => ENGINE_GOAL_ORDER.includes(t));
-  if (seen.join() !== ENGINE_GOAL_ORDER.filter((t) => seen.includes(t)).join()) warn.push("Soft-rule priorities differ from the engine's built-in order; the engine's order is used for now.");
+
+  // the goals in the order the admin set: each built-in goal at its rule's priority, and every personal soft rule's own stage
+  const prio = (rs: Any[]) => Math.min(...rs.map((r) => r.priority ?? 99));
+  const order: [number, number, string][] = [[0, 0, "site split"]];
+  ENGINE_GOALS.forEach(([tpl, stage], i) => {
+    const rs = live.filter((r) => r.template === tpl && r.level === "SOFT");
+    const pr = prog(tpl, "SOFT");
+    order.push([pr.length ? prio(pr) : rs.length ? prio(rs) : 50 + i, i, stage]);
+  });
+  order.push([pairs.length ? prio(pairs) : 6, 20, "pod balance"], [REQUESTS_PRIORITY, 21, "requests off missed"]);
+  const stageOf = new Map<number, string>();          // priority -> the stage of personal soft rules with that priority
+  const personalSoft = live.filter((r) => r.level === "SOFT" && PERSONAL[r.template]);
+  for (const p0 of [...new Set(personalSoft.map((r) => r.priority ?? 99))].sort((a, b) => a - b)) {
+    const these = personalSoft.filter((r) => (r.priority ?? 99) === p0);
+    const name = these.length === 1 ? `P${p0}: ${ruleText(these[0].template, these[0].params, names)}`.slice(0, 90) : `Priority ${p0} rules (${these.length})`;
+    stageOf.set(p0, name);
+    order.push([p0, 30, name]);
+  }
+  const goalOrder = order.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+  const SPEC: Record<string, number> = { PROGRAM: 0, INSTITUTION: 1, ROLE: 2, PARTICIPANT: 3 };
+  /** The rules of one kind that apply to this person: only the most specifically set ones (person over role over
+   *  institution over program). `additive` kinds (ACGME tightening, "cannot work") all apply. */
+  const rulesFor = (p: Any, siteIds: Set<string>, templates: string[], additive = false) => {
+    const mine = live.filter((r) => templates.includes(r.template) && (r.scope === "PROGRAM" || (r.scope === "PARTICIPANT" && r.ids.has(p.id))
+      || (r.scope === "ROLE" && r.ids.has(p.roleId)) || (r.scope === "INSTITUTION" && [...r.ids].some((i: string) => siteIds.has(i)))));
+    if (additive || !mine.length) return mine;
+    const top = Math.max(...mine.map((r) => SPEC[r.scope]));
+    return mine.filter((r) => SPEC[r.scope] === top);
+  };
 
   // ---------------- shift templates, with special staffing days folded in ----------------
   // backup (on-call) shifts are scheduled separately, after the clinical schedule; one that "counts as a shift" is an ordinary shift
@@ -177,7 +239,7 @@ export async function compileInterval(intervalId: string) {
     }
     const mineAdj = adj.filter((x) => x.participantId === p.id);
     const delta = mineAdj.reduce((a, x) => a + x.delta, 0);
-    const caps = live.filter((r) => r.template === "max_shifts_per_interval" && (r.scope === "PROGRAM" || r.roleId === p.roleId || r.participantId === p.id)).map((r) => r.params.n);
+    const caps = rulesFor(p, sites, ["max_shifts_per_interval"]).filter((r) => r.level === "HARD" && span(r).whole).map((r) => r.params.n);
     hi = Math.max(0, Math.min(hi + delta, ...caps)); lo = Math.max(0, Math.min(lo + delta, hi));
     const level = roles[p.roleId].level;
     // the role grid, sent explicitly for every person and every shift (inactive ones too: a special day can copy one).
@@ -191,8 +253,51 @@ export async function compileInterval(intervalId: string) {
     if (Object.keys(shares).length) res.site_share = shares;
     if (noNights) res.unavailable.push({ label: "no nights", categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)) });
     res.only_shifts = [...allowed].sort();
-    const runCaps = live.filter((r) => r.template === "max_days_in_a_row" && (r.roleId === p.roleId && r.scope === "ROLE" || r.participantId === p.id && r.scope === "PARTICIPANT")).map((r) => r.params.n);
-    if (runCaps.length && Math.min(...runCaps) < cfgRules.max_consecutive_days) res.max_consecutive_days = Math.min(...runCaps);
+    // ---- the rules for this person: the most specifically set ones of each kind, as engine limits, goal settings and personal rules ----
+    const limits: Any = {}, prules: Any[] = [], goals: Any = {};
+    const add = (r: Any, hard: boolean) => {
+      const w = span(r), q: Any = { ...PERSONAL[r.template](r.params), hard, weight: r.weight ?? 1, label: ruleText(r.template, r.params, names).slice(0, 120) };
+      if (!hard) q.stage = stageOf.get(r.priority ?? 99);
+      if (w.from_day !== null) q.from_day = w.from_day;
+      if (w.to_day !== null) q.to_day = w.to_day;
+      if (r.template === "unavailable") {
+        const u = r.params;
+        if (u.weekdays !== undefined && u.weekdays !== null) q.weekdays = u.weekdays;
+        if (u.start) { q.start = u.start; q.hours = u.hours; }
+        if (u.category_ids?.length) q.categories = u.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
+        if (u.institution_ids?.length) q.sites = u.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
+      }
+      prules.push(q);
+    };
+    const wholeOnly = wholeOnlyNote;
+    // ACGME limits: the program's stay for everyone; rules for fewer people only add stricter limits (hard) or goals (soft)
+    for (const r of rulesFor(p, sites, ["max_hours_rolling_week"], true).filter((r) => r.scope !== "PROGRAM")) {
+      if (r.level === "HARD") { wholeOnly(r); limits.max_week_hours = Math.min(limits.max_week_hours ?? cfgRules.max_week_hours, r.params.hours); } else add(r, false);
+    }
+    for (const r of rulesFor(p, sites, ["rest_equal_to_shift_length"], true).filter((r) => r.scope !== "PROGRAM" && r.level === "HARD")) {
+      wholeOnly(r); limits.rest_ratio = Math.max(limits.rest_ratio ?? cfgRules.rest_ratio, r.params.ratio);
+    }
+    // limits the engine holds per person: a more specific rule replaces the program's, even a looser one
+    for (const [family, field, pick, none] of LIMIT_FAMILIES) {
+      const tier = rulesFor(p, sites, family);
+      const hardWhole = tier.filter((r) => r.level === "HARD" && (span(r).whole || field === "min_rest_hours"));
+      if (tier.length && tier[0].scope !== "PROGRAM") limits[field] = hardWhole.length ? pick(...hardWhole.map((r) => Number(r.params.n ?? r.params.hours))) : none(cfgRules);
+      hardWhole.filter((r) => field === "min_rest_hours").forEach(wholeOnly);
+      for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
+    }
+    for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
+    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval"])
+      for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
+    for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
+    // built-in goals: off when no rule asks for them; hard when the rule for this person is hard; its numbers from that rule
+    for (const [tpl, stage] of ENGINE_GOALS) {
+      const tier = rulesFor(p, sites, [tpl]);
+      goals[stage] = !tier.length ? "off" : tier.some((r) => r.level === "HARD") ? "hard" : "soft";
+      if (tier.length && tier[0].scope !== "PROGRAM" && GOAL_LIMIT[tpl]) limits[GOAL_LIMIT[tpl][1]] = Number(tier[0].params[GOAL_LIMIT[tpl][0]]);
+    }
+    if (Object.keys(limits).length) res.limits = limits;
+    if (prules.length) res.rules = prules;
+    if (Object.values(goals).some((g) => g !== "soft")) res.goals = Object.fromEntries(Object.entries(goals).filter(([, g]) => g !== "soft"));
     compiled.push({ origin: "Assignment", id: mine[0].id, template: "shift_count", scope: "PARTICIPANT", appliesTo: res.name, level: "HARD", engine: "enforced",
       text: `${lo}-${hi} shifts at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
         + (here.size < n ? `; present ${here.size} of ${n} days` : "") + (extra.length ? `; ${extra.map((u) => u.label).join("; ")}` : ""), note: notes.join(" ") || undefined });
@@ -219,9 +324,9 @@ export async function compileInterval(intervalId: string) {
         compiled.push({ ...entry, level: "SOFT", weight: w, priority: REQUESTS_PRIORITY, engine: "enforced" });
       }
     }
-    for (const r of live) {
-      if (r.template !== "unavailable" || !(r.scope === "PROGRAM" || r.roleId === p.roleId || r.participantId === p.id)) continue;
-      const q = r.params, u: Any = { label: r.notes || "unavailable (rule)" };
+    for (const r of rulesFor(p, sites, ["unavailable"], true)) {     // hard "cannot work": every one that applies
+      if (r.level !== "HARD") continue;
+      const q = r.params, u: Any = { label: r.notes || ruleText(r.template, r.params, names) };
       if (r.activeFrom) u.from_day = idx(r.activeFrom);
       if (r.activeTo) u.to_day = idx(r.activeTo);
       if (q.weekdays !== undefined && q.weekdays !== null) u.weekdays = q.weekdays;
@@ -233,6 +338,8 @@ export async function compileInterval(intervalId: string) {
     res.vacation = [...new Set<number>(res.vacation)].sort((a, b) => a - b);
     residents.push(res);
   }
+
+  warn.push(...partial);
 
   // ---------------- academic time: the recurring series expanded to dated sessions ----------------
   const sessions = await academicSessions(pid, addDays(start, -7), end);
@@ -298,7 +405,7 @@ export async function compileInterval(intervalId: string) {
     name: `${iv.name} (${ymd(start)} to ${ymd(end)})`, start_date: ymd(start), n_days: n,
     category_order: catList.map((c) => cat(c.id)), night_categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)),
     balance_groups: Object.fromEntries(catList.map((c) => [cat(c.id), c.balanceGroup || cat(c.id)])),
-    pod_pairs: podPairs, rules: cfgRules, shift_templates: templates, academic_time: academic, residents, history,
+    pod_pairs: podPairs, rules: cfgRules, goal_order: goalOrder, shift_templates: templates, academic_time: academic, residents, history,
     ...(backup.length ? { backup } : {}),
   };
   return { interval: iv, config, compiledRules: compiled, warnings: warn, sessions };

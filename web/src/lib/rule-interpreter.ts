@@ -19,9 +19,7 @@ export type Proposal = {
   template: string;
   params: Record<string, unknown>;
   scope: "PROGRAM" | "INSTITUTION" | "ROLE" | "PARTICIPANT";
-  institutionId: string | null;
-  roleId: string | null;
-  participantId: string | null;
+  targetIds: string[]; // the institutions, roles or participants (by the scope); empty for the whole program
   level: "HARD" | "SOFT";
   weight: number | null;
   activeFrom: string | null;
@@ -72,7 +70,8 @@ export class MockRuleInterpreter implements RuleInterpreter {
     const why: string[] = [];
     const people = ctx.participants.filter((p) => new RegExp(`\\b${esc(p.lastName.toLowerCase())}\\b`).test(t))
       .sort((a, b) => t.indexOf(a.lastName.toLowerCase()) - t.indexOf(b.lastName.toLowerCase()));
-    const role = ctx.roles.find((r) => new RegExp(`\\b${esc(r.name.toLowerCase()).replace(/[-\s]+/g, "[-\\s]?")}s?\\b`).test(t));
+    const roleList = ctx.roles.filter((r) => new RegExp(`\\b${esc(r.name.toLowerCase()).replace(/[-\s]+/g, "[-\\s]?")}s?\\b`).test(t));
+    const role = roleList[0];
     const insts = ctx.institutions.filter((i) => new RegExp(`\\b(${esc(i.shortCode.toLowerCase())}|${esc(i.name.toLowerCase())}|${i.name.toLowerCase().split(/\s+/).filter((w) => w.length > 4 && w !== "hospital").map(esc).join("|") || "\\u0000"})\\b`).test(t));
     const cats = ctx.categories.filter((c) => (c.isNight && /\b(overnights?|nights?)\b/.test(t)) || new RegExp(`\\b${esc(c.name.toLowerCase())}s?( shifts?)?\\b`).test(t));
     const wd = [...new Set(DAYS.filter(([re]) => re.test(t)).flatMap(([, d]) => d))].sort();
@@ -112,12 +111,14 @@ export class MockRuleInterpreter implements RuleInterpreter {
       if (wd.length) { params.weekdays = wd; why.push(`Read the days as: ${DAYS.filter(([re]) => re.test(t)).map(([, , l]) => l).join(", ")}.`); }
     }
     const who = people[0] ?? null;
-    if (who) why.unshift(`Recognised ${who.name}.`);
-    else if (role) why.unshift(`Recognised the role ${role.name}.`);
+    // everyone named is a target, except the other person in a "work with" rule
+    const named = template === "work_with" ? [people[0]] : people;
+    if (who) why.unshift(`Recognised ${named.map((p) => p.name).join(", ")}.`);
+    else if (role) why.unshift(`Recognised the role${roleList.length > 1 ? "s" : ""} ${roleList.map((r) => r.name).join(", ")}.`);
     if (dates && template !== "custom") why.push(`Read the dates as ${dates.read}.`);
     const tpl = TEMPLATE[template];
     let scope: Proposal["scope"] = who ? "PARTICIPANT" : role ? "ROLE" : "PROGRAM";
-    if (!tpl.scopes.includes(scope)) { why.push(`This kind of rule cannot be set for a single ${scope.toLowerCase()}; proposed for the whole program instead.`); scope = tpl.scopes.includes("PROGRAM") ? "PROGRAM" : (tpl.scopes[0] as Proposal["scope"]); }
+    if (!tpl.scopes.includes(scope)) { why.push(`This kind of rule cannot be set for ${scope === "ROLE" ? "roles" : "participants"}; proposed for the whole program instead.`); scope = tpl.scopes.includes("PROGRAM") ? "PROGRAM" : (tpl.scopes[0] as Proposal["scope"]); }
     let level: Proposal["level"] = soft ? "SOFT" : "HARD";
     if (!tpl.levels.includes(level)) level = tpl.levels[0] as Proposal["level"];
     const unmapped = template === "custom";
@@ -126,7 +127,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
     void other;
     return {
       template, params, scope, level, weight: level === "SOFT" ? (/\bstrongly|really|very\b/.test(t) ? 8 : 5) : null,
-      participantId: scope === "PARTICIPANT" ? who!.id : null, roleId: scope === "ROLE" ? role?.id ?? null : null, institutionId: null,
+      targetIds: scope === "PARTICIPANT" ? named.map((p) => p.id) : scope === "ROLE" ? roleList.map((r) => r.id) : [],
       activeFrom: unmapped ? null : dates?.from ?? null, activeTo: unmapped ? null : dates?.to ?? null,
       notes: "", needsReview: unmapped, explanation: why,
     };
@@ -143,7 +144,7 @@ export class ClaudeRuleInterpreter implements RuleInterpreter {
       system: [
         "You turn a residency program administrator's plain-English scheduling restriction into ONE structured rule for an emergency medicine scheduling app.",
         "Choose the template that matches the meaning exactly. Use only ids from the lists given. Parameters must match that template's JSON schema.",
-        "scope: PROGRAM (everyone), ROLE, INSTITUTION or PARTICIPANT, and it must be one the template allows; fill only the matching id field.",
+        "scope: PROGRAM (everyone), INSTITUTION, ROLE or PARTICIPANT, and it must be one the template allows. targetIds: the ids of every institution, role or participant (matching the scope) it applies to; [] for PROGRAM.",
         "level: HARD when the wording is absolute (must, cannot, never); SOFT for preferences (prefer, try, avoid, ideally), with weight 1-10.",
         "Dates are YYYY-MM-DD; a month range with no year means the next such range from today.",
         "If nothing fits, use template \"custom\" with params {\"text\": <the original text>}, level SOFT and needsReview true. Never invent people, roles or places.",
@@ -155,7 +156,7 @@ export class ClaudeRuleInterpreter implements RuleInterpreter {
         properties: {
           template: { type: "string", enum: TEMPLATES.map((t) => t.key) }, params: { type: "object" },
           scope: { type: "string", enum: ["PROGRAM", "INSTITUTION", "ROLE", "PARTICIPANT"] },
-          institutionId: { type: ["string", "null"] }, roleId: { type: ["string", "null"] }, participantId: { type: ["string", "null"] },
+          targetIds: { type: "array", items: { type: "string" } },
           level: { type: "string", enum: ["HARD", "SOFT"] }, weight: { type: ["integer", "null"], minimum: 1, maximum: 10 },
           activeFrom: { type: ["string", "null"] }, activeTo: { type: ["string", "null"] }, notes: { type: "string" },
           needsReview: { type: "boolean" }, explanation: { type: "array", items: { type: "string" } },
@@ -168,15 +169,14 @@ export class ClaudeRuleInterpreter implements RuleInterpreter {
     const date = (d: unknown) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
     const p: Proposal = {
       template: tpl, params: tpl === "custom" ? { text: text.trim() } : (out.params ?? {}), scope,
-      participantId: scope === "PARTICIPANT" && ids.p.has(out.participantId ?? "") ? out.participantId : null,
-      roleId: scope === "ROLE" && ids.r.has(out.roleId ?? "") ? out.roleId : null,
-      institutionId: scope === "INSTITUTION" && ids.i.has(out.institutionId ?? "") ? out.institutionId : null,
+      targetIds: scope === "PROGRAM" ? [] : [...new Set((Array.isArray(out.targetIds) ? out.targetIds : []).map(String))]
+        .filter((id) => ({ PARTICIPANT: ids.p, ROLE: ids.r, INSTITUTION: ids.i } as Record<string, Set<string>>)[scope].has(id)),
       level: out.level === "SOFT" ? "SOFT" : "HARD", weight: out.level === "SOFT" ? Math.min(10, Math.max(1, Number(out.weight) || 5)) : null,
       activeFrom: date(out.activeFrom), activeTo: date(out.activeTo), notes: typeof out.notes === "string" ? out.notes.slice(0, 500) : "",
       needsReview: tpl === "custom" || !!out.needsReview, explanation: Array.isArray(out.explanation) ? out.explanation.map(String).slice(0, 12) : [],
     };
     if (!TEMPLATE[p.template].levels.includes(p.level)) p.level = TEMPLATE[p.template].levels[0] as Proposal["level"];
-    if (scope !== out.scope || (scope !== "PROGRAM" && !(p.participantId || p.roleId || p.institutionId))) { p.needsReview = true; p.explanation.push("Who this applies to needs checking."); }
+    if (scope !== out.scope || (scope !== "PROGRAM" && !p.targetIds.length)) { p.needsReview = true; p.explanation.push("Who this applies to needs checking."); }
     return p;
   }
 }

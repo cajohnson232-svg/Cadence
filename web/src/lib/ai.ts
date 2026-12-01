@@ -20,7 +20,7 @@ export const aiModel = () => process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
 export const aiLabel = () => (aiConfigured() ? `Claude (${aiModel()})` : "keyword stand-in (no AI key set)");
 
 /** Ask Claude to answer by filling in one tool's input. Returns that input, or throws with a short reason. */
-export async function askForTool<T>(opts: { system: string; user: string; tool: { name: string; description: string; input_schema: object }; maxTokens?: number }): Promise<T> {
+export async function askForTool<T>(opts: { system: string; user?: string; messages?: { role: "user" | "assistant"; content: string }[]; tool: { name: string; description: string; input_schema: object }; maxTokens?: number }): Promise<T> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("no API key");
   const ctl = new AbortController();
@@ -34,7 +34,7 @@ export async function askForTool<T>(opts: { system: string; user: string; tool: 
       body: JSON.stringify({
         model: aiModel(), max_tokens: opts.maxTokens ?? 2000, system: opts.system,
         tools: [opts.tool], tool_choice: { type: "tool", name: opts.tool.name },
-        messages: [{ role: "user", content: opts.user }],
+        messages: opts.messages ?? [{ role: "user", content: opts.user ?? "" }],
       }),
     });
   } catch (e) {

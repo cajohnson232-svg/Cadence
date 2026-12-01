@@ -8,9 +8,6 @@ import { endSession, requireAdmin, requireSession } from "@/lib/auth";
 import { ENTITIES } from "@/lib/entities";
 import { friendlyDbError, parseForm, toData, type FormState, type Row } from "@/lib/crud";
 import { dow, DOW, parseYmd, toMinutes } from "@/lib/util";
-import { validateDraft } from "@/lib/rules";
-import type { RuleDraft, RuleFormState } from "@/lib/rule-types";
-import { interpretWithFallback, type Proposal } from "@/lib/rule-interpreter";
 import { BUDGETS, cancelRun, startRun, type Budget } from "@/lib/engine";
 import { publish, publishChecks, unpublish } from "@/lib/schedules";
 
@@ -231,64 +228,6 @@ export async function saveSettings(fd: FormData) {
   });
   revalidatePath("/", "layout");
   back("/settings", "notice", "Settings saved.");
-}
-
-// ───────────────────────────── rules ─────────────────────────────
-export async function saveRule(id: string | null, _prev: RuleFormState, fd: FormData): Promise<RuleFormState> {
-  const s = await requireAdmin();
-  let draft: RuleDraft;
-  try { draft = JSON.parse(String(fd.get("draft"))); } catch { return { message: "Could not read the form. Please try again." }; }
-  const { errors, data } = await validateDraft(draft, s.programId);
-  if (!data || Object.keys(errors).length) return { errors, draft, message: "Not saved. Please fix the highlighted fields." };
-  try {
-    if (id) {
-      if (!(await db.rule.findFirst({ where: { id, programId: s.programId } }))) return { message: "Not found" };
-      await db.rule.update({ where: { id }, data });
-    } else {
-      const fromText = draft.originalText.trim();
-      await db.rule.create({ data: { ...data, programId: s.programId, createdById: s.userId, source: fromText ? "AI_ASSISTED" : "MANUAL", originalText: fromText || null } });
-    }
-  } catch (err) {
-    return { message: friendlyDbError(err), draft };
-  }
-  revalidatePath("/", "layout");
-  redirect(`/rules?notice=${encodeURIComponent("Rule saved.")}`);
-}
-export async function toggleRule(id: string, enabled: boolean) {
-  const s = await requireAdmin();
-  await db.rule.updateMany({ where: { id, programId: s.programId }, data: { enabled } });
-  revalidatePath("/", "layout");
-  back("/rules", "notice", enabled ? "Rule switched on." : "Rule switched off.");
-}
-/** System rules can be switched off or edited but not deleted. */
-export async function removeRule(id: string) {
-  const s = await requireAdmin();
-  const r = await db.rule.findFirst({ where: { id, programId: s.programId } });
-  if (!r) back("/rules", "error", "Not found");
-  if (r!.source === "SYSTEM") back(`/rules/${id}`, "error", "System rules cannot be deleted. Switch it off instead.");
-  await db.rule.delete({ where: { id } });
-  revalidatePath("/", "layout");
-  back("/rules", "notice", "Rule deleted.");
-}
-/** Plain English -> a proposed rule. Nothing is saved here. */
-export async function interpretText(text: string): Promise<{ proposal: Proposal; interpreter: string } | { error: string }> {
-  const s = await requireAdmin();
-  if (text.trim().length < 5) return { error: "Type the restriction in a sentence first." };
-  const [people, roles, inst, cats] = await Promise.all([
-    db.participant.findMany({ where: { programId: s.programId, archivedAt: null } }), db.role.findMany({ where: { programId: s.programId, archivedAt: null } }),
-    db.institution.findMany({ where: { programId: s.programId, archivedAt: null } }), db.shiftCategory.findMany({ where: { programId: s.programId } }),
-  ]);
-  try {
-    const { proposal, interpreter, fellBack } = await interpretWithFallback(text.slice(0, 2000), {
-      today: new Date().toISOString().slice(0, 10),
-      participants: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, lastName: p.lastName, roleId: p.roleId })),
-      roles: roles.map((r) => ({ id: r.id, name: r.name })), institutions: inst.map((i) => ({ id: i.id, name: i.name, shortCode: i.shortCode })),
-      categories: cats.map((c) => ({ id: c.id, name: c.name, isNight: c.isNight })),
-    });
-    return { proposal, interpreter: fellBack ? `${interpreter}, because ${fellBack}` : interpreter };
-  } catch (e) {
-    return { error: "The interpreter failed: " + String((e as Error).message).slice(0, 200) };
-  }
 }
 
 // ───────────────────────────── the resident's own requests ─────────────────────────────

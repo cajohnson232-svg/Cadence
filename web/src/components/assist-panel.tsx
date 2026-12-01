@@ -18,8 +18,11 @@ const EXAMPLES = [
   "Try to keep Dr. Lee off the Sunday before boards",
 ];
 
-export function AssistPanel({ refs, interpret, save }: {
+export function AssistPanel({ refs, interpret, save, canPublish, goals, chat }: {
   refs: RuleRefs;
+  canPublish: boolean;
+  goals: { priority: number; label: string }[];
+  chat: React.ComponentProps<typeof RuleForm>["chat"];
   interpret: (text: string) => Promise<Result>;
   save: (prev: RuleFormState, fd: FormData) => Promise<RuleFormState>;
 }) {
@@ -32,7 +35,7 @@ export function AssistPanel({ refs, interpret, save }: {
     if ("error" in r) { setError(r.error); setRes(null); } else { setError(""); setRes({ ...r, text: text.trim(), n: (res?.n ?? 0) + 1 }); }
   });
   const draft = (p: Proposal, original: string): RuleDraft => ({
-    ...emptyDraft(), scope: p.scope, institutionId: p.institutionId ?? "", roleId: p.roleId ?? "", participantId: p.participantId ?? "",
+    ...emptyDraft(), scope: p.scope, targetIds: p.targetIds,
     template: p.template, params: p.params, level: p.level, weight: String(p.weight ?? 5), activeFrom: p.activeFrom ?? "", activeTo: p.activeTo ?? "",
     notes: p.notes, needsReview: p.needsReview, originalText: original, source: "AI_ASSISTED",
   });
@@ -49,7 +52,7 @@ export function AssistPanel({ refs, interpret, save }: {
         {error && <p role="alert" className="mt-2 text-sm font-medium text-red-700">{error}</p>}
       </Card>
       {res && (
-        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" data-testid="proposal">
+        <div className="grid items-start gap-5" data-testid="proposal">
           <Card className="p-5">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">What you wrote</h2>
             <blockquote className="mt-2 border-l-2 border-brand pl-3 text-[15px]" data-testid="original-text">{res.text}</blockquote>
@@ -59,8 +62,10 @@ export function AssistPanel({ refs, interpret, save }: {
           </Card>
           <Card className="p-5">
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Proposed rule: check and change anything before saving</h2>
-            {res.proposal.needsReview && <div className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">This could not be matched to a template, so it is proposed as a custom rule flagged for manual review. Pick a template yourself if one fits.</div>}
-            <RuleForm key={res.n} action={save} initial={draft(res.proposal, res.text)} refs={refs} cancelHref="/rules" submitLabel="Confirm and save rule" />
+            {res.proposal.needsReview && <div className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{res.proposal.template === "custom"
+              ? "This could not be matched to a template, so it is proposed as a custom rule flagged for review. Pick a template yourself if one fits, or ask the AI on the right."
+              : "Flagged for review: check who it applies to (and anything else marked) before saving."}</div>}
+            <RuleForm key={res.n} action={save} initial={draft(res.proposal, res.text)} refs={refs} cancelHref="/rules" canPublish={canPublish} goals={goals} chat={chat} />
           </Card>
         </div>
       )}
