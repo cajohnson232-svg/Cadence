@@ -347,7 +347,7 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
       header(["Goal", "Result", "", "", "", "", "", "", "What the number counts"]);
       (rep.goals as Any[]).forEach((x, i) => {
         line([`${i + 1}. ${GOALS[x.name]?.label ?? x.name}`, x.score === 0 ? "Fully met" : `${g(x.score)} ${x.status === "optimal" ? "(proven best possible)" : "(best found in the time)"}`,
-          null, null, null, null, null, null, GOALS[x.name]?.counts ?? ""], { wrapLast: true });
+          null, null, null, null, null, null, GOALS[x.name]?.counts ?? "times these rules are missed, counted by their weight"], { wrapLast: true });
         ws.mergeCells(rn - 1, 2, rn - 1, 8);
         if (x.score === 0) ws.getRow(rn - 1).getCell(2).font = { color: { argb: "FF047857" } };
       });

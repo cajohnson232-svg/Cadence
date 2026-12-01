@@ -89,8 +89,12 @@ export async function eligibilityMismatches(intervalId: string, cfg: Any): Promi
 /** Stored with each run's inputs (not part of the fingerprint): which version of the compile step built them. */
 export const COMPILER_VERSION = "2026-11-18b";
 
+/** Fixes asked for on one run only (from the schedule chat): people kept off or put on shifts, and goals to work on first.
+ *  They go to the engine with this run's inputs but are not part of the stored inputs, so they never make a schedule look out of date. */
+export type RunFix = { pins?: { resident: string; forbid?: { day: number; ref?: string }[]; require?: { day: number; ref: string; name?: string }[] }[]; focus?: string[] };
+
 export async function startRun(intervalId: string, userId: string | null, budget: Budget | { seconds: number; polish: number },
-  from?: { scheduleId: string; label: string }): Promise<StartResult> {
+  from?: { scheduleId: string; label: string; kind?: "optimized" | "AI fix" }, fix?: RunFix): Promise<StartResult> {
   const b = typeof budget === "string" ? BUDGETS[budget] ?? BUDGETS.standard : budget;
   const dirE = engineDir();
   if (!existsSync(join(dirE, "run.py")))
@@ -109,7 +113,7 @@ export async function startRun(intervalId: string, userId: string | null, budget
   let sch;
   try {
     sch = await db.schedule.create({
-      data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (optimized from ${from.label})` : `Run ${n + 1}`, createdById: userId,
+      data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (${from.kind === "AI fix" ? "AI fix of" : "optimized from"} ${from.label})` : `Run ${n + 1}`, createdById: userId,
         inputSnapshot: { ...cfg, _compiler: COMPILER_VERSION }, inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
     });
   } catch (e) {
@@ -120,7 +124,18 @@ export async function startRun(intervalId: string, userId: string | null, budget
   const dir = join(workRoot(), sch.id);
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "config.json"), JSON.stringify(cfg));
+    let runCfg = cfg;
+    if (fix?.pins?.length || fix?.focus?.length) {
+      runCfg = JSON.parse(JSON.stringify(cfg));
+      for (const p of fix.pins ?? []) {
+        const r = runCfg.residents.find((x: Any) => x.id === p.resident);
+        if (!r) continue;
+        if (p.forbid?.length) r.forbid = [...(r.forbid ?? []), ...p.forbid];
+        if (p.require?.length) r.require = [...(r.require ?? []), ...p.require];
+      }
+      if (fix.focus?.length) runCfg.goal_order = [...fix.focus.filter((g) => (runCfg.goal_order ?? []).includes(g)), ...(runCfg.goal_order ?? []).filter((g: string) => !fix.focus!.includes(g))];
+    }
+    writeFileSync(join(dir, "config.json"), JSON.stringify(runCfg));
     const extra: string[] = [];
     if (from) {          // the schedule to start from: each person's clinical shifts, as day + name + clock times
       const start0 = (await db.interval.findUniqueOrThrow({ where: { id: intervalId } })).startDate.getTime();

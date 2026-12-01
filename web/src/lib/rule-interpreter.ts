@@ -71,6 +71,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
     const people = ctx.participants.filter((p) => new RegExp(`\\b${esc(p.lastName.toLowerCase())}\\b`).test(t))
       .sort((a, b) => t.indexOf(a.lastName.toLowerCase()) - t.indexOf(b.lastName.toLowerCase()));
     const roleList = ctx.roles.filter((r) => new RegExp(`\\b${esc(r.name.toLowerCase()).replace(/[-\s]+/g, "[-\\s]?")}s?\\b`).test(t));
+    if (!roleList.length && /\binterns?\b/.test(t)) roleList.push(...ctx.roles.filter((r) => /\b(pgy-?1|intern)\b/i.test(r.name)));   // "interns" = first-years
     const role = roleList[0];
     const insts = ctx.institutions.filter((i) => new RegExp(`\\b(${esc(i.shortCode.toLowerCase())}|${esc(i.name.toLowerCase())}|${i.name.toLowerCase().split(/\s+/).filter((w) => w.length > 4 && w !== "hospital").map(esc).join("|") || "\\u0000"})\\b`).test(t));
     const cats = ctx.categories.filter((c) => (c.isNight && /\b(overnights?|nights?)\b/.test(t)) || new RegExp(`\\b${esc(c.name.toLowerCase())}s?( shifts?)?\\b`).test(t));
@@ -78,7 +79,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
     const dates = dateRange(t, ctx.today);
     const soft = /\b(prefer|prefers|try|ideally|if possible|when possible|avoid|would like|rather not|where possible|aim)\b/.test(t);
     const num = (re: RegExp) => { const m = re.exec(t); return m ? Number(m[m.length - 1]) : null; };
-    const cap = "(?:no more than|not more than|max(?:imum)?(?: of)?|at most|up to|limit(?:ed)? to)\\s+";
+    const cap = "(?:no more than|not more than|(?:work )?more than|max(?:imum)?(?: of)?|at most|up to|limit(?:ed)? to)\\s+";
 
     let template = "custom";
     let params: Record<string, unknown> = { text: text.trim() };
@@ -99,7 +100,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
       template = "max_nights_per_interval"; params = { n }; why.push(`Read as at most ${n} night shifts per interval.`);
     } else if ((n = num(new RegExp(cap + "(\\d+)\\s+weekends?"))) !== null) {
       template = "weekends_per_interval"; params = { min: 0, max: n }; why.push(`Read as at most ${n} weekends per interval.`);
-    } else if ((n = num(new RegExp(cap + "(\\d+)\\s+shifts?\\s+(?:per|a|each|every|in a)\\s+week"))) !== null) {
+    } else if ((n = num(new RegExp(cap + "(\\d+)\\s+shifts?\\s+(?:(?:per|a|each|every|in a)\\s+week|in (?:any|a|each) (?:7|seven)[- ]days?)"))) !== null) {
       template = "max_shifts_per_week"; params = { n }; why.push(`Read as at most ${n} shifts per week.`);
     } else if ((n = num(new RegExp(cap + "(\\d+)\\s+shifts?"))) !== null) {
       template = "max_shifts_per_interval"; params = { n }; why.push(`Read as at most ${n} shifts per interval.`);

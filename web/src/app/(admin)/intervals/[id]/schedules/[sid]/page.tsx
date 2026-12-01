@@ -11,6 +11,8 @@ import { BUDGETS } from "@/lib/engine";
 import { Select } from "@/components/ui/input";
 import { GOALS, categoryColors, fmtDuration, fmtWhen, shortCodes, standing, tint } from "@/lib/schedule-view";
 import { Flash } from "@/components/entity-pages";
+import { ScheduleChat } from "@/components/schedule-chat";
+import { runChatFix, saveChatRule, scheduleMessages, sendScheduleMessage } from "@/app/schedule-chat-actions";
 import { ScheduleCalendar, calendarScope } from "@/components/schedule-calendar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Card, Notice, td, th } from "@/components/ui/misc";
@@ -55,13 +57,14 @@ export default async function ScheduleReview({ params, searchParams }: { params:
           {iv.name} · {sch.label ?? "Schedule"} <Badge tone={st.tone} data-testid="schedule-status">{st.text}</Badge>
         </h1>
         <p className="mt-1 text-sm text-muted">
-          {fmtRange(iv.startDate, iv.endDate)} · {sch.source === "SOLVER" ? "generated" : sch.source === "IMPORT" ? "imported" : "entered"} {fmtWhen(sch.createdAt, tz)}
+          {fmtRange(iv.startDate, iv.endDate)} · {sch.source === "SOLVER" ? "generated" : sch.source === "IMPORT" ? "imported" : rep?.edited_from ? "edited by hand" : "entered"} {fmtWhen(sch.createdAt, tz)}
           {creator ? ` by ${creator.name}` : ""}{rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {sch.runStatus === "DONE" && <a href={`${here}/xlsx`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="download-xlsx" title="Excel workbook: By person, By shift, Calendar, and Goals & checks">Download Excel</a>}
         {sch.runStatus === "DONE" && <a href={`${here}/csv`} className={buttonVariants({ variant: "outline", size: "sm" })} title="One line per person per shift">Download CSV</a>}
+        {sch.runStatus === "DONE" && <Link href={`${here}/edit`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="edit-by-hand">Edit by hand</Link>}
         <Link href={`${hub}?tab=schedule#generate`} className={buttonVariants({ variant: "outline", size: "sm" })}>Generate again</Link>
         {sch.status === "PUBLISHED"
           ? <form action={unpublishSchedule.bind(null, id, here)}><Button variant="outline" size="sm">Unpublish</Button></form>
@@ -126,6 +129,12 @@ export default async function ScheduleReview({ params, searchParams }: { params:
     <>
       {head}
       <Flash sp={sp} />
+      {rep?.edited_from && (
+        <Notice tone="blue">
+          <span data-testid="edited-notice">Changed by hand ({(rep.changes ?? []).length} change{(rep.changes ?? []).length === 1 ? "" : "s"}) from <Link href={`${hub}/schedules/${rep.edited_from}`} className="underline">the schedule it was made from</Link>. Every hard rule was checked again on the result.</span>
+          {(rep.changes ?? []).length > 0 && <details className="mt-1"><summary className="cursor-pointer">What changed</summary><ol className="mt-1 list-decimal pl-5">{(rep.changes as string[]).map((c, i) => <li key={i}>{c}</li>)}</ol></details>}
+        </Notice>
+      )}
       {sch.status === "PUBLISHED" && <Notice tone="green">Published {fmtWhen(sch.publishedAt, tz)}. Participants see these shifts on their own page and in their calendar link.</Notice>}
       {checks.stale && (
         <Notice tone="amber">
@@ -202,6 +211,13 @@ export default async function ScheduleReview({ params, searchParams }: { params:
         </Card>
       )}
 
+      {sch.runStatus === "DONE" && rep && (
+        <ScheduleChat sid={sid} initial={await scheduleMessages(sid)} canPublish={s.access === "ADMIN"}
+          people={Object.fromEntries(everyone.map((p) => [p.id, `${p.firstName} ${p.lastName}`]))}
+          days={days.map((d) => `${DOW[dow(d)]} ${d.getUTCMonth() + 1}/${d.getUTCDate()}`)}
+          goals={Object.fromEntries(Object.entries(GOALS).map(([k, v]) => [k, v.label]))}
+          send={sendScheduleMessage} saveRule={saveChatRule} run={runChatFix} />
+      )}
       {sch.runStatus === "DONE" && rep && (
         <Card className="mb-5 p-4" data-testid="optimize-card">
           <h2 className="text-base font-semibold">Optimize this schedule</h2>
@@ -446,7 +462,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
                         <td className={cn(td, "w-8 text-muted tabular-nums")}>{i + 1}</td>
                         <td className={cn(td, "font-medium")}>{GOALS[x.name]?.label ?? x.name}</td>
                         <td className={td}>{x.score === 0 ? <Badge tone="green">Fully met</Badge> : <><span className="font-semibold tabular-nums">{g(x.score)}</span> <span className="text-xs text-muted">{x.status === "optimal" ? "(proven the best possible)" : "(best found in the time)"}</span></>}</td>
-                        <td className={cn(td, "text-muted")}>{GOALS[x.name]?.counts ?? ""}</td>
+                        <td className={cn(td, "text-muted")}>{GOALS[x.name]?.counts ?? "times these rules are missed, counted by their weight"}</td>
                       </tr>
                     ))}
                   </tbody>

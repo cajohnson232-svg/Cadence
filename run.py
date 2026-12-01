@@ -64,13 +64,15 @@ if a.initial:
     initial, missing = schedio.match(P, entries)
     if missing:
         raise SystemExit(f"AssertionError: {missing} shift(s) of the schedule to optimize no longer match the inputs")
-    if any(r.forbid or r.require for r in P.residents):
+    pinned = any(r.forbid or r.require for r in P.residents)
+    if pinned:
         initial = schedio.apply_pins(P, initial)
-        V0, _, _ = validator.validate(P, initial)
-        if V0:            # the fixes asked for cannot be made by editing the schedule alone: build a new one around them
-            print(f"The requested changes break {len(V0)} hard rule(s) in the old schedule (e.g. {V0[0]}); building a new schedule instead.")
-            warnings.append("The requested changes could not be made by editing the old schedule alone, so a new schedule was built around them.")
-            initial = None
+    V0, _, _ = validator.validate(P, initial)
+    if V0:                # cannot start from it (a fix asked for, or a schedule changed by hand): build a new one instead
+        print(f"The schedule to start from breaks {len(V0)} hard rule(s) (e.g. {V0[0]}); building a new schedule instead.")
+        warnings.append(("The requested changes could not be made by editing the old schedule alone" if pinned else
+                         "The schedule to start from broke a hard rule") + ", so a new schedule was built" + (" around them." if pinned else "."))
+        initial = None
 S = solver.Scheduler(P, backend=a.backend, progress=progress)
 res = S.run(strategy=a.strategy, seconds=a.seconds, polish_seconds=a.polish_seconds, initial=initial)
 A = res["assignment"]

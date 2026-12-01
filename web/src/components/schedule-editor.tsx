@@ -1,0 +1,280 @@
+"use client";
+
+// Edit a schedule by hand before publishing or downloading it: drag a shift to another person (on the same day, a drop
+// on someone who already works that day swaps the two), to another day where the same shift has an open place, or
+// onto the open-shifts row to leave it open. On a touch screen or keyboard: click a shift, then click where it goes.
+// After every move the engine's independent checker runs on the whole schedule; if the move breaks a hard rule a
+// warning names the rule (and the AI explains it, when it is switched on). Saving makes a new draft; the schedule this
+// started from never changes.
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CheckResult, EditRow } from "@/lib/schedule-edit";
+import { explainIssue } from "@/lib/rule-explain";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/util";
+
+type Person = { id: string; name: string; short: string; role: string; min: number | null; max: number | null; vacation: number[]; off: number[]; req: number[] };
+type Day = { label: string; date: string; weekend: boolean; academic: string | null };
+type Issue = { who: string; text: string; rule: string; asks: string };
+type Warning = { move: string; issues: Issue[]; ai?: { text: string; by: string } | null; loadingAi: boolean; before: EditRow[]; beforeCheck: CheckResult };
+
+const tint = (c: string, pct = 20) => `color-mix(in srgb, ${c} ${pct}%, white)`;
+const hm = (m: number) => `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String(((m % 60) + 60) % 60).padStart(2, "0")}`;
+const issuesOf = (c: CheckResult) => [...c.violations, ...c.backup, ...c.over.map((o) => ({ resident: null, text: o.text }))];
+const keyOf = (i: { resident: string | null; text: string }) => `${i.resident ?? ""}|${i.text}`;
+
+export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, colors, codes, sites, check, explain, save }: {
+  sid: string; label: string; reviewHref: string; days: Day[]; people: Person[]; initialRows: EditRow[]; initialCheck: CheckResult;
+  colors: Record<string, { color: string; night: boolean }>; codes: Record<string, string>; sites: Record<string, string>;
+  check: (sid: string, rows: EditRow[]) => Promise<CheckResult | { error: string }>;
+  explain: (sid: string, move: string, issues: Issue[]) => Promise<{ text: string; by: string } | null>;
+  save: (sid: string, rows: EditRow[], changes: string[]) => Promise<{ id: string; url: string } | { error: string }>;
+}) {
+  const router = useRouter();
+  const [rows, setRows] = useState<EditRow[]>(initialRows);
+  const [result, setResult] = useState<CheckResult>(initialCheck);
+  const [changes, setChanges] = useState<string[]>([]);
+  const [history, setHistory] = useState<{ rows: EditRow[]; check: CheckResult; changes: string[] }[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "red" | "amber" | "green"; text: string } | null>(null);
+  const [warning, setWarning] = useState<Warning | null>(null);
+  const [saving, setSaving] = useState(false);
+  const seq = useRef(0);
+  const name = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people]);
+  const n = days.length;
+
+  const at = useMemo(() => {
+    const m = new Map<string, EditRow[]>();
+    for (const r of rows) {
+      const k = `${r.participantId ?? "open"}|${r.day}|${r.backup ? "b" : "c"}`;
+      m.set(k, [...(m.get(k) ?? []), r]);
+    }
+    return m;
+  }, [rows]);
+  const shiftOf = (pid: string | null, day: number) => at.get(`${pid ?? "open"}|${day}|c`) ?? [];
+  const backupOf = (pid: string, day: number) => at.get(`${pid}|${day}|b`) ?? [];
+  const desc = (r: EditRow) => `${r.name} (${codes[r.name] ?? r.name}) on ${days[r.day]?.label} ${days[r.day]?.date}`;
+  const broken = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const i of issuesOf(result)) if (i.resident) m.set(i.resident, [...(m.get(i.resident) ?? []), i.text]);
+    return m;
+  }, [result]);
+
+  const runCheck = useCallback(async (next: EditRow[], move: string, before: EditRow[], beforeCheck: CheckResult) => {
+    const my = ++seq.current;
+    setChecking(true);
+    const r = await check(sid, next);
+    if (my !== seq.current) return;
+    setChecking(false);
+    if ("error" in r) { setNotice({ tone: "red", text: r.error }); return; }
+    setResult(r);
+    const old = new Set(issuesOf(beforeCheck).map(keyOf));
+    const added = issuesOf(r).filter((i) => !old.has(keyOf(i)));
+    if (added.length) {
+      const issues = added.map((i) => ({ who: i.resident ? name.get(i.resident) ?? "Someone" : "The schedule", text: i.text, ...explainIssue(i.text) }));
+      setWarning({ move, issues, loadingAi: true, before, beforeCheck });
+      const ai = await explain(sid, move, issues).catch(() => null);
+      setWarning((w) => (w && w.move === move ? { ...w, ai, loadingAi: false } : w));
+    }
+  }, [check, explain, name, sid]);
+
+  const apply = (next: EditRow[], move: string) => {
+    setHistory((h) => [...h, { rows, check: result, changes }]);
+    setChanges((c) => [...c, move]);
+    const before = rows, beforeCheck = result;
+    setRows(next); setSelected(null); setNotice(null);
+    void runCheck(next, move, before, beforeCheck);
+  };
+
+  /** Move the shift `key` to person `to` (null = leave it open) on day `day`. */
+  const move = (key: string, to: string | null, day: number) => {
+    const r = rows.find((x) => x.key === key);
+    if (!r || r.backup) return;
+    const from = r.participantId;
+    if (day === r.day) {
+      if (to === from) return;
+      if (to === null) return apply(rows.map((x) => (x.key === key ? { ...x, participantId: null } : x)), `${name.get(from!)} taken off ${desc(r)}: it is now open`);
+      const theirs = shiftOf(to, day)[0];
+      if (theirs) {
+        const next = rows.map((x) => (x.key === key ? { ...x, participantId: to } : x.key === theirs.key ? { ...x, participantId: from } : x));
+        return apply(next, from ? `Swapped ${name.get(from)}'s ${desc(r)} with ${name.get(to)}'s ${theirs.name} (${codes[theirs.name]})`
+          : `${name.get(to)} given the open ${desc(r)}; their ${theirs.name} (${codes[theirs.name]}) is now open`);
+      }
+      return apply(rows.map((x) => (x.key === key ? { ...x, participantId: to } : x)), from ? `${desc(r)} moved from ${name.get(from)} to ${name.get(to)}` : `${name.get(to)} given the open ${desc(r)}`);
+    }
+    // another day: the same shift must have an open place there, and the person must be free that day
+    const who = to ?? from;
+    if (!who) return setNotice({ tone: "amber", text: "An open shift can only be given to someone on its own day." });
+    if (to === null) return setNotice({ tone: "amber", text: "To leave a shift open, drop it on the open-shifts row of its own day." });
+    const place = rows.find((x) => !x.backup && x.participantId === null && x.day === day && x.name === r.name && x.shiftId === r.shiftId);
+    if (!place) return setNotice({ tone: "amber", text: `${r.name} has no open place on ${days[day].label} ${days[day].date}. To trade shifts, drop it on someone's shift on its own day (that swaps them).` });
+    if (shiftOf(who, day).length) return setNotice({ tone: "amber", text: `${name.get(who)} already works on ${days[day].label} ${days[day].date}. Move that shift first.` });
+    const next = rows.map((x) => (x.key === place.key ? { ...x, participantId: who } : x.key === key && from ? { ...x, participantId: null } : x));
+    apply(next, `${desc(r)} moved to ${days[day].label} ${days[day].date} for ${name.get(who)}` + (from ? `; ${days[r.day].label} ${days[r.day].date} is now open` : ""));
+  };
+
+  const undo = () => {
+    const last = history.at(-1);
+    if (!last) return;
+    seq.current++;
+    setRows(last.rows); setResult(last.check); setChanges(last.changes); setHistory((h) => h.slice(0, -1)); setChecking(false); setWarning(null);
+  };
+  const reset = () => { seq.current++; setRows(initialRows); setResult(initialCheck); setChanges([]); setHistory([]); setChecking(false); setWarning(null); };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setSelected(null); setWarning(null); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+  const onSave = async () => {
+    setSaving(true);
+    const r = await save(sid, rows, changes);
+    setSaving(false);
+    if ("error" in r) return setNotice({ tone: "red", text: r.error });
+    router.push(r.url);
+  };
+
+  const drop = (to: string | null, day: number) => ({
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); const k = e.dataTransfer.getData("text/plain"); if (k) move(k, to, day); },
+    onClick: () => { if (selected) move(selected, to, day); },
+  });
+  const chip = (r: EditRow, small = false) => {
+    const c = colors[r.categoryId] ?? { color: "#64748b", night: false };
+    return (
+      <button key={r.key} type="button" draggable data-key={r.key} data-testid="chip"
+        onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.key); e.dataTransfer.effectAllowed = "move"; }}
+        onClick={(e) => { e.stopPropagation(); setSelected(selected === r.key ? null : r.key); }}
+        title={`${r.name} · ${sites[r.institutionId] ?? ""}\n${days[r.day]?.label} ${days[r.day]?.date} ${hm(r.start)}–${hm(r.end)}${r.participantId ? `\n${name.get(r.participantId)}` : "\nOpen"}\nDrag it, or click it and then click where it goes.`}
+        className={cn("block w-full cursor-grab rounded px-0.5 text-[10.5px] font-semibold leading-4 active:cursor-grabbing", small && "my-px",
+          selected === r.key && "ring-2 ring-brand ring-offset-1", !r.participantId && "border border-dashed border-red-400 text-red-700")}
+        style={{ background: r.participantId ? tint(c.color, c.night ? 32 : 20) : "#fff1f2" }}>
+        {codes[r.name] ?? "?"}
+      </button>
+    );
+  };
+
+  const issues = issuesOf(result);
+  const openCount = rows.filter((r) => !r.participantId && !r.backup).length;
+  const th = "border-b border-line px-0.5 py-1 text-center text-[11px] font-medium leading-tight";
+  let lastRole = "";
+  return (
+    <div className="space-y-3">
+      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white/95 px-3 py-2 shadow-sm backdrop-blur" data-testid="editor-bar">
+        <span className={cn("rounded px-2 py-0.5 text-sm font-medium", checking ? "bg-slate-100 text-muted" : issues.length ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800")} data-testid="editor-status">
+          {checking ? "Checking every rule…" : issues.length ? `${issues.length} hard rule${issues.length === 1 ? "" : "s"} broken` : "No hard rule broken"}
+        </span>
+        <span className={cn("text-sm", openCount ? "text-red-700" : "text-muted")}>{openCount} open</span>
+        {result.short.length > 0 && <span className="text-sm text-amber-700">{result.short.length} below contract minimum</span>}
+        <span className="text-sm text-muted">· {changes.length} change{changes.length === 1 ? "" : "s"}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={undo} disabled={!history.length}>Undo</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={reset} disabled={!history.length}>Start over</Button>
+          <Link href={reviewHref} className={buttonVariants({ variant: "ghost", size: "sm" })}>Leave without saving</Link>
+          <Button type="button" size="sm" onClick={onSave} disabled={saving || checking || !changes.length} data-testid="save-edit">{saving ? "Saving…" : "Save as a new draft"}</Button>
+        </div>
+      </div>
+      {notice && <div role="status" className={cn("rounded-md px-3 py-2 text-sm", notice.tone === "red" ? "bg-red-50 text-red-700" : notice.tone === "amber" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
+      <p className="text-xs text-muted">
+        Drag a shift onto another person on the same day to give it to them (onto someone&apos;s shift: the two swap), onto the red <b>Open</b> row to leave it open, or to another day where that shift has an open place.
+        Or click a shift, then click where it goes. Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
+      </p>
+
+      <div className="overflow-x-auto rounded-lg border border-line bg-white" onClick={() => setSelected(null)}>
+        <table className="border-collapse text-sm" data-testid="editor-grid">
+          <thead>
+            <tr>
+              <th className="sticky left-0 z-10 min-w-40 border-b border-line bg-white px-3 py-1 text-left text-xs font-semibold uppercase tracking-wide text-muted">Participant</th>
+              <th className={cn(th, "px-2")}>Shifts</th>
+              {days.map((d, i) => <th key={i} title={d.academic ?? undefined} className={cn(th, "min-w-[36px]", d.weekend && "bg-slate-100", d.academic && "bg-sky-100")}>{d.label.slice(0, 2)}<br />{d.date}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="bg-red-50/40" data-person="open">
+              <th scope="row" className="sticky left-0 z-10 border-b border-line bg-red-50 px-3 py-1 text-left text-xs font-semibold text-red-800">Open (nobody on it)</th>
+              <td className="border-b border-l border-line px-2 text-center text-xs tabular-nums text-red-700">{openCount || "·"}</td>
+              {days.map((_, i) => (
+                <td key={i} data-day={i} {...drop(null, i)} className={cn("border-b border-l border-line px-0.5 py-0.5 align-top", selected && "cursor-pointer hover:bg-red-100")}>
+                  {shiftOf(null, i).filter((r) => !r.backup).map((r) => chip(r, true))}
+                </td>
+              ))}
+            </tr>
+            {people.flatMap((p) => {
+              const mine = rows.filter((r) => r.participantId === p.id && !r.backup);
+              const out = p.min !== null && (mine.length < p.min || (p.max !== null && mine.length > p.max));
+              const head = p.role !== lastRole ? [<tr key={"r" + p.role}><td colSpan={n + 2} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role}</td></tr>] : [];
+              lastRole = p.role;
+              const bad = broken.get(p.id);
+              return [...head, (
+                <tr key={p.id} data-person={p.id}>
+                  <th scope="row" title={bad?.join("\n")} className={cn("sticky left-0 z-10 whitespace-nowrap border-b border-line px-3 py-1 text-left font-normal", bad ? "bg-red-50 text-red-800" : "bg-white")}>
+                    {p.name}{bad && <span className="ml-1 text-xs" aria-label="breaks a hard rule">⚠</span>}
+                  </th>
+                  <td className={cn("whitespace-nowrap border-b border-l border-line px-2 text-center tabular-nums", out && "bg-red-50 font-semibold text-red-700")}>
+                    {mine.length}{p.min !== null && <span className="text-[11px] text-muted"> /{p.min === p.max ? p.max : `${p.min}–${p.max}`}</span>}
+                  </td>
+                  {days.map((d, i) => {
+                    const here = shiftOf(p.id, i), bu = backupOf(p.id, i);
+                    const tag = !here.length && (p.vacation.includes(i) ? "VAC" : p.off.includes(i) ? "off" : p.req.includes(i) ? "req" : bu.length ? "BU" : "");
+                    return (
+                      <td key={i} data-day={i} {...drop(p.id, i)}
+                        className={cn("h-7 border-b border-l border-line px-0.5 py-0.5 text-center align-middle", d.weekend && "bg-slate-50", selected && "cursor-pointer hover:bg-brand-soft",
+                          tag === "VAC" && "bg-slate-200", here.length && p.req.includes(i) && "outline outline-2 -outline-offset-2 outline-red-500")}>
+                        {here.map((r) => chip(r))}
+                        {tag && <span className={cn("text-[10px]", tag === "BU" ? "font-semibold text-violet-700" : "text-slate-500")} title={tag === "BU" ? "On backup (on call): not moved by the editor" : undefined}>{tag}</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              )];
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <section className="rounded-lg border border-line bg-white p-3" data-testid="editor-issues">
+          <h2 className="mb-1 text-sm font-semibold">Hard rules broken ({issues.length})</h2>
+          {!issues.length ? <p className="text-sm text-muted">None. The independent check passes.</p> : (
+            <ul className="max-h-64 space-y-1.5 overflow-y-auto text-sm">
+              {issues.map((i, k) => { const e = explainIssue(i.text); return <li key={k}><b>{i.resident ? name.get(i.resident) : "Schedule"}</b>: {i.text} <span className="text-xs text-muted">({e.rule})</span></li>; })}
+            </ul>
+          )}
+          {issues.length > 0 && <p className="mt-2 text-xs text-muted">You can save with rules broken, but the draft cannot be published until they are fixed.</p>}
+        </section>
+        <section className="rounded-lg border border-line bg-white p-3">
+          <h2 className="mb-1 text-sm font-semibold">Changes ({changes.length})</h2>
+          {!changes.length ? <p className="text-sm text-muted">Nothing changed yet.</p> : <ol className="max-h-64 list-decimal space-y-1 overflow-y-auto pl-5 text-sm">{changes.map((c, i) => <li key={i}>{c}</li>)}</ol>}
+        </section>
+      </div>
+
+      {warning && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="warn-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" data-testid="rule-warning">
+          <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl">
+            <h2 id="warn-title" className="text-base font-semibold text-red-800">This change breaks {warning.issues.length === 1 ? "a hard rule" : `${warning.issues.length} hard rules`}</h2>
+            <p className="mt-1 text-sm text-muted">{warning.move}</p>
+            <ul className="mt-3 space-y-2">
+              {warning.issues.map((i, k) => (
+                <li key={k} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm">
+                  <div className="font-medium text-red-800">{i.rule}</div>
+                  <div className="text-red-900">{i.who}: {i.text}</div>
+                  <div className="mt-0.5 text-xs text-red-800/80">{i.asks}</div>
+                </li>
+              ))}
+            </ul>
+            {warning.loadingAi && <p className="mt-3 text-xs text-muted">Asking the AI to explain…</p>}
+            {warning.ai && <div className="mt-3 rounded-md bg-surface px-3 py-2 text-sm" data-testid="ai-explanation"><div className="whitespace-pre-wrap">{warning.ai.text}</div><div className="mt-1 text-xs text-muted">Explained by {warning.ai.by}. The rule check itself is exact, not AI.</div></div>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setWarning(null)}>Keep it for now</Button>
+              <Button type="button" onClick={() => { const w = warning; seq.current++; setRows(w.before); setResult(w.beforeCheck); setChanges((c) => c.slice(0, -1)); setHistory((h) => h.slice(0, -1)); setWarning(null); setChecking(false); }}>Undo this change</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
