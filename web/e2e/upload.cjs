@@ -106,6 +106,19 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go(broken.url);
   ok(/It breaks \d+ hard rule/.test(broken.notice) && await p.getByTestId("publish-blocked").isVisible(), `an upload that breaks a hard rule is saved as a draft, but publishing is refused (${(await p.getByTestId("publish-blocked").innerText()).slice(0, 80)})`);
 
+  // ── a workbook saved again by another program (here openpyxl, which writes the cell notes with full paths, as some
+  //    spreadsheet programs do; the first Excel reader used could not open such files) ──
+  {
+    const fs = require("fs"), os = require("os"), path = require("path"), { execFileSync } = require("child_process");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resave-"));
+    const wb = await load(original), ws = wb.getWorksheet("By person");
+    cellOf(ws, clean.A.rn, clean.d).value = clean.z; cellOf(ws, clean.B.rn, clean.d).value = clean.a;
+    fs.writeFileSync(path.join(dir, "in.xlsx"), await save(wb));
+    execFileSync("python3", ["-c", "import openpyxl,sys; w=openpyxl.load_workbook(sys.argv[1]); w.save(sys.argv[2])", path.join(dir, "in.xlsx"), path.join(dir, "out.xlsx")]);
+    const r = await upload(R1, "saved-elsewhere.xlsx", fs.readFileSync(path.join(dir, "out.xlsx")));
+    ok(!r.error && /4 changes from/.test(r.notice), `a workbook saved again by another spreadsheet program is read (${r.error || r.notice.slice(0, 80)})`);
+  }
+
   // ── 2. refused, with nothing saved ──
   let n0 = await count();
   let r = await upload(R1, "same.xlsx", original);

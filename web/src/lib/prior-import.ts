@@ -9,6 +9,7 @@
 // Dates can be real Excel dates, 2027-01-11, 1/11/2027, 1/11, "Jan 11", or just a day number ("Mon 11"),
 // in which case the month comes from a date range in the sheet's title or from the interval itself.
 import ExcelJS from "exceljs";
+import { readXlsxValues } from "@/lib/xlsx-values";
 import { addDays, dayDiff, ymd } from "@/lib/util";
 import { shortCodes } from "@/lib/schedule-view";
 
@@ -303,7 +304,10 @@ export async function readGrids(buf: Buffer, filename: string): Promise<Grid[]> 
     return [{ name: filename, rows }];
   }
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  try { await wb.xlsx.load(buf as unknown as ArrayBuffer); } catch {
+    // ExcelJS cannot open some workbooks other programs saved correctly: read the cell values directly instead
+    return (await readXlsxValues(buf)).map(({ name, rows }) => ({ name, rows: rows.map((r) => (r ?? []).map((v) => (v instanceof Date || typeof v === "number" || v == null ? v : text(v)))) }));
+  }
   return wb.worksheets.map((ws) => {
     const rows: Cell[][] = [];
     ws.eachRow({ includeEmpty: true }, (row, rn) => {
