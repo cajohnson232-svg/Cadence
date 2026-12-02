@@ -1,6 +1,7 @@
 // Review one schedule: who works what, what is still open, whether every hard rule holds,
 // how the goals came out, and the publish / unpublish / discard decisions.
 import Link from "next/link";
+import { uploadSchedule } from "@/app/schedule-edit-actions";
 import { notFound, redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -57,7 +58,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
           {iv.name} · {sch.label ?? "Schedule"} <Badge tone={st.tone} data-testid="schedule-status">{st.text}</Badge>
         </h1>
         <p className="mt-1 text-sm text-muted">
-          {fmtRange(iv.startDate, iv.endDate)} · {sch.source === "SOLVER" ? "generated" : sch.source === "IMPORT" ? "imported" : rep?.edited_from ? "edited by hand" : "entered"} {fmtWhen(sch.createdAt, tz)}
+          {fmtRange(iv.startDate, iv.endDate)} · {sch.source === "SOLVER" ? "generated" : sch.source === "IMPORT" ? "imported" : rep?.uploaded_file ? "uploaded from a file" : rep?.edited_from ? "edited by hand" : "entered"} {fmtWhen(sch.createdAt, tz)}
           {creator ? ` by ${creator.name}` : ""}{rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}` : ""}
         </p>
       </div>
@@ -131,9 +132,26 @@ export default async function ScheduleReview({ params, searchParams }: { params:
       <Flash sp={sp} />
       {rep?.edited_from && (
         <Notice tone="blue">
-          <span data-testid="edited-notice">Changed by hand ({(rep.changes ?? []).length} change{(rep.changes ?? []).length === 1 ? "" : "s"}) from <Link href={`${hub}/schedules/${rep.edited_from}`} className="underline">the schedule it was made from</Link>. Every hard rule was checked again on the result.</span>
+          <span data-testid="edited-notice">{rep.uploaded_file ? <>Uploaded from <b>{rep.uploaded_file}</b></> : "Changed by hand"} ({(rep.changes ?? []).length} change{(rep.changes ?? []).length === 1 ? "" : "s"}) from <Link href={`${hub}/schedules/${rep.edited_from}`} className="underline">the schedule it was made from</Link>. Every hard rule was checked again on the result.</span>
+          {(rep.upload_notes ?? []).length > 0 && <ul className="mt-1 list-disc pl-5" data-testid="upload-notes">{(rep.upload_notes as string[]).map((c, i) => <li key={i}>{c}</li>)}</ul>}
           {(rep.changes ?? []).length > 0 && <details className="mt-1"><summary className="cursor-pointer">What changed</summary><ol className="mt-1 list-decimal pl-5">{(rep.changes as string[]).map((c, i) => <li key={i}>{c}</li>)}</ol></details>}
         </Notice>
+      )}
+      {sch.runStatus === "DONE" && sch.inputSnapshot && (
+        <details className="mb-4 rounded-lg border border-line bg-white px-3 py-2 text-sm" id="upload" data-testid="upload-edited" open={!!sp.error}>
+          <summary className="cursor-pointer font-medium text-brand">Upload an edited copy (Excel or CSV)</summary>
+          <form action={uploadSchedule.bind(null, sid)} className="mt-2 space-y-2">
+            <p className="max-w-3xl text-xs text-muted">
+              Download this schedule with &ldquo;Download Excel&rdquo; or &ldquo;Download CSV&rdquo;, change who works which shift and who is on backup (on the
+              By person sheet, where BU marks a backup day, or on the By shift sheet, not both), and upload it here. It is compared with {sch.label ?? "this schedule"}, every hard rule is checked again by the same
+              checker the engine uses, and it is saved as a new draft listing every change. This schedule is not changed. Publish the new draft
+              from its own page; one that breaks a hard rule cannot be published until it is fixed. Shift times come from the schedule, not the file;
+              backup days are checked against the backup rules too.
+            </p>
+            <input type="file" name="file" required accept=".xlsx,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" aria-label="Edited schedule file" className="block text-xs" />
+            <Button size="sm" variant="outline">Upload and check</Button>
+          </form>
+        </details>
       )}
       {sch.status === "PUBLISHED" && <Notice tone="green">Published {fmtWhen(sch.publishedAt, tz)}. Participants see these shifts on their own page and in their calendar link.</Notice>}
       {checks.stale && (

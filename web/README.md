@@ -267,6 +267,25 @@ checker's answer, never the AI's. Backup days are shown and checked but not move
 result as "Run 2 (edited)" with the changes listed, the original untouched; publish or download it from there. A draft
 that breaks a hard rule can be saved but not published.
 
+**Uploading a schedule edited in Excel (1 Dec 2026).** Download a finished schedule ("Download Excel" or "Download CSV"),
+change who works which shift in Excel, and upload it: from that schedule's page ("Upload an edited copy") or from the
+interval's Schedule tab ("Upload a schedule edited in Excel"; the run it came from is the one named in the workbook's
+title, or the one the file differs from least, or the one chosen). The file is read like the previous-block upload
+(people by date, shifts by date, or a list; codes or names) and compared with that run (`schedule-upload.ts`): every
+shift keeps its place, day and times, and the file only decides who is on it; a person put on a shift the run did not
+have that day gets that shift's usual times. Change one sheet only: if "By person" and "By shift" were both changed,
+differently, it is refused. The engine's own checker (`check.py`) then checks the whole result. **Refused, nothing
+saved**: a file that does not read as this interval's schedule, an unchanged file, a person not assigned to the
+interval, a shift on a day it does not run, more people on a shift than its maximum, someone twice on one shift.
+**Otherwise saved as a new draft** "Run 1 (uploaded)", with every change listed person by person, the file's name,
+anything that could not be read, and anyone left with no shifts. The run it came from is not changed. It is published
+like any other schedule: a draft that breaks a hard rule (shown on its page) cannot be published until fixed. **Backup
+(on call) days are read from the file too**: a BU cell on "By person" (or the backup line's name, when there is more
+than one line), a backup line on "By shift", a backup row of the CSV. They are checked against the backup rules (who
+can take it, days between, not around nights or vacation, ...); two people on one backup day is refused. A file with no
+backup days at all (a hand-made list, say) keeps the run's backup days, and says so. `e2e/upload.cjs` downloads a run, edits the workbook and the CSV (shifts and backup
+days), and covers each case, through to publishing.
+
 **Asking the AI to fix or improve a schedule (1 Dec 2026).** A conversation box on every finished schedule. A request
 ("Kim needs Jan 15 off", "too many nights in a row for the PGY-1s") becomes a plan: people kept off days or shifts, people
 put on a particular shift, and goals to work on first. The AI then asks **why**; the fix cannot run until a reason is
@@ -340,6 +359,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
+    npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
     npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 
     # a new hosted site, from first visit to start over (61 checks, about 2 minutes). Needs an EMPTY database:

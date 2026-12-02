@@ -10,6 +10,7 @@ import { BUDGETS, runProgress, settleInterval } from "@/lib/engine";
 import { fmtDuration, fmtWhen, shiftsToFill, standing } from "@/lib/schedule-view";
 import { RunProgress } from "@/components/run-progress";
 import { addPriorShift, clearPriorShifts, deletePriorShift, pastePriorShifts, uploadPriorShifts } from "@/app/prior-actions";
+import { uploadScheduleFor } from "@/app/schedule-edit-actions";
 import { Select } from "@/components/ui/input";
 import { Flash } from "@/components/entity-pages";
 import { RequestStatusButtons } from "@/components/request-buttons";
@@ -394,6 +395,27 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
       )}
 
       {!prevPublished && <PriorShifts c={c} id={id} />}
+
+      {schedules.some((x) => x.runStatus === "DONE") && (
+        <details className="mb-5 rounded-lg border border-line bg-white px-4 py-3 text-sm" id="upload" data-testid="upload-schedule">
+          <summary className="cursor-pointer font-medium text-brand">Upload a schedule edited in Excel</summary>
+          <form action={uploadScheduleFor.bind(null, id)} className="mt-2 space-y-2">
+            <p className="max-w-3xl text-xs text-muted">
+              A schedule downloaded here (Excel or CSV) and changed in Excel. It is compared with the schedule it was downloaded from, every hard rule
+              is checked again, and it is saved as a new draft listing every change, ready to review and publish.
+            </p>
+            <label className="block text-xs">
+              <span className="mb-1 block font-medium">Downloaded from</span>
+              <Select name="base" defaultValue="" className="w-80">
+                <option value="">Work it out from the file</option>
+                {schedules.filter((x) => x.runStatus === "DONE").map((x) => <option key={x.id} value={x.id}>{x.label ?? "Schedule"}{x.status === "PUBLISHED" ? " (published)" : ""}</option>)}
+              </Select>
+            </label>
+            <input type="file" name="file" required accept=".xlsx,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" aria-label="Edited schedule file" className="block text-xs" />
+            <Button size="sm" variant="outline">Upload and check</Button>
+          </form>
+        </details>
+      )}
 
       <h2 className="mb-2 text-base font-semibold">Schedules for this interval</h2>
       <Card className="overflow-x-auto">

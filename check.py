@@ -28,6 +28,15 @@ P = Problem.load(a.config)
 entries = json.load(open(a.schedule))
 A, missing = schedio.match(P, entries)
 out = {"unmatched": missing, "violations": [], "open": [], "over": [], "short": [], "duplicates": [], "backup": []}
+if missing:  # which entries match no shift of these inputs (a shift that does not run that day, or a person not in it)
+    known = {r.id for r in P.residents}
+    _slot = {(s.day, s.name, s.start, s.end) for s in P.slot_list}
+    _ref = {(s.day, s.ref, s.name, s.start, s.end) for s in P.slot_list}
+    out["unmatched_entries"] = [
+        {**e, "why": "not in this interval" if e["resident"] not in known else "no such shift that day"}
+        for e in entries
+        if e["resident"] not in known or ((e["day"], str(e["ref"]), e["name"], e["start"], e["end"]) not in _ref if e.get("ref")
+                                          else (e["day"], e["name"], e["start"], e["end"]) not in _slot)]
 filled = defaultdict(int)
 for rid, keys in A.items():
     if len(set(keys)) != len(keys):

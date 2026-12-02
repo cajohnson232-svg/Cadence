@@ -16,7 +16,8 @@ export type Cell = string | number | Date | null;
 export type Grid = { name: string; rows: Cell[][] };
 export type Person = { id: string; firstName: string; lastName: string; email?: string | null };
 export type ShiftDef = { id: string; name: string; institution: { name: string; shortCode: string } };
-export type Found = { participantId: string; date: Date; shiftId: string };
+/** `more`: the cell ended in "+" (Cadence's mark for a second shift that day, not named in the cell). */
+export type Found = { participantId: string; date: Date; shiftId: string; more?: boolean };
 export type ImportResult = {
   sheet: string; layout: string; found: Found[]; outside: number;
   problems: string[];            // things that could not be read, with counts, most frequent first
@@ -41,7 +42,7 @@ export const text = (c: unknown): string => {
   return String(c).trim();
 };
 const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[.'’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-const squash = (s: string) => norm(s).replace(/ /g, "");
+export const squash = (s: string) => norm(s).replace(/ /g, "");
 /** Codes keep their symbols: Cadence's "DM" and "DM*" are different shifts. */
 const codeKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 
@@ -185,16 +186,19 @@ function readLegend(g: Grid, shiftNames: Set<string>): Map<string, string> {
   return out;
 }
 
-export function readSheet(g: Grid, people: Person[], shifts: ShiftDef[], window: { from: Date; to: Date }, intervalStart: Date): ImportResult {
+/** `backup`: backup (on call) lines to read too, when reading a schedule back in: squashed line name -> id given in
+ *  Found.shiftId. In a people-by-date sheet a "BU" cell means the only backup line (or names one). Left empty, backup
+ *  cells and lines are skipped, as for the previous block. */
+export function readSheet(g: Grid, people: Person[], shifts: ShiftDef[], window: { from: Date; to: Date }, intervalStart: Date, backup: Map<string, string> = new Map()): ImportResult {
   const legend = readLegend(g, new Set(shifts.map((s) => squash(s.name))));
   const M = matchers(people, shifts, legend);
   const bad = new Tally(), found: Found[] = [];
   let outside = 0, first: Date | undefined, last: Date | undefined;
   const seen = (d: Date) => { if (!first || d < first) first = d; if (!last || d > last) last = d; };
-  const keep = (participantId: string, date: Date, shiftId: string) => {
+  const keep = (participantId: string, date: Date, shiftId: string, more = false) => {
     seen(date);
     if (date < window.from || date > window.to) { outside++; return; }
-    found.push({ participantId, date, shiftId });
+    found.push(more ? { participantId, date, shiftId, more } : { participantId, date, shiftId });
   };
   const titleText = g.rows.slice(0, 4).map((r) => (r ?? []).map(text).join(" ")).join(" ");
 
@@ -221,16 +225,31 @@ export function readSheet(g: Grid, people: Person[], shifts: ShiftDef[], window:
       const sites = new Set(shifts.flatMap((s) => [squash(s.institution.name), squash(s.institution.shortCode)]));
       for (const r of g.rows.slice(header + 1)) {
         const label = text(r?.[best.col]);
-        if (!label || IGNORE.has(norm(label))) continue;   // e.g. Cadence's "Backup" row: on call, not a worked shift
         const cells = dates.map((d, c) => (d ? { d, t: text(r?.[c]) } : null)).filter((x): x is { d: Date; t: string } => !!x);
+        const bu = label ? backup.get(squash(label)) : undefined;
+        if (bu && best.kind === "shift") {                  // a backup line: who is on call each day
+          for (const { d, t } of cells) for (const tok of t.split(/\n|;|,|\//).map((x) => x.trim())) {
+            if (IGNORE.has(norm(tok))) continue;
+            const p = M.person(tok);
+            if (p.id) keep(p.id, d, bu); else if (d >= window.from && d <= window.to) bad.add(`"${tok}": ${p.why}`);
+          }
+          continue;
+        }
+        if (!label || IGNORE.has(norm(label))) continue;   // e.g. Cadence's "Backup" row: on call, not a worked shift
         if (sites.has(squash(label)) && cells.every((x) => !x.t)) { site = label; continue; } // an institution heading
         if (best.kind === "person") {
           const p = M.person(label);
           if (!p.id) { if (cells.some((x) => x.t && !IGNORE.has(norm(x.t)))) bad.add(`"${label}": ${p.why}`); continue; }
-          for (const { d, t } of cells) for (const tok of t.split(/\n|\/|;|,/).map((x) => x.trim().replace(/\+$/, ""))) {
+          for (const { d, t } of cells) for (const raw of t.split(/\n|\/|;|,/).map((x) => x.trim())) {
+            const tok = raw.replace(/\+$/, "");
+            if (backup.size && (norm(tok) === "bu" || norm(tok) === "backup" || backup.has(squash(tok)))) {   // on backup that day
+              const bu = backup.get(squash(tok)) ?? (backup.size === 1 ? [...backup.values()][0] : undefined);
+              if (bu) keep(p.id, d, bu); else if (d >= window.from && d <= window.to) bad.add(`"${tok}": more than one backup line; put backup on the By shift sheet`);
+              continue;
+            }
             if (IGNORE.has(norm(tok))) continue;
             const s = M.shift(tok);
-            if (s.s) keep(p.id, d, s.s.id); else if (d >= window.from && d <= window.to) bad.add(`"${tok}": ${s.why}`);
+            if (s.s) keep(p.id, d, s.s.id, raw.endsWith("+")); else if (d >= window.from && d <= window.to) bad.add(`"${tok}": ${s.why}`);
           }
         } else {
           const s = M.shift(label, site);
@@ -251,13 +270,17 @@ export function readSheet(g: Grid, people: Person[], shifts: ShiftDef[], window:
   for (const r of g.rows) {
     const cells = (r ?? []).map((c) => ({ c, t: text(c) })).filter((x) => x.t);
     if (cells.length < 3) continue;
-    let pid: string | undefined, date: Date | undefined, sh: ShiftDef | undefined;
+    if (cells.some((x) => norm(x.t) === "open")) continue;   // an open place
+    let pid: string | undefined, date: Date | undefined, sh: ShiftDef | undefined, bu: string | undefined;
     for (const { c, t } of cells) {
       if (!date) { const dp = datePart(c); const d = dp?.date ?? (dp?.month !== undefined && dp.dom !== undefined ? nearest(dp.month, dp.dom, intervalStart) : undefined); if (d) { date = d; continue; } }
       if (!pid) { const p = M.person(t); if (p.id) { pid = p.id; continue; } }
-      if (!sh) { const s = M.shift(t); if (s.s) { sh = s.s; continue; } }
+      if (!sh && !bu) { const b = backup.get(squash(t)); if (b) { bu = b; continue; } }
+      if (!sh && !bu) { const s = M.shift(t); if (s.s) { sh = s.s; continue; } }
     }
-    if (pid && date && sh) keep(pid, date, sh.id);
+    if (pid && date && bu) keep(pid, date, bu);
+    else if (!backup.size && cells.some((x) => /backup|on call/i.test(x.t)) && !sh) continue;
+    else if (pid && date && sh) keep(pid, date, sh.id);
     else if (date && date >= window.from && date <= window.to && (pid || sh)) bad.add(`row "${cells.map((x) => x.t).join(", ")}": ${!pid ? "no person recognised" : "no shift recognised"}`);
   }
   return { sheet: g.name, layout: "one shift per row", found, outside, problems: bad.list(), fileDates: first && last ? [first, last] : null };
