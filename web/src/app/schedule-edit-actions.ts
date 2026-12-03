@@ -101,10 +101,13 @@ export async function uploadSchedule(sid: string, fd: FormData) {
   const people = new Map((await db.participant.findMany({ where: { programId: s.programId }, select: { id: true, firstName: true, lastName: true } })).map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
   const bad = [
     ...((c as Any).unmatched_entries ?? []).map((e: Any) => `${people.get(e.resident) ?? "?"} on ${e.name} ${day(e.day)}: ${e.why === "not in this interval" ? "not in this interval" : "that shift does not run that day"}`),
-    ...c.over.map((o: Any) => `${o.name} ${day(o.day)}: ${o.assigned} people, at most ${o.max}`),
+    ...c.over.map((o: Any) => {
+      const on = u.rows.filter((r) => !r.backup && r.participantId && r.day === o.day && r.name === o.name && r.start === o.start).map((r) => people.get(r.participantId!) ?? "?");
+      return `${o.name} on ${day(o.day)} has ${o.assigned} people (${on.join(" and ")}) but takes ${o.max === 1 ? "only 1" : `at most ${o.max}`}`;
+    }),
     ...c.backup.filter((b) => /people, only \d+ needed/.test(b.text)).map((b) => `${b.text} (backup)`),
   ];
-  if (bad.length) fail(`Nothing was saved. ${bad.length === 1 ? "This needs" : "These need"} fixing in the file first: ${bad.slice(0, 8).join("; ")}${bad.length > 8 ? `; and ${bad.length - 8} more` : ""}.`);
+  if (bad.length) fail(`Nothing was saved. ${bad.length === 1 ? "This needs" : "These need"} fixing in the file first (change it in Excel and upload again): ${bad.slice(0, 8).join("; ")}${bad.length > 8 ? `; and ${bad.length - 8} more` : ""}.`);
   if ((c as Any).duplicates?.length) fail(`Nothing was saved. ${[...new Set<string>((c as Any).duplicates)].map((p) => people.get(p)).join("; ")} ${(c as Any).duplicates.length === 1 ? "is" : "are"} on the same shift twice in the file.`);
   const made = await newDraft(s, sch, sch.interval.startDate, u.rows, c.report, "uploaded", { changes: u.changes.slice(0, 300), uploaded_file: f.name.slice(0, 200), upload_notes: u.notes });
   const broken = (c.report?.validator?.hard_violations ?? []).length || c.violations.length + c.backup.length;   // backup rules count too

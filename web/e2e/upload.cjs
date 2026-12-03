@@ -156,7 +156,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
     cellOf(ws, pick.free.rn, pick.d).value = pick.code;
     n0 = await count();
     r = await upload(R1, "two.xlsx", await save(wb));
-    ok(/2 people, at most 1/.test(r.error) && (await count()) === n0, `more people on a shift than it takes is refused (${r.error.slice(0, 100)}…)`);
+    ok(/has 2 people \(.+ and .+\) but takes only 1/.test(r.error) && (await count()) === n0, `more people on a shift than it takes is refused (${r.error.slice(0, 100)}…)`);
   }
   r = await upload(R1, "notes.txt", Buffer.from("hello"));
   ok(/Upload an Excel workbook/.test(r.error), "a file that is not a spreadsheet is refused");
@@ -169,11 +169,12 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
     const backupOn = async (url, d) => (await pg.query(`select x."lastName" || ', ' || x."firstName" as who from "ScheduledShift" s left join "Participant" x on x.id=s."participantId" where s."scheduleId"=$1 and s.backup and s."dutyDate"=date '2027-01-04' + $2::int`, [url.split("/").pop(), d])).rows.map((r) => r.who);
     let good = null, bad = null, n = 0;
     for (const { d, A } of buCells) {
-      if (good || n >= 12) break;
+      if (good || n >= 20) break;
       // someone who already takes backup (so their role may), with fewer than 3 days of it, none within 4 days, and free that day and the days around it
       const buDays = (x) => Array.from({ length: 28 }, (_, k) => k).filter((k) => val(cellOf(per, x.rn, k)) === "BU");
       const free = (x, k) => k < 0 || k > 27 || !val(cellOf(per, x.rn, k));
-      const C = people.find((x) => x !== A && buDays(x).length > 0 && buDays(x).length < 3 && buDays(x).every((k) => Math.abs(k - d) > 4) && free(x, d - 1) && free(x, d) && free(x, d + 1)) ?? null;
+      const night = (x, k) => k >= 0 && /^N/.test(val(cellOf(per, x.rn, k)));
+      const C = people.find((x) => x !== A && buDays(x).length > 0 && buDays(x).length < 3 && buDays(x).every((k) => Math.abs(k - d) > 3) && !night(x, d - 1) && free(x, d) && free(x, d + 1)) ?? null;
       if (!C) continue;
       const wb = await load(original), ws = wb.getWorksheet("By person");
       cellOf(ws, A.rn, d).value = null; cellOf(ws, C.rn, d).value = "BU";

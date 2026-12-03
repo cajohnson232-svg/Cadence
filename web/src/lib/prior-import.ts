@@ -187,6 +187,9 @@ function readLegend(g: Grid, shiftNames: Set<string>): Map<string, string> {
   return out;
 }
 
+/** Found.shiftId of a "BU" cell when there is more than one backup line: which one is decided by the day. */
+export const ANY_BACKUP = "bu:?";
+
 /** `backup`: backup (on call) lines to read too, when reading a schedule back in: squashed line name -> id given in
  *  Found.shiftId. In a people-by-date sheet a "BU" cell means the only backup line (or names one). Left empty, backup
  *  cells and lines are skipped, as for the previous block. */
@@ -240,12 +243,14 @@ export function readSheet(g: Grid, people: Person[], shifts: ShiftDef[], window:
         if (sites.has(squash(label)) && cells.every((x) => !x.t)) { site = label; continue; } // an institution heading
         if (best.kind === "person") {
           const p = M.person(label);
+          // a row of the code key under the grid (people write notes beside it): not a person, nothing to report
+          if (!p.id && (legend.has(codeKey(label)) || M.shift(label).s)) continue;
           if (!p.id) { if (cells.some((x) => x.t && !IGNORE.has(norm(x.t)))) bad.add(`"${label}": ${p.why}`); continue; }
           for (const { d, t } of cells) for (const raw of t.split(/\n|\/|;|,/).map((x) => x.trim())) {
             const tok = raw.replace(/\+$/, "");
             if (backup.size && (norm(tok) === "bu" || norm(tok) === "backup" || backup.has(squash(tok)))) {   // on backup that day
-              const bu = backup.get(squash(tok)) ?? (backup.size === 1 ? [...backup.values()][0] : undefined);
-              if (bu) keep(p.id, d, bu); else if (d >= window.from && d <= window.to) bad.add(`"${tok}": more than one backup line; put backup on the By shift sheet`);
+              // a plain "BU" with more than one backup line: the caller decides which line by the day (the one that runs then)
+              keep(p.id, d, backup.get(squash(tok)) ?? (backup.size === 1 ? [...backup.values()][0] : ANY_BACKUP));
               continue;
             }
             if (IGNORE.has(norm(tok))) continue;

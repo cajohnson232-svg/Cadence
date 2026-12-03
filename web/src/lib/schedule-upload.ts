@@ -6,7 +6,7 @@
 // "By person", a backup line on "By shift", a backup row of the CSV; they are checked against the backup rules too.
 import { db } from "./db";
 import { addDays, dayDiff, fmtShort } from "./util";
-import { readGrids, readSheet, squash, type Found, type ShiftDef } from "./prior-import";
+import { ANY_BACKUP, readGrids, readSheet, squash, type Found, type ShiftDef } from "./prior-import";
 import { editorRows, type EditRow } from "./schedule-edit";
 
 /** Sheets of Cadence's own workbook that are views, not something to read a schedule from. */
@@ -73,10 +73,27 @@ export async function readUpload(buf: Buffer, filename: string, sid: string, pro
     const d = dayDiff(iv.startDate, f.date), k = kinds.get(f.shiftId)!;
     return layout === "one shift per row" ? d - Math.floor(k.offset / 1440) : d;
   };
+  // A "BU" cell when the program has more than one backup line (say one on Mon/Wed, another the other days): the line
+  // that runs that day in the base schedule, or else the one whose days include that weekday.
+  const backupKinds = [...kinds].filter(([k]) => k.startsWith("bu:"));
+  const backupOn = (day: number) => {
+    const inBase = [...new Set(base.rows.filter((r) => r.backup && r.day === day).map((r) => typeOf(r)))];
+    if (inBase.length === 1) return inBase[0];
+    const dow = (addDays(iv.startDate, day).getUTCDay() + 6) % 7;            // the shift's days: 0 = Mon ... 6 = Sun
+    const running = backupKinds.filter(([k]) => programShifts.find((s) => "bu:" + s.id === k)?.daysOfWeek.includes(dow)).map(([k]) => k);
+    return running.length === 1 ? running[0] : null;
+  };
+  const unresolved = new Set<string>();
   type Want = Map<string, string[]>;                             // "day|kind" -> people, in the order read
   const wanted = (layout: string, found: Found[]): Want => {
     const w: Want = new Map();
-    for (const f of found) {
+    for (const f0 of found) {
+      let f = f0;
+      if (f.shiftId === ANY_BACKUP) {
+        const k = backupOn(dayDiff(iv.startDate, f.date));
+        if (!k) { unresolved.add(fmtShort(f.date)); continue; }
+        f = { ...f, shiftId: k };
+      }
       const day = dayOf(layout, f);
       if (day < 0 || day >= n) continue;
       const k = `${day}|${f.shiftId}`, list = w.get(k) ?? [];
@@ -121,6 +138,7 @@ export async function readUpload(buf: Buffer, filename: string, sid: string, pro
     if (untouched.length) notes.push(`Read the changes from "${pick.r.sheet}"; ${untouched.join(" and ")} ${untouched.length === 1 ? "was" : "were"} left as downloaded.`);
   }
   const w = pick.w, res = pick.r;
+  if (unresolved.size) return { error: `"BU" on ${[...unresolved].slice(0, 6).join(", ")}: more than one backup line runs that day, so the file must say which (use the backup line's name, or the By shift sheet).` };
   const fileHasBackup = [...w.keys()].some((k) => k.split("|")[1].startsWith("bu:"));
   const baseHasBackup = base.rows.some((r) => r.backup && r.participantId);
   if (baseHasBackup && !fileHasBackup) {          // a file without backup at all (a hand-made list, say): not "nobody on backup"
