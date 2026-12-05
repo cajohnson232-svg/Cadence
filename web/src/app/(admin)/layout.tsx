@@ -2,9 +2,11 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { signOut } from "@/app/actions";
 import { Nav } from "@/components/nav";
+import { db } from "@/lib/db";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireAdmin();
+  const swaps = await db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED" } });
   return (
     <div className="flex min-h-screen">
       <aside className="w-60 shrink-0 border-r border-line bg-white px-3 py-4 print:hidden">
@@ -12,7 +14,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <div className="text-lg font-semibold tracking-tight text-brand-dark">Cadence</div>
           <div className="text-xs text-muted">{s.programName}</div>
         </div>
-        <Nav owner={s.access === "ADMIN"} />
+        <Nav owner={s.access === "ADMIN"} swaps={swaps} />
         <div className="mt-6 border-t border-line px-2.5 pt-3 text-xs text-muted">
           <div className="font-medium text-ink">{s.userName}</div>
           <div>{s.access === "ADMIN" ? "Administrator" : "Chief"}</div>

@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
 WORKDIR /app
 COPY requirements.txt ./
 RUN python3 -m venv /opt/engine && /opt/engine/bin/pip install --no-cache-dir -r requirements.txt
-COPY run.py check.py ./
+COPY run.py check.py swaps.py ./
 COPY cadence ./cadence
 ENV ENGINE_DIR=/app ENGINE_PYTHON=/opt/engine/bin/python
 

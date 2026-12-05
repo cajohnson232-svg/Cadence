@@ -9,6 +9,8 @@ import { Flash } from "@/components/entity-pages";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, Notice, td, th, type Tone } from "@/components/ui/misc";
+import { SwapRequestActions } from "@/components/swap-request-actions";
+import { KIND_TEXT, transferText, type WordTransfer } from "@/lib/swap-words";
 import { addDays, fmtDate, fmtRange, overlaps, shiftTimes, ymd } from "@/lib/util";
 
 const tone: Record<string, Tone> = { APPROVED: "green", PENDING: "amber", DENIED: "red" };
@@ -43,6 +45,15 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
     db.interval.findMany({ where: { programId: me.programId, endDate: { gte: today } }, orderBy: { startDate: "asc" } }),
     db.scheduledShift.findMany({ where: { participantId: me.id, schedule: { status: "PUBLISHED" }, endsAt: { gte: today } }, include: { institution: true }, orderBy: { startsAt: "asc" }, take: 40 }),
   ]);
+  // swaps: the ones this person asked for, and others' that would move one of their shifts (so they hear of it here)
+  const swaps = await db.swapRequest.findMany({ where: { programId: me.programId, OR: [{ participantId: me.id }, { status: { in: ["REQUESTED", "APPLIED"] } }],
+    createdAt: { gte: addDays(today, -60) } }, include: { decidedBy: true }, orderBy: { createdAt: "desc" }, take: 100 });
+  const involves = (c: unknown) => ((c as { transfers?: WordTransfer[] } | null)?.transfers ?? []).some((t) => t.from === me.id || t.to === me.id);
+  const mySwaps = swaps.filter((x) => x.participantId === me.id);
+  const aboutMe = swaps.filter((x) => x.participantId !== me.id && involves(x.chosen));
+  const pnames = new Map((await db.participant.findMany({ where: { programId: me.programId } })).map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
+  const swapTone: Record<string, Tone> = { REQUESTED: "amber", APPLIED: "green", DECLINED: "red", CANCELLED: "gray" };
+  const swapWord: Record<string, string> = { REQUESTED: "Waiting for the chiefs", APPLIED: "Made", DECLINED: "Declined", CANCELLED: "Withdrawn" };
   const mineIv = intervals.filter((i) => assignments.some((a) => overlaps(a.startDate, a.endDate, i.startDate, i.endDate)));
   const open = mineIv.filter((i) => i.requestsOpen && i.status === "DRAFT" && (!i.requestDeadline || new Date() <= i.requestDeadline));
   const sessions = mineIv.length ? (await academicSessions(me.programId, mineIv[0].startDate, mineIv[mineIv.length - 1].endDate)).filter((x) => attends(x, me) && x.date >= today).slice(0, 8) : [];
@@ -135,16 +146,50 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
         <h2 className="text-base font-semibold">Published shifts</h2>
         <Card className="mt-2 overflow-x-auto">
           <table className="w-full">
-            <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where"].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
+            <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where", ""].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {upcoming.map((x) => (
                 <tr key={x.id}><td className={td}>{fmtDate(new Date(ymd(x.startsAt) + "T00:00:00Z"))}</td><td className={td}>{x.name}{x.backup && <span className="ml-1 text-xs text-muted">(backup, on call)</span>}</td>
-                  <td className={td}>{shiftTimes(x.startsAt.getUTCHours() * 60 + x.startsAt.getUTCMinutes(), Math.round((x.endsAt.getTime() - x.startsAt.getTime()) / 60000))}</td><td className={td}>{x.institution.name}</td></tr>
+                  <td className={td}>{shiftTimes(x.startsAt.getUTCHours() * 60 + x.startsAt.getUTCMinutes(), Math.round((x.endsAt.getTime() - x.startsAt.getTime()) / 60000))}</td><td className={td}>{x.institution.name}</td>
+                  <td className={td}>{x.dutyDate >= today && <Link href={`/me/swap/${x.id}`} className="text-sm text-brand hover:underline" data-testid="find-swap">Find a swap</Link>}</td></tr>
               ))}
-              {!upcoming.length && <tr><td colSpan={4} className="px-3 py-4 text-sm text-muted">No published shifts coming up yet.</td></tr>}
+              {!upcoming.length && <tr><td colSpan={5} className="px-3 py-4 text-sm text-muted">No published shifts coming up yet.</td></tr>}
             </tbody>
           </table>
         </Card>
+        {(mySwaps.length > 0 || aboutMe.length > 0) && (
+          <div className="mt-4 space-y-3" data-testid="my-swaps">
+            {aboutMe.length > 0 && (
+              <Notice tone="blue">
+                <div className="font-medium">Swaps that involve you</div>
+                <ul className="mt-1 list-disc pl-5 text-sm">
+                  {aboutMe.map((x) => (
+                    <li key={x.id}>{x.status === "APPLIED" ? "Made" : "Proposed, waiting for the chiefs"}: {((x.chosen as { transfers?: WordTransfer[] })?.transfers ?? []).map((t) => transferText(t, pnames, me.id)).join("; ")}.</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            {mySwaps.length > 0 && (
+              <Card className="p-3">
+                <div className="mb-1 text-sm font-medium">Your swap requests</div>
+                <ul className="space-y-2 text-sm">
+                  {mySwaps.map((x) => {
+                    const tg = x.target as { name: string; label: string; kind: string };
+                    const c = x.chosen as { kind: string; transfers: WordTransfer[] } | null;
+                    return (
+                      <li key={x.id} data-testid="my-swap">
+                        <Badge tone={swapTone[x.status]}>{swapWord[x.status]}</Badge> {tg.name}{tg.kind === "backup" ? " (backup)" : ""} on {tg.label}:{" "}
+                        {c ? `${KIND_TEXT[c.kind] ?? c.kind}: ${c.transfers.map((t) => transferText(t, pnames, me.id)).join("; ")}` : "asked the chiefs to find cover"}
+                        {x.decisionNote && <span className="text-muted"> ({x.decidedBy?.name ?? "chief"}: {x.decisionNote})</span>}
+                        {x.status === "REQUESTED" && <> <SwapRequestActions id={x.id} canMake={false} mode="mine" /></>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Card>
+            )}
+          </div>
+        )}
         <p className="mt-2 text-sm text-muted">Add your schedule to Google, Apple or Outlook calendar by subscribing to this private link:{" "}
           <code className="break-all rounded bg-white px-1 py-0.5 text-xs" data-testid="feed-url">{origin}/api/calendar/{me.calendarToken}</code></p>
       </section>

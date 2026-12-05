@@ -286,6 +286,31 @@ can take it, days between, not around nights or vacation, ...); two people on on
 backup days at all (a hand-made list, say) keeps the run's backup days, and says so. `e2e/upload.cjs` downloads a run, edits the workbook and the CSV (shifts and backup
 days), and covers each case, through to publishing.
 
+**Swaps on a published schedule (2 Dec 2026).** Someone needs to be off one shift or backup day. **Find a swap** (on a
+resident's own page for each published shift coming up; for chiefs and administrators, **Swaps** → "Find a swap for
+someone") lists up to 10 ways, best first: **someone covers it** (nothing given back; they must have room under their
+contract maximum), a **two-way swap**, a **three-way chain** (A's shift to B, B's to C, C's to A) and a **three-person
+cover** (B takes it and hands one of theirs to C). Shifts are exchanged for shifts and backup days for backup days, within
+14 days of the one to be given up. Every suggestion is checked by the engine's own independent checker on the schedule as
+it would be afterwards, for everyone in it: role grid and institutions, vacation, academic time, rest, 60 hours in 7
+days, days in a row, personal and two-person rules, and the backup rules. A breach the schedule already had is not held
+against it, and no place changes its headcount. Ranking (0-100) follows the brief: simplicity 30%, how alike the shifts
+are (hours, day/evening/night, weekend for weekend, start time) 25%, moving people toward their contract range 20%,
+requests off 15%, swaps these people made before 10% (starts neutral). Tags say why ("2-person direct swap", "Same
+hours", "Leaves Kim 1 below their contract minimum", "Puts Lee on a day they asked off"). The search runs for at most
+4 seconds. It uses the program's inputs as they are now (vacation approved since publishing counts), or the inputs the
+schedule was built from if the schedule no longer fits the current ones.
+
+A **resident** chooses one and sends it to the chiefs with a note, or asks them to find cover; nothing changes until a
+chief acts. Chiefs see the number waiting next to **Swaps**. A **chief or administrator** makes it (**Check the rules and
+make this swap**: every rule is checked again on the published schedule as it is at that moment, and a swap that has gone
+stale is refused, saying why), finds other options, or declines it with a note; or finds and makes a swap for anyone
+directly. A swap made changes the published schedule in place: everyone's page and calendar link show it at once, the
+schedule's report is worked out again and lists the swaps made, and it is written to the audit log. On their page,
+residents see their requests (waiting, made, declined with the note, withdrawn) and any swap that involves them. Nobody
+is emailed. (`../swaps.py`, `../cadence/swaps.py`, `src/lib/swaps.ts`, `src/app/swap-actions.ts`, `src/components/swap-finder.tsx`,
+`src/app/(admin)/swaps/`, `src/app/me/swap/`; migration `0008_swaps`.)
+
 **Asking the AI to fix or improve a schedule (1 Dec 2026).** A conversation box on every finished schedule. A request
 ("Kim needs Jan 15 off", "too many nights in a row for the PGY-1s") becomes a plan: people kept off days or shifts, people
 put on a particular shift, and goals to work on first. The AI then asks **why**; the fix cannot run until a reason is
@@ -359,6 +384,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
+    npm run db:reset && node e2e/swaps.cjs            # 21 checks: publish, a resident finds and sends a swap, a chief makes it (independent check after), backup days, cover declined, a stale swap refused (about 3 minutes)
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
     npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 
@@ -455,6 +481,8 @@ Not checked:
 * A screen for reading the audit log; replacing a calendar link that has been shared by mistake; exporting or
   deleting one person's data.
 * One kind of rule is still "stored only": per-role headcount. The review page says so.
+* Swaps: email or text notices, residents accepting a swap in the app before a chief makes it, and swapping a shift for a
+  backup day (or the other way round).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.
 * Backup and the clinical schedule are decided one after the other, not together, so a clinical schedule is never

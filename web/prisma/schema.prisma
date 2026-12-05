@@ -48,6 +48,7 @@ model Program {
   rules               Rule[]
   auditLog            AuditLog[]
   aiMessages          AiMessage[]
+  swapRequests        SwapRequest[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -71,6 +72,8 @@ model User {
   rulesPublished     Rule[]            @relation("rulePublisher")
   rulesReviewed      Rule[]            @relation("ruleReviewer")
   aiMessages         AiMessage[]
+  swapsAsked         SwapRequest[]          @relation("swapCreator")
+  swapsDecided       SwapRequest[]          @relation("swapDecider")
   schedulesCreated   Schedule[]
   auditLog           AuditLog[]
 }
@@ -210,6 +213,7 @@ model Participant {
 
   @@unique([programId, email])
   @@index([programId, lastName])
+  swapRequests       SwapRequest[]
 }
 
 // Day / Evening / Swing / Night ... defined by the program, in clockwise rotation order.
@@ -707,6 +711,7 @@ model Schedule {
   createdBy  User?            @relation(fields: [createdById], references: [id])
   shifts     ScheduledShift[]
   aiMessages AiMessage[]
+  swapRequests SwapRequest[]
 
   @@index([intervalId, status])
 }
@@ -773,4 +778,39 @@ model PriorShift {
   category    ShiftCategory @relation(fields: [categoryId], references: [id])
 
   @@index([intervalId])
+}
+
+// A swap asked for on a published schedule: someone needs to be off one shift or backup day. A resident (or a chief for
+// them) finds suggestions and sends the one they want; a chief or administrator applies it to the published schedule,
+// after the rules are checked again, or declines it.
+enum SwapStatus {
+  REQUESTED // sent to the chiefs, with a chosen swap (or none: "please find cover")
+  APPLIED   // made on the published schedule
+  DECLINED  // a chief said no (decisionNote says why)
+  CANCELLED // the person who asked withdrew it
+}
+
+model SwapRequest {
+  id            String     @id @default(cuid())
+  programId     String
+  scheduleId    String // the published schedule it is for
+  participantId String // who needs to be off the shift
+  target        Json // {kind: "shift" | "backup", day, ref, name, start, end, label}
+  chosen        Json? // the suggestion sent: {kind, score, tags, transfers: [{item, from, to}]}; null = find cover
+  note          String?
+  status        SwapStatus @default(REQUESTED)
+  createdById   String?
+  createdAt     DateTime   @default(now())
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+
+  program     Program     @relation(fields: [programId], references: [id])
+  schedule    Schedule    @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id])
+  createdBy   User?       @relation("swapCreator", fields: [createdById], references: [id])
+  decidedBy   User?       @relation("swapDecider", fields: [decidedById], references: [id])
+
+  @@index([programId, status])
+  @@index([participantId])
 }

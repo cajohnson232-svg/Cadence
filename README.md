@@ -66,6 +66,18 @@ The engine still shares no code and no database access with the web app: one JSO
 * `python -m tests.test_personal_rules`: personal rules hold in a full run, the admin's order is used, fixes are carried
   out, and check.py names a broken personal rule.
 
+### Swap suggestions (2 Dec 2026)
+
+`swaps.py` (`cadence/swaps.py`) finds ways to take someone off one shift or backup day of a finished schedule: give
+away, 2-way swap, 3-way closed chain, 3-way open cover; shifts for shifts, backup days for backup days, within a window
+(14 days). A quick filter (eligibility, vacation, academic time, rest against what the person keeps) only narrows the
+search; every suggestion is decided by `validator.check_resident`, the two-person rules and `backup.check` on the people
+it involves, on the schedule as it would be after it: no breach may be added (minimums are tags, not refusals). Ranked
+0-100: simplicity 30, equivalence 25, contract balance 20, requests off 15, past swaps 10. `--moves` checks one swap
+again before it is made. `python -m tests.test_swaps`: every suggestion for random shifts and backup days, applied to the
+whole schedule, adds no breach under the full validator and backup checker and keeps every headcount; ranking order; the
+two-person rule; the command line.
+
 ### General building blocks and rules about two people (1 Dec 2026)
 
 A rule the admin describes in their own words is turned into one of these, so the engine can count it exactly:
