@@ -54,9 +54,10 @@ archived instead of deleted and can be restored.
 
 **Sign-in and access** (added 15 Nov 2026):
 
-* **By invitation only.** Nobody can create their own account. An administrator makes a one-time link for a
-  person on the Sign-in & access screen and sends it to them; the person chooses their own password. The site
-  sends no email.
+* **By invitation only.** Nobody can create their own account. Since 6 Dec 2026 a new participant or administrator gets
+  a temporary password (emailed when email is set up, otherwise shown once to whoever made the account); an
+  administrator can also make a one-time link on the Sign-in & access screen. Either way the person chooses their own
+  password.
 * **Three levels.** Administrators do everything, including deciding who has access. Chiefs edit setup, rules
   and schedules but cannot change access or start the program over. Residents see only their own page.
 * **Passwords** are at least 10 characters, with very common ones and ones built on the person's email refused.
@@ -331,6 +332,48 @@ used, a form to submit a request (within allowance, deadline and the open switch
 **Calendar export**: `/api/calendar/<private token>` is an iCalendar feed of a participant's published shifts
 plus the academic time they attend. Google, Apple and Outlook can subscribe to it.
 
+**Company, systems and groups (6 Dec 2026).** Cadence is organized as company > system > group. A **system** is a
+customer (a residency, a health system or a staffing company) and owns the **institutions** its groups work at; its groups
+share them. A **group** (the `Program` table) makes schedules: its own roles, people, shifts, intervals and rules. Every
+program from before became the only group of a system with the same name (migration `0009_systems_notifications`).
+
+* **Company administrators** (Cadence staff; `User.companyAdmin`, granted at sign-in to anyone in `COMPANY_ADMIN_EMAILS`)
+  use the **Company console** (`/company`): every system with its groups, institutions and administrators; add a customer
+  (system, first group with the standard rules, categories and PGY roles, and its first administrator); company
+  administrators; whether email is set up; recent support work.
+* **Cadence support.** A company administrator can open any group. They see it as its administrator would, under a
+  yellow bar, **view-only**: a change is refused with a message, and the database refuses any write such a request tries
+  anyway (`src/lib/db.ts`). Searching for swaps still works. **Turn on Edit** (two hours, red bar) allows changes; every
+  write is recorded in `SupportLog` (table, operation, rows) and audit-log entries are marked `support`. Opening a group
+  and turning Edit on and off are logged too.
+* **System administrators** (`SystemAdmin`) can do everything a group administrator can in every group of their system,
+  and from `/system`: add groups, rename the system, add or remove system administrators, add a group's administrators
+  or chiefs.
+* **Group administrators and chiefs** work as before. Anyone in more than one group switches from the menu under
+  Cadence at the top left (the choice is kept in a cookie and checked on every request).
+
+**New accounts and temporary passwords (6 Dec 2026).** Adding a participant with an email gives them a sign-in at once
+(a resident linked to that participant), and adding an administrator anywhere does the same. A new account gets a
+**temporary password** (two words and four digits) that works for 7 days; the first sign-in goes straight to choosing
+their own, and nothing else opens until they do. It is emailed when email is set up; otherwise it is shown once to the
+person who made the account, in a box at the top of their next page (carried in a 10-minute encrypted cookie, never in
+the address bar or the database). Someone who already uses Cadence keeps their password and is told about the new
+group. Sign-in & access also has "Send sign-in details" / "New temporary password"; one-time links still work.
+
+**Notifications (6 Dec 2026).** Shown to everyone under **Notifications** (with an unread count), and emailed when email
+is set up and the person has not turned it off (Your account): a schedule published (to everyone in the group), a swap
+request (to chiefs and administrators), a swap made (to everyone whose shifts changed, and whoever asked) or declined, a
+request off approved or denied, being added to a group or made an administrator. Notifications are saved in the same
+transaction as the change; emails go out right after and are retried (up to 5 times) on later page loads. Email
+settings: `EMAIL_PROVIDER` (`resend` or `postmark`), `EMAIL_API_KEY`, `EMAIL_FROM`; `SITE_URL` for links.
+
+**Audit fixes (6 Dec 2026).** Swaps are made one at a time per schedule, with the rules checked inside the lock; form
+choices must be ones the form offered; at most `ENGINE_MAX_RUNS` (default 2) generations at once; the sign-in limit uses an
+address the host sets; error and not-found pages; same-site redirects only; at most 12 swap searches a minute per person;
+sign-in counting done in one database statement; workbooks that unpack to more than 50 MB refused; a stricter
+Content-Security-Policy; "Make a new link" for a calendar feed shared by mistake; links in emails from `SITE_URL`; and a
+GitHub Actions workflow (`.github/workflows/ci.yml`) that runs every suite below.
+
 ## How it is put together
 
 | File | What it does |
@@ -345,7 +388,11 @@ plus the academic time they attend. Google, Apple and Outlook can subscribe to i
 | `src/components/special-day-form.tsx`, `src/app/special-day-actions.ts` | Special staffing days |
 | `src/app/prior-actions.ts` | Shifts entered for the previous interval (typed, pasted or uploaded) |
 | `src/lib/prior-import.ts` | Reading those shifts out of an uploaded .xlsx/.csv |
-| `src/lib/auth.ts` | Who is signed in: the signed session cookie and the checks every page and action starts with |
+| `src/lib/auth.ts` | Who is signed in: the signed session cookie, the group they are working in, their role there (member, system administrator or Cadence support), view-only and Edit, and the checks every page and action starts with |
+| `src/lib/db.ts`, `src/lib/request-state.ts` | The database client; refuses writes from view-only support and logs writes made with Edit on |
+| `src/app/org-actions.ts`, `src/app/company/`, `src/app/system/`, `src/components/org-bar.tsx`, `console-shell.tsx` | Switching group, the Edit switch, notifications, the company and system consoles, the group menu, support bar and one-time password box |
+| `src/lib/onboarding.ts`, `src/lib/notify.ts`, `src/lib/email.ts` | New accounts and temporary passwords; notifications and sending them; the email providers |
+| `src/lib/scope.ts` | Institutions are found through the group's system |
 | `src/lib/accounts.ts`, `passwords.ts` | Sign-in, the guessing limit, one-time links, who may change whom, password storage |
 | `src/lib/program-setup.ts` | First-time setup, what an empty program starts with, the demo program, start over |
 | `src/app/account-actions.ts`, `src/components/access-manager.tsx`, `auth-forms.tsx` | The sign-in, join, setup, account and access screens |
@@ -363,7 +410,7 @@ plus the academic time they attend. Google, Apple and Outlook can subscribe to i
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
 
 ## Tests
 
@@ -382,6 +429,11 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/prior-import-check.ts  # 7 checks: uploading the previous schedule from Cadence's own download, a program grid, day-number headers, a .csv list
     npx tsx tests/ai-check.ts                          # 22 checks on the Claude readers and conversations (rule, schedule, broken-rule explanation) against a stand-in API server (and the fallback)
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
+    npm run db:reset && node e2e/org.cjs              # 35 checks: company console, a new customer, support view-only and Edit (logged), temporary passwords, system and group administrators, shared institutions, isolation, notifications
+    npm run db:reset && npx tsx tests/notify-check.ts  # 11 checks: notifications kept, emailed once, email turned off, the welcome email's temporary password (never stored)
+    npm run db:reset && npx tsx tests/audit-check.ts   # 13 checks: client address, the generation limit, simultaneous swaps
+    npx tsx tests/upload-size-check.ts                 # a workbook that unpacks to 60 MB is refused; a normal one reads
+    node e2e/audit.cjs                                 # 4 checks: tampered form choices refused, archived values kept, the not-found page
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 21 checks: publish, a resident finds and sends a swap, a chief makes it (independent check after), backup days, cover declined, a stale swap refused (about 3 minutes)
@@ -474,14 +526,14 @@ Not checked:
 
 ## Not built yet
 
-* The site sending email: invitations, password resets and "your schedule is published" all go by hand today.
+* Email is built but off until a domain and an email service are set up (see DEPLOY.md, Part 7).
 * Two-step sign-in, and self-service "forgot my password".
 * In the hand editor: adding a person to an optional place above a shift's minimum, and moving backup days.
-* More than one program per site, self-service sign-up for other programs, and payment.
-* A screen for reading the audit log; replacing a calendar link that has been shared by mistake; exporting or
-  deleting one person's data.
+* Self-service sign-up for new customers, and payment. Archiving a system or group from the consoles.
+* A screen for reading the audit log; exporting or deleting one person's data.
+* Linting: ESLint's TypeScript support does not yet work with TypeScript 7, which this project uses.
 * One kind of rule is still "stored only": per-role headcount. The review page says so.
-* Swaps: email or text notices, residents accepting a swap in the app before a chief makes it, and swapping a shift for a
+* Swaps: text-message notices, residents accepting a swap in the app before a chief makes it, open-shift pickup, and swapping a shift for a
   backup day (or the other way round).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.

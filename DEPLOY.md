@@ -86,17 +86,18 @@ To try it: Intervals > Block 7 > Generate schedule > Quick. A schedule appears i
 
 ## Part 4. Invite people
 
-Go to **Sign-in & access** (bottom of the left menu; administrators only).
+**New participants get a sign-in automatically** (since 6 Dec 2026): saving a participant with an email address
+creates their account with a temporary password. Until email is set up (Part 7), the password appears once at the top
+of the page: pass it on yourself, in person, by text, or from your own email. It works for 7 days, and they choose
+their own password the first time they sign in.
 
-* For a participant: press **Give a sign-in and make invite link** next to their name. They need an email
-  address on their participant record first.
-* For a coordinator, program director or chief who is not a participant: use the form at the bottom.
+For everyone else, go to **Sign-in & access** (bottom of the left menu; administrators only):
 
-Each time, a one-time link appears. **Send it to that person yourself**, by email or text. The site does not
-send email. The link works once, for 7 days, and lets them choose their own password. If it is lost, make a
-new one; the old one stops working.
+* A participant added before 6 Dec, or without an email then: **Give a sign-in (temporary password)** next to their name.
+* A coordinator, program director or chief who is not a participant: use the form at the bottom (it makes a one-time
+  link, which works once for 7 days; send it yourself), then optionally **Send sign-in details** for a temporary password instead.
 
-Forgotten password: press **Make reset link** for that person and send it to them. It works for 24 hours.
+Forgotten password: **New temporary password** for that person (or **Make reset link**, which works for 24 hours).
 
 Someone leaves: **Switch sign-in off** (they are signed out at once; you can undo it) or **Remove**.
 
@@ -139,6 +140,41 @@ given earlier in the program's conversations. See "Before real people's data goe
 
 `ANTHROPIC_MODEL` chooses the model (default `claude-sonnet-5-5`). An old setting called `RULE_PARSER` from the
 previous version is no longer used and can be deleted from the Environment tab.
+
+## Part 7. Company, systems and groups (added 6 Dec 2026)
+
+Cadence is organized as **company > system > group**. A *system* is a customer (a residency, a health system, a
+staffing company); it owns the institutions (hospitals) its groups work at. A *group* makes schedules: its own people,
+roles, shifts and rules. Every program that existed before 6 Dec became the only group of a system with the same name.
+
+- **Company administrators** (Cadence staff) see every system and group from the **Company console** (`/company`):
+  add customers, open any group to help (view-only until you click **Turn on Edit** in the yellow bar; Edit lasts two
+  hours and every change is logged under your name), and see recent support work.
+- **System administrators** can do everything in every group of their system, add groups, and choose who administers
+  the system and each group (`/system`).
+- **Group administrators and chiefs** work as before.
+
+To make yourself a company administrator on the live site, add these in Render > **cadence** > **Environment**:
+
+| Setting | Value |
+| --- | --- |
+| `COMPANY_ADMIN_EMAILS` | your sign-in email (several: separate with commas). Takes effect the next time you sign in. |
+| `SITE_URL` | `https://cadence-zgdy.onrender.com` (or your own domain later). Used for links in emails. |
+
+**New accounts get a temporary password.** Adding a participant (with an email) gives them a sign-in at once; adding
+an administrator does too. The temporary password works for 7 days, and the person must choose their own the first
+time they sign in. Until email is set up, the password is shown once, to whoever made the account, to pass on.
+
+**Notifications** appear under Notifications for everyone: a published schedule, a swap request (to chiefs), a swap made
+or declined, a request off approved or denied, being added to a group.
+
+**Email (optional).** To email notifications and temporary passwords, you need your own domain (for example
+cadencescheduling.com) and an email service. With Resend: sign up at resend.com, add your domain and the DNS records
+it shows, create an API key, then add in Render > Environment: `EMAIL_PROVIDER` = `resend`, `EMAIL_API_KEY` = the key
+(never in GitHub), `EMAIL_FROM` = `Cadence <no-reply@your-domain>`. Postmark works the same way with
+`EMAIL_PROVIDER` = `postmark` and its server token. The Company console says whether email is set up.
+
+**Other settings.** `ENGINE_MAX_RUNS` (default 2): how many schedules may be generated at once on this server.
 
 ## Later
 

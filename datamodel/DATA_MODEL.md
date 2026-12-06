@@ -18,11 +18,12 @@ Your 13 entities are all here. **Bold** tables are ones I added.
 
 | Group | Table | What it holds |
 |---|---|---|
-| Access | **Program** | One residency (the paying customer). Every other row belongs to a program |
+| Access | **System** | Since 6 Dec 2026: a customer (a residency, a health system, a staffing company). Owns its institutions and has its own administrators (**SystemAdmin**) |
+| | **Program** | A group inside a system (shown as "group"): it makes schedules. Every other row except institutions belongs to a group |
 | | **User**, **Membership** | A login (email, and since 15 Nov 2026 a stored password result, when it was last used, whether it is switched off); what that login may do in a program (Admin, Chief, Resident) and which participant it is |
 | | **AccessLink** | A one-time link for choosing a password: an invitation or a reset. Only a fingerprint of the link is kept |
 | | **SignInThrottle** | Counts of wrong sign-in attempts per email fingerprint and per network address |
-| Setup | Institution | Name, short code, timezone, address, active |
+| Setup | Institution | Name, short code, timezone, address, active. Belongs to the system and is shared by its groups (since 6 Dec 2026) |
 | | **Area** | A pod inside an institution (Trauma/Medical, GP/CC). Optional |
 | | Role | PGY-1 ... Attending, with level and default min/max shifts |
 | | Participant | Name, email, phone, role, active, plus a private calendar-feed token |
@@ -210,3 +211,15 @@ The app's schema (`web/prisma/schema.prisma`, migration `0007_rule_targets_publi
   engine except "Must / must not work with", per-role headcount and custom (free text). For each person, the rules set
   most specifically for them win (participant over role over institution over program); the ACGME limits can only be
   tightened. The engine now follows the soft rules' priorities (`goal_order`).
+
+## 6 Dec 2026: systems, notifications, temporary passwords (migration 0009)
+
+* **System** (new) and **SystemAdmin** (new). `Program.systemId` (required). Each program that existed became the only
+  group of a new system with the same name and short code (`sys_<program id>`).
+* **Institution** moved from `programId` to `systemId` (short codes unique per system), so a system's groups share their
+  hospitals; each group keeps its own shifts there. Areas stay with their institution.
+* **User**: `companyAdmin` (Cadence staff), `mustChangePassword` and `tempPasswordExpiresAt` (a temporary password,
+  7 days), `emailNotifications`.
+* **Notification** (new): what a person is told, shown in the app and optionally emailed (`emailStatus`). Never holds a password.
+* **SupportLog** (new): Cadence support opening a group, turning Edit on and off, and each write made with Edit on.
+  **AuditLog.support** marks entries made by support.
