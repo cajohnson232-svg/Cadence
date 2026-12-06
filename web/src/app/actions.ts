@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { endSession, requireAdmin, requireSession } from "@/lib/auth";
 import { ENTITIES } from "@/lib/entities";
-import { friendlyDbError, parseForm, toData, type FormState, type Row } from "@/lib/crud";
+import { friendlyDbError, parseForm, toData, type Field, type FormState, type Row } from "@/lib/crud";
 import { dow, DOW, parseYmd, toMinutes } from "@/lib/util";
 import { BUDGETS, cancelRun, startRun, type Budget } from "@/lib/engine";
 import { publish, publishChecks, unpublish } from "@/lib/schedules";
@@ -33,6 +33,7 @@ export async function saveEntity(slug: string, id: string | null, _prev: FormSta
   if (!e) return { message: "Unknown screen" };
   const ctx = { programId: s.programId, userId: s.userId };
   const { values, errors, raw } = parseForm(e.fields, fd);
+  if (!Object.keys(errors).length) Object.assign(errors, await offeredChoices(e.fields, values, ctx, id ? await model(e.model).findFirst({ where: { id, programId: s.programId }, include: joinsOf(e.fields) }) : null));
   if (!Object.keys(errors).length) {
     await e.prepare?.(values, ctx, id);
     Object.assign(errors, (await e.validate?.(values, ctx, id))?.errors ?? {});
@@ -85,6 +86,28 @@ export async function restoreEntity(slug: string, id: string) {
   back(`/${slug}/${id}`, "notice", "Restored.");
 }
 
+/** A list or tick-box choice must be one the form offered: a role, institution, participant or shift of this program, or
+ *  one of the fixed choices. The browser cannot be trusted to send only those (a hand-made request could name another
+ *  program's participant or an unknown status). A value the row already has is kept even if it is no longer offered (an
+ *  archived role, say), so saving a form unchanged never fails. */
+async function offeredChoices(fields: Field[], values: Record<string, unknown>, ctx: { programId: string; userId: string }, existing: Row | null) {
+  const errors: Record<string, string> = {};
+  for (const f of fields) {
+    if ((f.type !== "select" && f.type !== "multi") || !f.options || f.virtual) continue;
+    const v = values[f.name];
+    if (v == null || (Array.isArray(v) && !v.length)) continue;
+    const offered = new Set((typeof f.options === "function" ? await f.options(ctx) : f.options).map((o) => String(o.value)));
+    const had = new Set<string>(existing == null ? [] : f.join ? (existing[f.join.relation] ?? []).map((x: Row) => String(x[f.join!.key])) : existing[f.name] == null ? [] : [String(existing[f.name])]);
+    const bad = (Array.isArray(v) ? v : [v]).map(String).filter((x) => !offered.has(x) && !had.has(x));
+    if (bad.length) errors[f.name] = "Choose from the list";
+  }
+  return errors;
+}
+const joinsOf = (fields: Field[]) => {
+  const j = Object.fromEntries(fields.filter((f) => f.join).map((f) => [f.join!.relation, true]));
+  return Object.keys(j).length ? j : undefined;
+};
+
 // ───────────────────────────── child rows on the setup screens ─────────────────────────────
 export async function addArea(institutionId: string, fd: FormData) {
   const s = await requireAdmin();
@@ -134,6 +157,9 @@ export async function addSpecialLine(dayId: string, fd: FormData) {
     name: str(fd, "name") || null, categoryId: str(fd, "categoryId") || null, startMinute: mins(fd, "start"),
     durationMinutes: hours(fd, "hours"), minParticipants: num(fd, "min"), maxParticipants: num(fd, "max"),
   };
+  if (!["ADD", "CHANGE", "REMOVE"].includes(action)) back(path, "error", "Choose what to do with the shift.");
+  if (shiftId && !(await db.shift.findFirst({ where: { id: shiftId, programId: s.programId } }))) back(path, "error", "Choose a shift from the list.");
+  if (d.categoryId && !(await db.shiftCategory.findFirst({ where: { id: d.categoryId, programId: s.programId } }))) back(path, "error", "Choose a category from the list.");
   if (action !== "ADD" && !shiftId) back(path, "error", "Choose which normal shift to change or remove.");
   if (action === "ADD" && !shiftId && !(d.name && d.categoryId && d.startMinute != null && d.durationMinutes))
     back(path, "error", "A brand-new shift needs a name, category, start time and length (or pick a normal shift to copy).");
@@ -171,7 +197,8 @@ export async function addException(academicDayId: string, fd: FormData) {
   const s = await requireAdmin();
   const path = `/academic-days/${academicDayId}`;
   if (!(await db.academicDay.findFirst({ where: { id: academicDayId, programId: s.programId } }))) redirect("/academic-days");
-  if (!str(fd, "participantId")) back(path, "error", "Choose a participant.");
+  if (!str(fd, "participantId") || !(await db.participant.findFirst({ where: { id: str(fd, "participantId"), programId: s.programId } }))) back(path, "error", "Choose a participant.");
+  if (!["EXCUSED", "REQUIRED"].includes(str(fd, "type"))) back(path, "error", "Choose whether they are excused or required.");
   const a = str(fd, "startDate") ? parseYmd(str(fd, "startDate")) : null;
   const b = str(fd, "endDate") ? parseYmd(str(fd, "endDate")) : a;
   if (a && b && b < a) back(path, "error", "The last date must be on or after the first.");
