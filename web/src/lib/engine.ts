@@ -40,6 +40,9 @@ const python = () => process.env.ENGINE_PYTHON || "python3";
 // one work folder per operating-system user, so a folder left behind by a different user can never be in the way
 const workRoot = () => process.env.ENGINE_WORK_DIR || join(tmpdir(), `cadence-runs-${process.getuid?.() ?? "app"}`);
 const ACTIVE = ["QUEUED", "RUNNING"] as const;
+class Busy extends Error { constructor(public busy: number) { super("busy"); } }
+/** How many engine runs may run at once on this server: ENGINE_MAX_RUNS, default 2 (fits the 2 GB plan with room). */
+const maxRuns = () => Math.max(1, Number(process.env.ENGINE_MAX_RUNS) || 2);
 
 /** The same inputs always give the same fingerprint, whatever order the database returned rows in. */
 export function fingerprint(config: unknown): string {
@@ -110,13 +113,24 @@ export async function startRun(intervalId: string, userId: string | null, budget
   // "Run 4" follows the highest run number still listed, so two schedules never share a name
   const labels = await db.schedule.findMany({ where: { intervalId }, select: { label: true } });
   const n = Math.max(0, ...labels.map((l) => Number(/^Run (\d+)$/.exec(l.label ?? "")?.[1] ?? 0)));
+  // runs still marked active but already finished, failed or lost to a restart are settled first, so they do not count
+  for (const a of await db.schedule.findMany({ where: { runStatus: { in: [...ACTIVE] } }, select: { id: true } })) await settleRun(a.id);
   let sch;
   try {
-    sch = await db.schedule.create({
-      data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (${from.kind === "AI fix" ? "AI fix of" : "optimized from"} ${from.label})` : `Run ${n + 1}`, createdById: userId,
-        inputSnapshot: { ...cfg, _compiler: COMPILER_VERSION }, inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
+    // At most ENGINE_MAX_RUNS runs at once on this server (default 2): each takes 250-400 MB or more, and too many at
+    // once would run the server out of memory, which restarts it and loses every run in progress. Counted and claimed
+    // under one lock, so two clicks at the same moment cannot both squeeze past the limit.
+    sch = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('cadence-engine-runs'))`;
+      const busy = await tx.schedule.count({ where: { runStatus: { in: [...ACTIVE] } } });
+      if (busy >= maxRuns()) throw new Busy(busy);
+      return tx.schedule.create({
+        data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (${from.kind === "AI fix" ? "AI fix of" : "optimized from"} ${from.label})` : `Run ${n + 1}`, createdById: userId,
+          inputSnapshot: { ...cfg, _compiler: COMPILER_VERSION }, inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
+      });
     });
   } catch (e) {
+    if (e instanceof Busy) return { ok: false, error: `The server is already generating ${e.busy} schedule${e.busy === 1 ? "" : "s"}, the most it runs at once. Try again when ${e.busy === 1 ? "it finishes" : "one finishes"} (the quick setting takes about a minute).` };
     if ((e as { code?: string }).code === "P2002") return { ok: false, error: "A schedule is already being generated for this interval." };
     throw e;
   }
