@@ -85,8 +85,22 @@ export async function endSession() {
   (await cookies()).delete(COOKIE);
 }
 
-/** The caller's network address as the hosting service reports it, for slowing down password guessing. */
+/** The caller's network address, for slowing down password guessing.
+ *
+ *  Only an address the hosting service itself sets can be trusted. The first entry of X-Forwarded-For is whatever the
+ *  caller sent (Render adds to that header rather than replacing it), so a guesser could pick a new "address" for every
+ *  try and never reach the per-address limit. In order:
+ *   1. the header named by CLIENT_IP_HEADER, when set (for a host that documents its own);
+ *   2. True-Client-IP / CF-Connecting-IP, which Render's edge (Cloudflare) sets and overwrites;
+ *   3. the last X-Forwarded-For entry, the one added by the proxy in front of the server;
+ *   4. X-Real-IP. */
+export function addressFrom(h: { get(name: string): string | null }): string | null {
+  const clean = (v: string | null | undefined) => (v ?? "").trim().slice(0, 64) || null;
+  const own = process.env.CLIENT_IP_HEADER?.trim();
+  if (own) return clean(h.get(own)?.split(",").pop());
+  return clean(h.get("true-client-ip")) ?? clean(h.get("cf-connecting-ip"))
+    ?? clean(h.get("x-forwarded-for")?.split(",").pop()) ?? clean(h.get("x-real-ip"));
+}
 export async function clientAddress(): Promise<string | null> {
-  const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0].trim() || h.get("x-real-ip") || null;
+  return addressFrom(await headers());
 }
