@@ -57,8 +57,9 @@ export async function saveRule(id: string | null, _prev: RuleFormState, fd: Form
   redirect(`${where}?notice=${encodeURIComponent(publish ? "Rule saved and published: the engine uses it from the next run." : "Saved as a draft. It is not used until an administrator publishes it.")}`);
 }
 
-export async function publishRule(id: string, on: boolean, from = "/rules") {
+export async function publishRule(id: string, on: boolean, fromPage = "/rules") {
   const s = await requireAdmin();
+  const from = /^\/(?!\/)/.test(fromPage) ? fromPage : "/rules";          // only ever back to a page of this app
   if (s.access !== "ADMIN") back(from, "error", "Only an administrator can publish or unpublish a rule.");
   const r = await db.rule.findFirst({ where: { id, programId: s.programId }, include: { targets: true } });
   if (!r) back(from, "error", "Not found");
