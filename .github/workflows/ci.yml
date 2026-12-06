@@ -1,0 +1,76 @@
+# Runs every test on each push and pull request. Turn on branch protection for main in GitHub (Settings > Branches)
+# with "CI / test" required, so only green commits reach main; Render deploys main automatically.
+name: CI
+on:
+  push:
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: cadence_web
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@localhost:5432/cadence_web
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef
+      ENGINE_DIR: ..
+      ENGINE_PYTHON: python3
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
+
+      - name: Engine dependencies
+        run: pip install -r requirements.txt
+      - name: Engine tests
+        run: for t in tests/test_*.py; do echo "== $t"; python -m "tests.$(basename "$t" .py)" || exit 1; done
+
+      - name: Web dependencies
+        working-directory: web
+        run: |
+          npm ci
+          npx prisma generate
+          npm i --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Type check
+        working-directory: web
+        run: npm run typecheck
+      - name: Hosting build includes the engine files
+        working-directory: web
+        run: node tests/dockerfile-check.mjs
+
+      - name: Database and app checks
+        working-directory: web
+        run: |
+          for t in engine-check hard-rules-check accounts-check prior-import-check pair-rules-check audit-check upload-size-check notify-check; do
+            echo "== $t"; npm run db:reset > /dev/null && npx tsx tests/$t.ts || exit 1
+          done
+
+      - name: Build and start the app
+        working-directory: web
+        run: |
+          npm run build
+          npm run db:reset > /dev/null
+          (npx next start -p 3000 > /tmp/server.log 2>&1 &)
+          npx wait-on -t 60000 http://localhost:3000/login
+
+      - name: Browser tests
+        working-directory: web
+        run: |
+          for t in smoke flows schedule assignments editor upload swaps audit org; do
+            echo "== e2e $t"; npm run db:reset > /dev/null && node e2e/$t.cjs || { tail -50 /tmp/server.log; exit 1; }
+          done

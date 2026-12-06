@@ -156,6 +156,31 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
     ok(/Not made/.test(t3), `the stale request is refused, nothing changed (${t3.match(/Not made[^\n]*/)?.[0]?.slice(0, 120)})`);
   } else console.log("     (fewer than 2 suggestions; stale case skipped)");
 
+  // Cadence support, view-only: can search for swaps (a read) but cannot make one (refused before, and by, the database)
+  await pg.query(`INSERT INTO "User" (id, email, name, "passwordHash", "passwordSetAt", "companyAdmin")
+    SELECT 'u_cade', 'cade@example.org', 'Cade Support', "passwordHash", now(), true FROM "User" WHERE id = 'u_admin' ON CONFLICT DO NOTHING`);
+  await signIn(p, BASE, "cade@example.org");
+  await p.getByTestId("open-DEMO").click(); await p.waitForURL("**/intervals");
+  // shifts in the middle of the block have the most swap options; try a few until one has some
+  const mids = (await pg.query(`select ss.id from "ScheduledShift" ss where ss."scheduleId" = $1 and ss."participantId" is not null and not ss.backup
+    order by abs(ss."dutyDate" - (select min("dutyDate") + 13 from "ScheduledShift" where "scheduleId" = $1)), ss.id limit 4`, [sid])).rows.map((r) => r.id);
+  let sr = mids[0], nS = 0;
+  for (const id of mids) {
+    sr = id;
+    await go(`/swaps/find/${sr}`);
+    await p.locator('[data-testid="swap-finder"]').waitFor({ timeout: 90000 });
+    nS = await p.getByTestId("swap-suggestion").count();
+    if (nS) break;
+  }
+  const was = await owner(sr);
+  ok(nS > 0, `Cadence support, view-only, can search for swaps (${nS} found)`);
+  if (nS) {
+    await p.getByTestId("swap-suggestion").first().getByRole("button", { name: "Make this swap…" }).click();
+    await p.getByTestId("swap-suggestion").first().getByRole("button", { name: "Make this swap now" }).click();
+    await p.waitForTimeout(4000);
+    ok((await owner(sr)) === was, "but cannot make a swap while view-only");
+  }
+
   ok(!errors.length, `no browser errors${errors.length ? ": " + errors.join("; ") : ""}`);
   await b.close(); await pg.end();
   console.log(`\n${pass} passed, ${fails.length} failed`);

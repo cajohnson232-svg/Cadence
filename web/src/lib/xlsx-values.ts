@@ -19,6 +19,18 @@ const colOf = (ref: string) => { let n = 0; for (const ch of ref.replace(/\d+$/,
 const DATE_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
 const isDateCode = (code: string) => /[dmy]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/^general$/i.test(code);
 
+/** Most a workbook may hold once unpacked. A real schedule is well under 5 MB; a small file that unpacks to gigabytes
+ *  (a "zip bomb") would otherwise use up the server's memory. */
+export const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
+
+/** Refuse a workbook that would unpack to more than MAX_UNPACKED_BYTES. Reads only the zip's table of contents. */
+export async function checkUnpackedSize(buf: Buffer): Promise<void> {
+  const zip = await JSZip.loadAsync(buf);
+  let total = 0;
+  zip.forEach((_path, f) => { total += Number((f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0); });
+  if (total > MAX_UNPACKED_BYTES) throw new Error(`That workbook unpacks to ${Math.round(total / 1048576)} MB, more than a schedule ever needs (${MAX_UNPACKED_BYTES / 1048576} MB at most).`);
+}
+
 export async function readXlsxValues(buf: Buffer): Promise<{ name: string; rows: RawCell[][] }[]> {
   const zip = await JSZip.loadAsync(buf);
   const file = async (path: string) => {
