@@ -13,6 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Badge, Card, Notice, td, th } from "@/components/ui/misc";
 import { DOW, cn, fmtDate, fmtRange, hhmm, shiftTimes, ymd } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 type SP = Record<string, string | undefined>;
 
@@ -66,7 +67,7 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   );
 
   const [insts, adjustments, offs, personal, shifts, roleRows] = await Promise.all([
-    db.institution.findMany({ where: { programId: s.programId, archivedAt: null }, orderBy: { name: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(s.programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.shiftAdjustment.findMany({ where: { participantId: pid, intervalId: iv.id }, orderBy: { createdAt: "asc" } }),
     db.timeOff.findMany({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, orderBy: { startDate: "asc" } }),
     db.academicDay.findMany({ where: { participantId: pid, archivedAt: null, OR: [{ startDate: null }, { startDate: { lte: iv.endDate } }], AND: [{ OR: [{ endDate: null }, { endDate: { gte: iv.startDate } }] }] }, include: { occurrences: true }, orderBy: { dayOfWeek: "asc" } }),

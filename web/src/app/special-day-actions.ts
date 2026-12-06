@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { proposeSpecialDay, type DayLine, type DayProposal } from "@/lib/assist";
 import { dow, parseYmd } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 export type DayPayload = {
   institutionId: string; date: string; name: string; mode: "MODIFY" | "REPLACE"; changeText: string;
@@ -16,7 +17,7 @@ export async function readDayChanges(input: { institutionId: string; date: strin
   const s = await requireAdmin();
   if (input.text.trim().length < 4) return { error: "Describe the changes first." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { error: "Choose the date first." };
-  const inst = await db.institution.findFirst({ where: { id: input.institutionId, programId: s.programId } });
+  const inst = await db.institution.findFirst({ where: { id: input.institutionId, ...instOf(s.programId) } });
   if (!inst) return { error: "Choose the institution first." };
   const [shifts, cats] = await Promise.all([
     db.shift.findMany({ where: { institutionId: inst.id, archivedAt: null, isBackup: false }, orderBy: { startMinute: "asc" } }),
@@ -33,7 +34,7 @@ export async function readDayChanges(input: { institutionId: string; date: strin
 
 export async function saveSpecialDay(id: string | null, p: DayPayload): Promise<{ error: string } | void> {
   const s = await requireAdmin();
-  const inst = await db.institution.findFirst({ where: { id: p.institutionId, programId: s.programId } });
+  const inst = await db.institution.findFirst({ where: { id: p.institutionId, ...instOf(s.programId) } });
   if (!inst) return { error: "Choose the institution." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date)) return { error: "Choose the date." };
   if (!p.name.trim()) return { error: "Give the day a name, e.g. Thanksgiving." };

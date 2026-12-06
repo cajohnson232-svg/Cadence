@@ -17,6 +17,7 @@ import { REQUESTS_PRIORITY, TEMPLATE, engineStatus, ruleText } from "./rule-temp
 import { targetId, targetText } from "./rules";
 import { addDays, dayDiff, dow, eachDay, hhmm, ymd } from "./util";
 import { categoryKeys, siteKeys } from "./engine-keys";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -68,8 +69,8 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   const [roleList, catList, instList, areaList, peopleList] = await Promise.all([
     db.role.findMany({ where: { programId: pid } }),
     db.shiftCategory.findMany({ where: { programId: pid }, orderBy: { sortOrder: "asc" } }),
-    db.institution.findMany({ where: { programId: pid } }),
-    db.area.findMany({ where: { institution: { programId: pid } } }),
+    db.institution.findMany({ where: { ...instOf(pid) }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
+    db.area.findMany({ where: { institution: instOf(pid) } }),
     db.participant.findMany({ where: { programId: pid, active: true, archivedAt: null }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
   ]);
   const by = <T extends { id: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x])) as Record<string, T>;
@@ -326,7 +327,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       text: `${lo}-${hi} shifts at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
         + (here.size < n ? `; present ${here.size} of ${n} days` : "") + (extra.length ? `; ${extra.map((u) => u.label).join("; ")}` : ""), note: notes.join(" ") || undefined });
     if (res.site_share) compiled.push({ origin: "Assignment", id: mine[0].id, template: "site_split", scope: "PARTICIPANT", appliesTo: res.name, level: "SOFT", engine: "enforced",
-      text: `Split between institutions: ${Object.entries(shares).map(([k, v]) => `${v}% ${k}`).join(", ")} (within 1 shift)` });
+      text: `Split between institutions: ${Object.entries(shares).sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0])).map(([k, v]) => `${v}% ${k}`).join(", ")} (within 1 shift)` });   // largest share first
     if (noNights) compiled.push({ origin: "Assignment", id: mine[0].id, template: "unavailable", scope: "PARTICIPANT", appliesTo: res.name, level: "HARD", engine: "enforced", text: "No night shifts", note: notes.join(" ") || undefined });
     for (const t of off.filter((t) => t.participantId === p.id)) {
       const days = eachDay(t.startDate, t.endDate).filter(inside).map(idx);

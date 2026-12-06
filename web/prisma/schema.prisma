@@ -21,9 +21,40 @@ datasource db {
 }
 
 // ───────────────────────────── Tenancy and access ─────────────────────────────
+//
+// Cadence (the company) > System > Group > ... A system is a customer: a residency, a health system or a staffing
+// company. It owns the institutions (hospitals) its groups work at. A group (model Program, shown as "group") is one
+// schedule-making unit with its own roles, people, shifts, intervals and rules. A system has one group or several.
+
+model System {
+  id         String    @id @default(cuid())
+  name       String
+  shortCode  String    @unique
+  createdAt  DateTime  @default(now())
+  archivedAt DateTime?
+
+  programs     Program[]
+  institutions Institution[]
+  admins       SystemAdmin[]
+}
+
+// A system administrator: may do everything a group administrator may, in every group of the system, and also
+// add groups and decide who administers the system and its groups.
+model SystemAdmin {
+  id        String   @id @default(cuid())
+  systemId  String
+  userId    String
+  createdAt DateTime @default(now())
+
+  system System @relation(fields: [systemId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([systemId, userId])
+}
 
 model Program {
   id                           String    @id @default(cuid())
+  systemId                     String
   name                         String
   shortCode                    String    @unique
   timezone                     String    @default("America/Chicago")
@@ -33,8 +64,8 @@ model Program {
   createdAt                    DateTime  @default(now())
   archivedAt                   DateTime?
 
+  system              System               @relation(fields: [systemId], references: [id])
   memberships         Membership[]
-  institutions        Institution[]
   roles               Role[]
   participants        Participant[]
   shiftCategories     ShiftCategory[]
@@ -49,6 +80,8 @@ model Program {
   auditLog            AuditLog[]
   aiMessages          AiMessage[]
   swapRequests        SwapRequest[]
+  notifications       Notification[]
+  supportLog          SupportLog[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -62,6 +95,10 @@ model User {
   sessionVersion Int       @default(0) // raised to sign the person out everywhere
   lastLoginAt    DateTime?
   disabledAt     DateTime? // sign-in switched off by an administrator
+  companyAdmin   Boolean   @default(false) // Cadence staff: sees every system and group (view-only until Edit is on)
+  mustChangePassword    Boolean   @default(false) // signed in with a temporary password: must choose their own first
+  tempPasswordExpiresAt DateTime? // a temporary password stops working after this
+  emailNotifications    Boolean   @default(true) // also email the notifications shown in the app
 
   accessLinks        AccessLink[]
   accessLinksCreated AccessLink[]      @relation("accessLinkCreator")
@@ -76,6 +113,9 @@ model User {
   swapsDecided       SwapRequest[]          @relation("swapDecider")
   schedulesCreated   Schedule[]
   auditLog           AuditLog[]
+  systemAdmin        SystemAdmin[]
+  notifications      Notification[]
+  supportLog         SupportLog[]
 }
 
 enum AccessLinkPurpose {
@@ -132,9 +172,10 @@ model Membership {
 
 // ─────────────────────────────────── Setup ───────────────────────────────────
 
+// A hospital or site. Owned by the system, shared by its groups (each group has its own shifts there).
 model Institution {
   id         String    @id @default(cuid())
-  programId  String
+  systemId   String
   name       String
   shortCode  String
   timezone   String
@@ -142,7 +183,7 @@ model Institution {
   active     Boolean   @default(true)
   archivedAt DateTime?
 
-  program             Program                 @relation(fields: [programId], references: [id])
+  system              System                  @relation(fields: [systemId], references: [id])
   areas               Area[]
   shifts              Shift[]
   assignments         AssignmentInstitution[]
@@ -150,7 +191,7 @@ model Institution {
   rules               RuleTarget[]
   scheduledShifts     ScheduledShift[]
 
-  @@unique([programId, shortCode])
+  @@unique([systemId, shortCode])
 }
 
 // A pod or zone inside an institution (e.g. Trauma / Medical, GP / CC). Optional.
@@ -751,12 +792,52 @@ model AuditLog {
   entityId  String
   action    String
   changes   Json?
+  support   Boolean  @default(false) // made by Cadence support (a company administrator with Edit on)
   createdAt DateTime @default(now())
 
   program Program @relation(fields: [programId], references: [id])
   user    User?   @relation(fields: [userId], references: [id])
 
   @@index([programId, entity, entityId])
+}
+
+// Something a person should know about: shown in the app (the bell) and, when email is set up and the person has not
+// turned it off, emailed. Never holds a password.
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String
+  programId   String?
+  kind        String // account, schedule-published, swap-requested, swap-decided, shifts-changed ...
+  title       String
+  body        String
+  link        String? // a path in the app
+  readAt      DateTime?
+  emailStatus String    @default("NONE") // NONE (not emailed), PENDING, SENT, FAILED, OFF (person turned email off), UNSET (no email service)
+  emailError  String?
+  emailedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  program Program? @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([emailStatus])
+}
+
+// What Cadence support did inside a customer's group: opening it, turning Edit on and off, and every change made with
+// Edit on. Kept apart from the group's own audit log so support work can be reviewed on its own.
+model SupportLog {
+  id        String   @id @default(cuid())
+  userId    String
+  programId String
+  action    String // view, edit-on, edit-off, write
+  detail    Json?
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id])
+  program Program @relation(fields: [programId], references: [id])
+
+  @@index([programId, createdAt])
 }
 
 // How the previous interval ended, entered by hand when no schedule for it is published here:

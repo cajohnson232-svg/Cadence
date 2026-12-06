@@ -6,8 +6,10 @@
 // Everything else in the app only uses getSession / requireSession / requireAdmin / requireOwner.
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { cache } from "react";
 import { db } from "./db";
+import { ReadOnlyError, requestState } from "./request-state";
 
 const COOKIE = "cadence_session";
 const MAX_AGE = 30 * 24 * 3600;          // seconds
@@ -21,18 +23,42 @@ function secret(): string {
 const sign = (v: string) => createHmac("sha256", secret()).update(v).digest("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export type Session = {
+export type Access = "ADMIN" | "CHIEF" | "RESIDENT";
+
+/** The signed-in person, before any group is chosen. */
+export type Account = {
   userId: string;
   userName: string;
   email: string;
-  programId: string;
-  programName: string;
-  access: "ADMIN" | "CHIEF" | "RESIDENT";
-  participantId: string | null;
+  companyAdmin: boolean;                  // Cadence staff
+  systemAdminOf: string[];                // ids of the systems this person administers
+  mustChangePassword: boolean;            // signed in with a temporary password
 };
 
-export async function getSession(): Promise<Session | null> {
-  const raw = (await cookies()).get(COOKIE)?.value;
+/** A group this person can work in, and how they come to be there. */
+export type GroupChoice = {
+  programId: string; programName: string; systemId: string; systemName: string; access: Access;
+  via: "member" | "system" | "support";   // their own membership; administrator of the system; Cadence support
+};
+
+export type Session = Account & {
+  programId: string;
+  programName: string;
+  systemId: string;
+  systemName: string;
+  access: Access;
+  participantId: string | null;
+  systemAdmin: boolean;                   // administers the system this group belongs to
+  /** Set when a company administrator is in a customer's group they are not otherwise part of: view-only unless
+   *  they have turned Edit on, and everything they change with Edit on is logged as support work. */
+  support: { edit: boolean } | null;
+};
+
+const GROUP_COOKIE = "cadence_group";      // the group the person last chose (checked against what they may see)
+const EDIT_COOKIE = "cadence_edit";        // a company administrator's Edit switch: user.group.until.signature
+const EDIT_HOURS = 2;
+
+function cookieUserId(raw: string | undefined): { userId: string; version: string } | null {
   if (!raw) return null;
   const parts = raw.split(".");
   if (parts.length !== 5 || parts[0] !== "v1") return null;
@@ -40,36 +66,176 @@ export async function getSession(): Promise<Session | null> {
   if (!same(sig, sign(parts.slice(0, 4).join(".")))) return null;
   const age = Date.now() / 1000 - Number(issued);
   if (!(age >= -60 && age < MAX_AGE)) return null;
-  const m = await db.membership.findFirst({ where: { userId, program: { archivedAt: null } }, include: { user: true, program: true }, orderBy: { id: "asc" } });
-  if (!m || m.user.disabledAt || !m.user.passwordHash || String(m.user.sessionVersion) !== version) return null;
-  return {
-    userId, userName: m.user.name, email: m.user.email, programId: m.programId, programName: m.program.name,
-    access: m.access, participantId: m.participantId,
-  };
+  return { userId, version };
 }
 
-export async function requireSession(): Promise<Session> {
+/** Who is signed in (once per request). */
+export const getAccount = cache(async (): Promise<Account | null> => {
+  const c = cookieUserId((await cookies()).get(COOKIE)?.value);
+  if (!c) return null;
+  const u = await db.user.findUnique({ where: { id: c.userId }, include: { systemAdmin: { where: { system: { archivedAt: null } } } } });
+  if (!u || u.disabledAt || !u.passwordHash || String(u.sessionVersion) !== c.version) return null;
+  if (u.mustChangePassword && u.tempPasswordExpiresAt && u.tempPasswordExpiresAt < new Date()) return null;
+  return { userId: u.id, userName: u.name, email: u.email, companyAdmin: u.companyAdmin, systemAdminOf: u.systemAdmin.map((a) => a.systemId),
+    mustChangePassword: u.mustChangePassword };
+});
+
+/** Every group this person works in: their own memberships, then every group of the systems they administer. Company
+ *  administrators reach other groups through the company console, not this list. */
+export async function groupsFor(acc: Account): Promise<GroupChoice[]> {
+  const [mine, viaSystem] = await Promise.all([
+    db.membership.findMany({ where: { userId: acc.userId, program: { archivedAt: null, system: { archivedAt: null } } }, include: { program: { include: { system: true } } }, orderBy: { id: "asc" } }),
+    acc.systemAdminOf.length
+      ? db.program.findMany({ where: { systemId: { in: acc.systemAdminOf }, archivedAt: null }, include: { system: true }, orderBy: [{ systemId: "asc" }, { name: "asc" }] })
+      : Promise.resolve([]),
+  ]);
+  const out: GroupChoice[] = mine.map((m) => ({ programId: m.programId, programName: m.program.name, systemId: m.program.systemId, systemName: m.program.system.name,
+    access: (acc.systemAdminOf.includes(m.program.systemId) ? "ADMIN" : m.access) as Access, via: "member" as const }));
+  for (const p of viaSystem) if (!out.some((o) => o.programId === p.id))
+    out.push({ programId: p.id, programName: p.name, systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "system" });
+  return out;
+}
+
+function editCookieValue(userId: string, programId: string, until: number) {
+  const body = [userId, programId, until].join(".");
+  return `${body}.${sign("edit." + body)}`;
+}
+function editIsOn(raw: string | undefined, userId: string, programId: string): boolean {
+  const parts = raw?.split(".") ?? [];
+  if (parts.length !== 4) return false;
+  const [u, p, until, sig] = parts;
+  return u === userId && p === programId && Number(until) > Date.now() / 1000 && same(sig, sign("edit." + parts.slice(0, 3).join(".")));
+}
+
+/** The signed-in person in the group they are working in, or null (signed out, or no group to work in). */
+export const getSession = cache(async (): Promise<Session | null> => {
+  const acc = await getAccount();
+  if (!acc) return null;
+  const jar = await cookies();
+  const wanted = jar.get(GROUP_COOKIE)?.value;
+  const choices = await groupsFor(acc);
+  let pick = choices.find((c) => c.programId === wanted) ?? null;
+  if (!pick && wanted && acc.companyAdmin) {
+    const p = await db.program.findFirst({ where: { id: wanted, archivedAt: null }, include: { system: true } });
+    if (p) pick = { programId: p.id, programName: p.name, systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "support" };
+  }
+  pick ??= choices[0] ?? null;
+  if (!pick) return null;
+  const m = pick.via === "member" ? await db.membership.findUnique({ where: { programId_userId: { programId: pick.programId, userId: acc.userId } } }) : null;
+  return {
+    ...acc, programId: pick.programId, programName: pick.programName, systemId: pick.systemId, systemName: pick.systemName,
+    access: pick.access, participantId: m?.participantId ?? null, systemAdmin: acc.systemAdminOf.includes(pick.systemId),
+    support: pick.via === "support" ? { edit: editIsOn(jar.get(EDIT_COOKIE)?.value, acc.userId, pick.programId) } : null,
+  };
+});
+
+type Opts = {
+  /** This server action only reads (a search, a preview): allowed while Cadence support is view-only. */
+  readOnlyOk?: boolean;
+  /** The page or action where a person signed in with a temporary password chooses their own. */
+  tempPasswordOk?: boolean;
+};
+
+/** Where a signed-in person goes when they have no group to work in. */
+async function noGroup(acc: Account | null): Promise<never> {
+  if (!acc) redirect("/login");
+  if (acc.companyAdmin) redirect("/company");
+  if (acc.systemAdminOf.length) redirect("/system");
+  redirect("/login?error=" + encodeURIComponent("Your account does not have access to any group yet. Ask your administrator."));
+}
+
+/** Applies the support rules to this request. A company administrator viewing a group with Edit off cannot change
+ *  anything: a server action is sent back with a message, and the database refuses any write it tries anyway. */
+async function guard(s: Session, opts: Opts) {
+  if (s.mustChangePassword && !opts.tempPasswordOk) redirect("/account?first=1");
+  if (!s.support) return;
+  const st = await requestState();
+  if (s.support.edit) { st.supportEdit = { userId: s.userId, programId: s.programId }; return; }
+  const h = await headers();
+  if (!h.has("next-action")) return;
+  st.readOnly = true;
+  if (!opts.readOnlyOk) redirect(withMessage(h.get("referer"), "error", new ReadOnlyError().message));
+}
+
+/** The page the request came from, with a notice or error to show there. Same-site paths only. */
+export function withMessage(referer: string | null, kind: "notice" | "error", text: string): string {
+  let path = "/intervals";
+  try {
+    const u = new URL(referer ?? "", "http://x");
+    u.searchParams.delete("notice"); u.searchParams.delete("error");
+    if (u.pathname.startsWith("/") && !u.pathname.startsWith("//")) path = u.pathname + (u.search || "");
+  } catch { /* keep the default */ }
+  return `${path}${path.includes("?") ? "&" : "?"}${kind}=${encodeURIComponent(text)}`;
+}
+
+export async function requireSession(opts: Opts = {}): Promise<Session> {
   const s = await getSession();
-  if (!s) redirect("/login");
+  if (!s) {
+    const acc = await getAccount();
+    if (acc?.mustChangePassword && !opts.tempPasswordOk) redirect("/account?first=1");
+    return noGroup(acc);
+  }
+  await guard(s, opts);
   return s;
 }
 
 /** Admins and chiefs edit everything about the schedule; residents are sent to their own page. */
-export async function requireAdmin(): Promise<Session> {
-  const s = await requireSession();
+export async function requireAdmin(opts: Opts = {}): Promise<Session> {
+  const s = await requireSession(opts);
   if (s.access === "RESIDENT") redirect("/me");
   return s;
 }
 
 /** Only administrators decide who can sign in and what they may do. Chiefs and residents are sent home. */
-export async function requireOwner(): Promise<Session> {
-  const s = await requireSession();
+export async function requireOwner(opts: Opts = {}): Promise<Session> {
+  const s = await requireSession(opts);
   if (s.access !== "ADMIN") redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
   return s;
 }
 
+/** The signed-in person, whether or not they have a group (account pages, consoles). */
+export async function requireAccount(opts: Opts = {}): Promise<Account> {
+  const acc = await getAccount();
+  if (!acc) redirect("/login");
+  if (acc.mustChangePassword && !opts.tempPasswordOk) redirect("/account?first=1");
+  return acc;
+}
+
+/** Cadence staff only. */
+export async function requireCompanyAdmin(): Promise<Account> {
+  const acc = await requireAccount();
+  if (!acc.companyAdmin) redirect("/");
+  return acc;
+}
+
+/** An administrator of this system, or Cadence staff. */
+export async function requireSystemAdmin(systemId: string): Promise<Account> {
+  const acc = await requireAccount();
+  if (!acc.companyAdmin && !acc.systemAdminOf.includes(systemId)) redirect("/");
+  return acc;
+}
+
+/** Work in another group from now on (checked again on every request). */
+export async function chooseGroup(programId: string) {
+  (await cookies()).set(GROUP_COOKIE, programId, { httpOnly: true, sameSite: "lax", secure: await isHttps(), path: "/", maxAge: MAX_AGE });
+  (await cookies()).delete(EDIT_COOKIE);
+}
+
+/** Turn a company administrator's Edit switch on (for EDIT_HOURS) or off, in the group they are in. */
+export async function setEdit(userId: string, programId: string, on: boolean) {
+  const jar = await cookies();
+  if (!on) { jar.delete(EDIT_COOKIE); return; }
+  const until = Math.floor(Date.now() / 1000) + EDIT_HOURS * 3600;
+  jar.set(EDIT_COOKIE, editCookieValue(userId, programId, until), { httpOnly: true, sameSite: "lax", secure: await isHttps(), path: "/", maxAge: EDIT_HOURS * 3600 });
+}
+
+async function isHttps() { return (await siteOrigin()).startsWith("https://"); }
+
 /** The address people use to reach this site, e.g. https://cadence.example.org */
 export async function siteOrigin(): Promise<string> {
+  // SITE_URL when set (always, on a hosted site): a link in an email must not depend on the Host header a caller sent.
+  const fixed = process.env.SITE_URL?.trim().replace(/\/+$/, "");
+  if (fixed && /^https?:\/\//.test(fixed)) return fixed;
   const h = await headers();
   const proto = (h.get("x-forwarded-proto") ?? "http").split(",")[0].trim();
   return `${proto}://${h.get("x-forwarded-host") ?? h.get("host")}`;
@@ -82,7 +248,8 @@ export async function startSession(user: { id: string; sessionVersion: number })
 }
 
 export async function endSession() {
-  (await cookies()).delete(COOKIE);
+  const jar = await cookies();
+  jar.delete(COOKIE); jar.delete(GROUP_COOKIE); jar.delete(EDIT_COOKIE);
 }
 
 /** The caller's network address, for slowing down password guessing.
@@ -104,3 +271,29 @@ export function addressFrom(h: { get(name: string): string | null }): string | n
 export async function clientAddress(): Promise<string | null> {
   return addressFrom(await headers());
 }
+
+// ───────────────────────────── showing a temporary password once ─────────────────────────────
+// When a new account's temporary password could not be emailed, the administrator who made the account sees it once.
+// It travels to their next page in a short-lived, encrypted cookie (never in the address bar, never in the database).
+const REVEAL_COOKIE = "cadence_reveal";
+export type Reveal = { name: string; email: string; password: string; expires: string; group: string };
+const revealKey = () => createHash("sha256").update("reveal." + secret()).digest();
+
+export async function revealOnce(r: Reveal) {
+  const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", revealKey(), iv);
+  const body = Buffer.concat([c.update(JSON.stringify(r), "utf8"), c.final()]);
+  const value = [iv, c.getAuthTag(), body].map((b) => b.toString("base64url")).join(".");
+  (await cookies()).set(REVEAL_COOKIE, value, { httpOnly: true, sameSite: "strict", secure: await isHttps(), path: "/", maxAge: 600 });
+}
+export async function readReveal(): Promise<Reveal | null> {
+  const v = (await cookies()).get(REVEAL_COOKIE)?.value;
+  const parts = v?.split(".") ?? [];
+  if (parts.length !== 3) return null;
+  try {
+    const [iv, tag, body] = parts.map((p) => Buffer.from(p, "base64url"));
+    const d = createDecipheriv("aes-256-gcm", revealKey(), iv);
+    d.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([d.update(body), d.final()]).toString("utf8")) as Reveal;
+  } catch { return null; }
+}
+export async function clearReveal() { (await cookies()).delete(REVEAL_COOKIE); }

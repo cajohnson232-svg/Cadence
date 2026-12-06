@@ -17,7 +17,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) throw new Error("This test changes data. It only runs against a database on localhost.");
   await db.schedule.deleteMany({ where: { intervalId: IV } });
-  const lbj = await db.institution.findFirstOrThrow({ where: { programId: "prog_demo", shortCode: "LBJ" } });
+  const lbj = await db.institution.findFirstOrThrow({ where: { systemId: "sys_prog_demo", shortCode: "LBJ" } });
   const two = await db.shift.findMany({ where: { programId: "prog_demo", institutionId: lbj.id, name: { in: ["Swing CC", "Night GP"] } } });
   await db.shift.updateMany({ where: { id: { in: two.map((s) => s.id) } }, data: { maxParticipants: 2 } });
   const day = await db.shiftCategory.findFirstOrThrow({ where: { programId: "prog_demo", name: "Day" } });

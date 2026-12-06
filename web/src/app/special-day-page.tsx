@@ -8,11 +8,12 @@ import { Flash } from "@/components/entity-pages";
 import { Button } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/misc";
 import { deleteSpecialDay, type DayPayload } from "@/app/special-day-actions";
+import { instOf } from "@/lib/scope";
 
 export async function SpecialDayPage({ id, sp, initial, title }: { id: string | null; sp: Record<string, string | undefined>; initial: DayPayload; title: string }) {
   const s = await requireAdmin();
   const [institutions, categories, shifts] = await Promise.all([
-    db.institution.findMany({ where: { programId: s.programId, archivedAt: null }, orderBy: { name: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(s.programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.shiftCategory.findMany({ where: { programId: s.programId }, orderBy: { sortOrder: "asc" } }),
     db.shift.findMany({ where: { programId: s.programId, archivedAt: null, isBackup: false }, orderBy: [{ startMinute: "asc" }, { name: "asc" }] }),
   ]);

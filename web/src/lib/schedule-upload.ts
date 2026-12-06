@@ -8,6 +8,7 @@ import { db } from "./db";
 import { addDays, dayDiff, fmtShort } from "./util";
 import { ANY_BACKUP, readGrids, readSheet, squash, type Found, type ShiftDef } from "./prior-import";
 import { editorRows, type EditRow } from "./schedule-edit";
+import { instOf } from "@/lib/scope";
 
 /** Sheets of Cadence's own workbook that are views, not something to read a schedule from. */
 const VIEW_SHEETS = /^(calendar|goals)/i;
@@ -27,7 +28,7 @@ export async function readUpload(buf: Buffer, filename: string, sid: string, pro
   const clinical = base.rows.filter((r) => !r.backup);
   const [people, insts, programShifts] = await Promise.all([
     db.participant.findMany({ where: { programId }, select: { id: true, firstName: true, lastName: true, email: true } }),
-    db.institution.findMany({ where: { programId } }),
+    db.institution.findMany({ where: { ...instOf(programId) }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
   ]);
   const inst = new Map(insts.map((i) => [i.id, i]));

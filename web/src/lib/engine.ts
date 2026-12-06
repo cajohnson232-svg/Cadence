@@ -20,6 +20,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { db } from "./db";
+import { instOf as inSystemOf } from "./scope";
 import { compileInterval } from "./compile";
 import { addDays } from "./util";
 import { categoryKeys, invert, siteKeys } from "./engine-keys";
@@ -251,7 +252,7 @@ export async function settleInterval(intervalId: string) {
 async function importResult(sch: Any, result: Any): Promise<string> {
   const pid = sch.interval.programId, start: Date = sch.interval.startDate;
   const [insts, cats, shifts, special, people] = await Promise.all([
-    db.institution.findMany({ where: { programId: pid } }),
+    db.institution.findMany({ where: { ...inSystemOf(pid) }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId: pid } }),
     db.shift.findMany({ where: { programId: pid }, select: { id: true } }),
     db.specialStaffingShift.findMany({ where: { day: { programId: pid } }, select: { id: true } }),

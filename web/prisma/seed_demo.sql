@@ -1,9 +1,10 @@
-INSERT INTO "Program" ("id", "name", "shortCode", "timezone") VALUES ('prog_demo', 'Demo EM Residency', 'DEMO', 'America/Chicago');
+INSERT INTO "System" ("id", "name", "shortCode") VALUES ('sys_prog_demo', 'Demo EM Residency', 'DEMO');
+INSERT INTO "Program" ("id", "systemId", "name", "shortCode", "timezone") VALUES ('prog_demo', 'sys_prog_demo', 'Demo EM Residency', 'DEMO', 'America/Chicago');
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_admin', 'coordinator@example.org', 'Pat Coordinator');
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_chief', 'nguyen@example.org', 'Dr. Nguyen');
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_res', 'adams@example.org', 'Dr. Adams');
-INSERT INTO "Institution" ("id", "programId", "name", "shortCode", "timezone", "address") VALUES ('inst_mhh', 'prog_demo', 'Memorial Hermann Hospital', 'MHH', 'America/Chicago', '6411 Fannin St, Houston, TX');
-INSERT INTO "Institution" ("id", "programId", "name", "shortCode", "timezone", "address") VALUES ('inst_lbj', 'prog_demo', 'LBJ Hospital', 'LBJ', 'America/Chicago', '5656 Kelley St, Houston, TX');
+INSERT INTO "Institution" ("id", "systemId", "name", "shortCode", "timezone", "address") VALUES ('inst_mhh', 'sys_prog_demo', 'Memorial Hermann Hospital', 'MHH', 'America/Chicago', '6411 Fannin St, Houston, TX');
+INSERT INTO "Institution" ("id", "systemId", "name", "shortCode", "timezone", "address") VALUES ('inst_lbj', 'sys_prog_demo', 'LBJ Hospital', 'LBJ', 'America/Chicago', '5656 Kelley St, Houston, TX');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_t', 'inst_mhh', 'Trauma', 'T');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_m', 'inst_mhh', 'Medical', 'M');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_gp', 'inst_lbj', 'General', 'GP');

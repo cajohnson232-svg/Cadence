@@ -47,11 +47,12 @@ async function loadDemoProgram() {
   }
 }
 
-const shortCode = async (tx: Tx, name: string) => {
+/** A short code made from a name, not yet used by any group or system (e.g. "STLUKES", "STLUKES2"). */
+export const shortCode = async (tx: Tx, name: string) => {
   const base = (name.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 10) || "PROGRAM");
   for (let i = 0; ; i++) {
     const code = i ? `${base}${i + 1}` : base;
-    if (!(await tx.program.findUnique({ where: { shortCode: code } }))) return code;
+    if (!(await tx.program.findUnique({ where: { shortCode: code } })) && !(await tx.system.findUnique({ where: { shortCode: code } }))) return code;
   }
 };
 
@@ -79,15 +80,18 @@ export async function runFirstSetup(input: SetupInput): Promise<SetupResult> {
     if (await tx.user.count({ where: { passwordHash: { not: null } } })) return { ok: false as const, error: "This site has already been set up. Sign in instead." };
     let program = await tx.program.findFirst({ where: input.start === "demo" ? { id: DEMO_PROGRAM_ID } : {}, orderBy: { createdAt: "asc" } });
     if (!program) {
-      program = await tx.program.create({ data: { name: programName || "My program", shortCode: await shortCode(tx, programName || "My program"), timezone: input.timezone || "America/Chicago" } });
+      const code = await shortCode(tx, programName || "My program");
+      const system = await tx.system.create({ data: { name: programName || "My program", shortCode: code } });
+      program = await tx.program.create({ data: { systemId: system.id, name: programName || "My program", shortCode: code, timezone: input.timezone || "America/Chicago" } });
       await addProgramDefaults(tx, program.id);
     } else if (input.start === "demo") {
       await tx.program.update({ where: { id: program.id }, data: { timezone: input.timezone || program.timezone } });
     }
     const user = await tx.user.upsert({
       where: { email },
-      create: { email, name, passwordHash, passwordSetAt: new Date(), lastLoginAt: new Date() },
-      update: { name, passwordHash, passwordSetAt: new Date(), lastLoginAt: new Date(), disabledAt: null },
+      // the person who sets up the site runs it: they are its first company administrator
+      create: { email, name, passwordHash, passwordSetAt: new Date(), lastLoginAt: new Date(), companyAdmin: true },
+      update: { name, passwordHash, passwordSetAt: new Date(), lastLoginAt: new Date(), disabledAt: null, companyAdmin: true },
     });
     await tx.membership.upsert({
       where: { programId_userId: { programId: program.id, userId: user.id } },
@@ -120,8 +124,12 @@ export async function wipeProgram(programId: string): Promise<void> {
     await tx.$executeRaw`DELETE FROM "Membership" WHERE "programId" = ${p} AND access <> 'ADMIN'`;
     await tx.$executeRaw`UPDATE "Membership" SET "participantId" = NULL WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "Participant" WHERE "programId" = ${p}`;
-    await tx.$executeRaw`DELETE FROM "Area" WHERE "institutionId" IN (SELECT id FROM "Institution" WHERE "programId" = ${p})`;
-    await tx.$executeRaw`DELETE FROM "Institution" WHERE "programId" = ${p}`;
+    // institutions belong to the system: removed only when this is the system's one group (others may work there)
+    const { systemId } = await tx.program.findUniqueOrThrow({ where: { id: p }, select: { systemId: true } });
+    if ((await tx.program.count({ where: { systemId } })) === 1) {
+      await tx.$executeRaw`DELETE FROM "Area" WHERE "institutionId" IN (SELECT id FROM "Institution" WHERE "systemId" = ${systemId})`;
+      await tx.$executeRaw`DELETE FROM "Institution" WHERE "systemId" = ${systemId}`;
+    }
     await tx.$executeRaw`DELETE FROM "Role" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "ShiftCategory" WHERE "programId" = ${p}`;
     for (const { userId } of leaving) await retireIfNoAccess(tx, userId);       // people left with no access anywhere lose their sign-in

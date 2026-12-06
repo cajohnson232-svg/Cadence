@@ -18,6 +18,7 @@ import { ScheduleCalendar, calendarScope } from "@/components/schedule-calendar"
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Card, Notice, td, th } from "@/components/ui/misc";
 import { DOW, addDays, cn, dayDiff, dow, fmtDate, fmtRange, fmtShort, hhmm, ymd } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -44,7 +45,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
     db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }),
     sch.createdById ? db.user.findUnique({ where: { id: sch.createdById } }) : null,
     db.schedule.findFirst({ where: { intervalId: id, status: "PUBLISHED", id: { not: sid } } }),
-    db.institution.findMany({ where: { programId: s.programId }, orderBy: { shortCode: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(s.programId) }, orderBy: { shortCode: "asc" } }),
   ]);
   const tz = program.timezone, st = standing(sch);
   const backupRows = await db.scheduledShift.findMany({ where: { scheduleId: sid, backup: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] });

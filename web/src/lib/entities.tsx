@@ -9,6 +9,7 @@ import { TIMEZONES, allowance, requestDays, requestUsage, timeOffConflicts } fro
 import { Badge, type Tone } from "@/components/ui/misc";
 import { AreasSection, EligibilitySection, SpecialLinesSection, AcademicExtras } from "@/components/children";
 import { RequestStatusButtons } from "@/components/request-buttons";
+import { instOf } from "@/lib/scope";
 
 // ---- option lists -------------------------------------------------------------
 const opts = {
@@ -18,9 +19,9 @@ const opts = {
   roles: async (c: Ctx): Promise<Opt[]> =>
     (await db.role.findMany({ where: { programId: c.programId, archivedAt: null }, orderBy: { level: "asc" } })).map((r) => ({ value: r.id, label: r.name })),
   institutions: async (c: Ctx): Promise<Opt[]> =>
-    (await db.institution.findMany({ where: { programId: c.programId, archivedAt: null }, orderBy: { name: "asc" } })).map((i) => ({ value: i.id, label: `${i.shortCode} · ${i.name}` })),
+    (await db.institution.findMany({ where: { ...instOf(c.programId), archivedAt: null }, orderBy: { name: "asc" } })).map((i) => ({ value: i.id, label: `${i.shortCode} · ${i.name}` })),
   areas: async (c: Ctx): Promise<Opt[]> =>
-    (await db.area.findMany({ where: { institution: { programId: c.programId } }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { name: "asc" }] }))
+    (await db.area.findMany({ where: { institution: instOf(c.programId) }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { name: "asc" }] }))
       .map((a) => ({ value: a.id, label: `${a.institution.shortCode} · ${a.name}` })),
   categories: async (c: Ctx): Promise<Opt[]> =>
     (await db.shiftCategory.findMany({ where: { programId: c.programId }, orderBy: { sortOrder: "asc" } })).map((x) => ({ value: x.id, label: x.name })),
@@ -46,8 +47,8 @@ const endAfterStart = (v: Values, errors: Record<string, string>) => {
 const list: Entity[] = [
   // ───────────────────────────── Setup ─────────────────────────────
   {
-    slug: "institutions", model: "institution", title: "Institutions", singular: "institution", archivable: true, hasActive: true,
-    description: "The hospitals and sites this program staffs. Areas are the pods inside one (Trauma / Medical, GP / CC).",
+    slug: "institutions", model: "institution", title: "Institutions", singular: "institution", archivable: true, hasActive: true, scope: "system",
+    description: "The hospitals and sites this system staffs, shared by all of its groups. Areas are the pods inside one (Trauma / Medical, GP / CC).",
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "shortCode", label: "Short code", type: "text", required: true, help: "Shown on schedules, e.g. MHH" },

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { publishChecks } from "@/lib/schedules";
 import { GOALS, categoryColors, shortCodes } from "@/lib/schedule-view";
 import { DOW, addDays, dayDiff, dow, fmtDate, fmtRange, fmtShort, hhmm, ymd } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -32,7 +33,7 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
     db.scheduledShift.findMany({ where: { scheduleId: sid, backup: true }, include: { institution: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId } }),
     db.participant.findMany({ where: { programId }, include: { role: true } }),
-    db.institution.findMany({ where: { programId }, orderBy: { shortCode: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(programId) }, orderBy: { shortCode: "asc" } }),
   ]);
   const rep = sch.report as Any, snap = sch.inputSnapshot as Any;
 

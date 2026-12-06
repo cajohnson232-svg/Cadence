@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { ENTITIES } from "@/lib/entities";
-import { resolveFields, rowToForm, searchWhere, type Row } from "@/lib/crud";
+import { ownedBy, resolveFields, rowToForm, searchWhere, type Row } from "@/lib/crud";
 import { removeEntity, restoreEntity, saveEntity } from "@/app/actions";
 import { EntityForm } from "./entity-form";
 import { Button, buttonVariants } from "./ui/button";
@@ -23,7 +23,7 @@ export async function EntityListPage({ slug, sp }: { slug: string; sp: SP }) {
   if (!e) notFound();
   const s = await requireAdmin();
   const ctx = { programId: s.programId, userId: s.userId };
-  const and: object[] = [{ programId: s.programId }];
+  const and: object[] = [ownedBy(e, s.programId)];
   if (e.where) and.push(e.where);
   if (e.archivable && sp.archived !== "1") and.push({ archivedAt: null });
   if (sp.q && e.search) and.push(searchWhere(e.search, sp.q));
@@ -77,7 +77,7 @@ export async function EntityFormPage({ slug, id, sp }: { slug: string; id: strin
   if (!e) notFound();
   const s = await requireAdmin();
   const ctx = { programId: s.programId, userId: s.userId };
-  const row: Row = id ? await model(e.model).findFirst({ where: { AND: [{ id, programId: s.programId }, e.where ?? {}] }, include: e.include }) : null;
+  const row: Row = id ? await model(e.model).findFirst({ where: { AND: [{ id }, ownedBy(e, s.programId), e.where ?? {}] }, include: e.include }) : null;
   if (id && !row) notFound();
   const fields = await resolveFields(e.fields, ctx);
   return (

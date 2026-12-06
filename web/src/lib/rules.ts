@@ -3,16 +3,17 @@ import { db } from "./db";
 import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors } from "./rule-templates";
 import { SCOPE_REF, type RuleDraft, type RuleRefs } from "./rule-types";
 import { parseYmd, shiftTimes, ymd } from "./util";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
 export async function ruleRefs(programId: string): Promise<{ refs: RuleRefs; names: Record<string, string> }> {
   const [inst, roles, people, areas, cats, shifts] = await Promise.all([
-    db.institution.findMany({ where: { programId, archivedAt: null }, orderBy: { name: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.role.findMany({ where: { programId, archivedAt: null }, orderBy: { level: "asc" } }),
     db.participant.findMany({ where: { programId, archivedAt: null }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
-    db.area.findMany({ where: { institution: { programId } }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { name: "asc" }] }),
+    db.area.findMany({ where: { institution: instOf(programId) }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId }, orderBy: { sortOrder: "asc" } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }),
   ]);
@@ -164,7 +165,7 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
 export async function interpreterContext(programId: string) {
   const [people, roles, inst, cats, shifts] = await Promise.all([
     db.participant.findMany({ where: { programId, archivedAt: null } }), db.role.findMany({ where: { programId, archivedAt: null } }),
-    db.institution.findMany({ where: { programId, archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
+    db.institution.findMany({ where: { ...instOf(programId), archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
   ]);
   return {

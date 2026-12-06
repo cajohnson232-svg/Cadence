@@ -7,6 +7,7 @@ import { categoryColors } from "@/lib/schedule-view";
 import { fmtRange } from "@/lib/util";
 import { ScheduleCalendar, calendarScope } from "@/components/schedule-calendar";
 import { PrintButton } from "@/components/print-button";
+import { instOf } from "@/lib/scope";
 
 export const metadata = { title: "Schedule calendar" };
 
@@ -20,7 +21,7 @@ export default async function PrintCalendar({ params, searchParams }: { params: 
     db.scheduledShift.findMany({ where: { scheduleId: sid }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId: s.programId } }),
     db.participant.findMany({ where: { programId: s.programId } }),
-    db.institution.findMany({ where: { programId: s.programId }, orderBy: { shortCode: "asc" } }),
+    db.institution.findMany({ where: { ...instOf(s.programId) }, orderBy: { shortCode: "asc" } }),
     db.program.findUniqueOrThrow({ where: { id: s.programId } }),
   ]);
   const used = new Set(rows.map((r) => r.institutionId));

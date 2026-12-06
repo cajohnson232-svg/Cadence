@@ -51,6 +51,8 @@ export type Entity = {
   stamp?: boolean; // record createdById
   archivable?: boolean; // has archivedAt: referenced rows are archived instead of deleted
   hasActive?: boolean;
+  /** "system": rows belong to the group's system and are shared by its groups (institutions). Default: the group. */
+  scope?: "system";
   rowHref?: (row: Row) => string;
   prepare?: (v: Values, ctx: Ctx, id: string | null) => Promise<void>;
   validate?: (v: Values, ctx: Ctx, id: string | null) => Promise<Check>;
@@ -162,4 +164,13 @@ export function friendlyDbError(e: unknown): string {
   if (code === "P2003" || /foreign key|violates RESTRICT/i.test(msg)) return "This is still used elsewhere, so it cannot be deleted.";
   if (/violates check constraint "(\w+)"/.test(msg)) return `The database refused this (rule ${/"(\w+)"/.exec(msg)![1]}).`;
   return "Could not save: " + msg.split("\n").slice(-1)[0].slice(0, 200);
+}
+
+/** The rows of this entity a group may see and change. */
+export function ownedBy(e: Entity, programId: string): object {
+  return e.scope === "system" ? { system: { programs: { some: { id: programId } } } } : { programId };
+}
+/** The owner a new row is created under. */
+export function ownerOf(e: Entity, s: { programId: string; systemId: string }): object {
+  return e.scope === "system" ? { systemId: s.systemId } : { programId: s.programId };
 }

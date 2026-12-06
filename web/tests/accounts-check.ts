@@ -126,8 +126,9 @@ async function main() {
   ok(!(await setupNeeded()) && !(await runFirstSetup({ name: "Mallory", email: "m@example.org", password: GOOD, again: GOOD, programName: "Mine", timezone: "America/Chicago", start: "empty" })).ok, "setup refuses to run once anybody can sign in");
 
   // ── start over: only this program, administrators keep their sign-in ──
-  const other = await db.program.create({ data: { name: "Other Residency", shortCode: "OTHER" } });
-  await db.institution.create({ data: { programId: other.id, name: "Elsewhere General", shortCode: "EG", timezone: "America/Chicago" } });
+  const otherSystem = await db.system.create({ data: { name: "Other Residency", shortCode: "OTHER" } });
+  const other = await db.program.create({ data: { systemId: otherSystem.id, name: "Other Residency", shortCode: "OTHER" } });
+  await db.institution.create({ data: { systemId: otherSystem.id, name: "Elsewhere General", shortCode: "EG", timezone: "America/Chicago" } });
   const outsider = await db.user.create({ data: { email: "outsider@example.org", name: "Outsider", passwordHash: await hashPassword(GOOD) } });
   await db.membership.create({ data: { programId: other.id, userId: outsider.id, access: "ADMIN" } });
   const tables = ["Institution", "Area", "Role", "Participant", "ShiftCategory", "Shift", "ShiftRole", "Interval", "Assignment", "SpecialStaffingDay", "AcademicDay", "TimeOff", "ShiftAdjustment", "Rule", "Schedule", "ScheduledShift", "AuditLog"];
@@ -136,7 +137,7 @@ async function main() {
   for (const t of tables) left[t] = Number((await db.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM "${t}"`))[0].n);
   ok(left.Participant === 0 && left.Shift === 0 && left.Interval === 0 && left.Assignment === 0 && left.Schedule === 0 && left.ScheduledShift === 0 && left.TimeOff === 0 && left.AcademicDay === 0 && left.SpecialStaffingDay === 0 && left.ShiftAdjustment === 0 && left.AuditLog === 0,
     "start over removes the program's people, shifts, intervals, time off, schedules and history");
-  ok(left.Institution === 1 && (await db.institution.count({ where: { programId: other.id } })) === 1 && (await signIn("outsider@example.org", GOOD, null)).ok, "another program's data and people are untouched");
+  ok(left.Institution === 1 && (await db.institution.count({ where: { systemId: otherSystem.id } })) === 1 && (await signIn("outsider@example.org", GOOD, null)).ok, "another program's data and people are untouched");
   ok((await db.rule.count({ where: { programId: PROG, source: "SYSTEM" } })) === 13 && left.Rule === 13 && (await db.shiftCategory.count({ where: { programId: PROG } })) === 3 && (await db.role.count({ where: { programId: PROG } })) === 4, "the standard 13 rules, 3 shift categories and 4 PGY roles are put back");
   const stay = (await db.membership.findMany({ where: { programId: PROG }, include: { user: true } })).map((m) => `${m.user.email}:${m.access}`).sort();
   ok(stay.join() === "coordinator@example.org:ADMIN,sam@example.org:ADMIN", `administrators keep their access; chiefs and residents lose it (${stay.join(", ")})`);

@@ -8,6 +8,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { overlaps, parseYmd, toMinutes } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const page = (pid: string, iv: string) => `/assignments/${pid}?interval=${iv}`;
@@ -37,7 +38,7 @@ export async function assignToInterval(pid: string, iv: string) {
   const others = await db.assignment.findMany({ where: { participantId: pid } });
   if (others.some((o) => overlaps(o.startDate, o.endDate, interval.startDate, interval.endDate)))
     back(pid, iv, "error", "This person has an older assignment that overlaps the interval. Remove it first.");
-  const insts = await db.institution.findMany({ where: { programId: s.programId, active: true, archivedAt: null } });
+  const insts = await db.institution.findMany({ where: { ...instOf(s.programId), active: true, archivedAt: null }, orderBy: [{ name: "asc" }, { id: "asc" }] });
   await db.assignment.create({ data: {
     programId: s.programId, participantId: pid, intervalId: iv, startDate: interval.startDate, endDate: interval.endDate,
     institutions: { create: insts.map((i) => ({ institutionId: i.id })) },
@@ -59,7 +60,7 @@ export async function removeFromInterval(pid: string, iv: string) {
 export async function saveInstitutions(pid: string, iv: string, fd: FormData) {
   const { s, a, interval } = await scope(pid, iv);
   if (!a) back(pid, iv, "error", "Assign this person to the interval first.");
-  const insts = await db.institution.findMany({ where: { programId: s.programId } });
+  const insts = await db.institution.findMany({ where: { ...instOf(s.programId) }, orderBy: [{ name: "asc" }, { id: "asc" }] });
   const chosen = insts.filter((i) => fd.get(`inst_${i.id}`) === "on");
   if (!chosen.length) back(pid, iv, "error", "Choose at least one institution.", "institutions");
   const rows = [];

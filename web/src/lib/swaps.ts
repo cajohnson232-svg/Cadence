@@ -5,8 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { db } from "./db";
-import type { Prisma } from "@/generated/prisma/client";
+import { db, type Tx } from "./db";
 import { compileInterval } from "./compile";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
 
@@ -121,7 +120,7 @@ export class SwapRefused extends Error {}
  *  nothing is saved. `also` runs in the same transaction (marking the request made, the audit log).
  *  Throws SwapRefused with a reason the chief can read. */
 export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { userId: string; note: string },
-  also: (tx: Prisma.TransactionClient) => Promise<void>) {
+  also: (tx: Tx) => Promise<void>) {
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"cadence-swap:" + scheduleId}))`;
     const sch = await tx.schedule.findUnique({ where: { id: scheduleId }, select: { status: true } });

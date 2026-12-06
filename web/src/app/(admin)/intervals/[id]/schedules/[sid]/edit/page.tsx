@@ -9,6 +9,7 @@ import { checkEdit, explainEdit, saveEdit } from "@/app/schedule-edit-actions";
 import { ScheduleEditor } from "@/components/schedule-editor";
 import { Notice } from "@/components/ui/misc";
 import { DOW, addDays, dayDiff, dow } from "@/lib/util";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -23,7 +24,7 @@ export default async function EditSchedule({ params }: { params: Promise<{ id: s
   const iv = sch.interval, snap = sch.inputSnapshot as Any;
   const [{ rows }, cats, everyone, insts] = await Promise.all([
     editorRows(sid), db.shiftCategory.findMany({ where: { programId: s.programId } }),
-    db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }), db.institution.findMany({ where: { programId: s.programId } }),
+    db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }), db.institution.findMany({ where: { ...instOf(s.programId) } }),
   ]);
   let check: CheckResult;
   try { check = await checkRows(snap, rows); } catch (e) {
