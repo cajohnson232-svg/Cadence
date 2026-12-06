@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { db } from "./db";
+import type { Prisma } from "@/generated/prisma/client";
 import { compileInterval } from "./compile";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
 
@@ -109,24 +110,43 @@ function rowFor(rows: EditRow[], t: Transfer) {
     (t.item.kind === "backup" ? (r.shiftId ?? r.name) === t.item.ref : r.start === t.item.start && r.name === t.item.name));
 }
 
-/** Make a checked swap on the published schedule: the rows change hands, the schedule's report is worked out again and
- *  keeps a list of the swaps made. Throws if the rows are no longer there. */
-export async function applyTransfers(scheduleId: string, transfers: Transfer[], ctx: Awaited<ReturnType<typeof swapContext>>, by: { userId: string; note: string }) {
-  const rows = ctx.rows.map((r) => ({ ...r }));
-  const changes: { id: string; to: string | null }[] = [];
-  for (const t of transfers) {
-    const r = rowFor(rows, t);
-    if (!r) throw new Error(`${t.item.name} on ${t.item.label} is no longer that person's.`);
-    r.participantId = t.to;
-    changes.push({ id: r.key, to: t.to });
-  }
-  const checked = await checkRows(ctx.current ? ctx.config : ctx.snapshot, rows, true).catch(() => null);
-  const old = (ctx.sch.report ?? {}) as Any;
-  const report = { ...(checked?.report ?? old), swaps: [...(old.swaps ?? []), { at: new Date().toISOString(), by: by.userId, note: by.note, transfers }] };
-  await db.$transaction([
-    ...changes.map((c) => db.scheduledShift.update({ where: { id: c.id }, data: { participantId: c.to } })),
-    db.schedule.update({ where: { id: scheduleId }, data: { report } }),
-  ]);
+export class SwapRefused extends Error {}
+
+/** Make a swap on the published schedule, safely when two people make swaps at the same moment.
+ *
+ *  Swaps on one schedule are made one at a time (a database lock held for the whole step), and the rules are checked
+ *  inside that step, on the schedule as it is once any earlier swap is saved: two swaps that are each fine alone but break
+ *  a rule together (two shifts handed to one person at the same hour, say) can no longer both be made. Each row changes
+ *  hands only if it still belongs to the person giving it, and only while the schedule is still published; otherwise
+ *  nothing is saved. `also` runs in the same transaction (marking the request made, the audit log).
+ *  Throws SwapRefused with a reason the chief can read. */
+export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { userId: string; note: string },
+  also: (tx: Prisma.TransactionClient) => Promise<void>) {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"cadence-swap:" + scheduleId}))`;
+    const sch = await tx.schedule.findUnique({ where: { id: scheduleId }, select: { status: true } });
+    if (sch?.status !== "PUBLISHED") throw new SwapRefused("That schedule is no longer published.");
+    const { ok, breaches, ctx } = await checkTransfers(scheduleId, transfers);
+    if (!ok) throw new SwapRefused(`on the schedule as it is now, this swap would break ${breaches.length === 1 ? "a hard rule" : "hard rules"}: ${breaches.slice(0, 5).join("; ")}.`);
+    const rows = ctx.rows.map((r) => ({ ...r }));
+    const changes: { id: string; from: string; to: string | null }[] = [];
+    for (const t of transfers) {
+      const r = rowFor(rows, t);
+      if (!r) throw new SwapRefused(`${t.item.name} on ${t.item.label} is no longer that person's.`);
+      r.participantId = t.to;
+      changes.push({ id: r.key, from: t.from, to: t.to });
+    }
+    for (const c of changes) {
+      const done = await tx.scheduledShift.updateMany({ where: { id: c.id, scheduleId, participantId: c.from }, data: { participantId: c.to } });
+      if (done.count !== 1) throw new SwapRefused("someone else changed one of these shifts a moment ago.");
+    }
+    const checked = await checkRows(ctx.current ? ctx.config : ctx.snapshot, rows, true).catch(() => null);
+    const old = (ctx.sch.report ?? {}) as Any;
+    const report = { ...(checked?.report ?? old), swaps: [...(old.swaps ?? []), { at: new Date().toISOString(), by: by.userId, note: by.note, transfers }] };
+    const kept = await tx.schedule.updateMany({ where: { id: scheduleId, status: "PUBLISHED" }, data: { report } });
+    if (kept.count !== 1) throw new SwapRefused("That schedule was unpublished a moment ago.");
+    await also(tx);
+  }, { maxWait: 30_000, timeout: 120_000 });
 }
 
 export { transferText } from "./swap-words";

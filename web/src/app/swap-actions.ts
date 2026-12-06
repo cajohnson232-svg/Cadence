@@ -5,7 +5,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { applyTransfers, checkTransfers, suggestFor, type Suggestion, type Transfer } from "@/lib/swaps";
+import { makeSwap, suggestFor, SwapRefused, type Suggestion, type Transfer } from "@/lib/swaps";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -81,25 +81,27 @@ export async function applySwap(input: { requestId?: string; rowId?: string; cho
     chosen = cleanChoice(input.choice, row.participantId!, people);
   }
   if (!chosen) return { error: "Choose a swap first (Find swaps lists them)." };
-  const sch = await db.schedule.findUnique({ where: { id: scheduleId } });
-  if (sch?.status !== "PUBLISHED") return { error: "That schedule is no longer published." };
-  const { ok, breaches, ctx } = await checkTransfers(scheduleId, chosen.transfers);
-  if (!ok) return { error: `Not made: on the schedule as it is now, this swap would break ${breaches.length === 1 ? "a hard rule" : "hard rules"}: ${breaches.slice(0, 5).join("; ")}. Search again for other options.` };
+  const decided = { decidedById: s.userId, decidedAt: new Date(), decisionNote: input.note?.trim() || null };
   try {
-    await applyTransfers(scheduleId, chosen.transfers, ctx, { userId: s.userId, note: input.note ?? "" });
+    await makeSwap(scheduleId, chosen.transfers, { userId: s.userId, note: input.note ?? "" }, async (tx) => {
+      let id: string;
+      if (req) {
+        // made once only: a second click, or a second chief, finds it no longer waiting and nothing is saved
+        const done = await tx.swapRequest.updateMany({ where: { id: req.id, status: "REQUESTED" }, data: { status: "APPLIED", chosen: chosen as Any, ...decided } });
+        if (done.count !== 1) throw new SwapRefused("this request was already made, declined or withdrawn.");
+        id = req.id;
+      } else {
+        const p = chosen!.transfers[0];
+        id = (await tx.swapRequest.create({ data: {
+          programId: s.programId, scheduleId, participantId: p.from, target: p.item as Any, chosen: chosen as Any, status: "APPLIED", createdById: s.userId, ...decided,
+        } })).id;
+      }
+      await tx.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: id, action: "apply", changes: { scheduleId, transfers: chosen!.transfers.length } } });
+    });
   } catch (e) {
-    return { error: `Not made: ${(e as Error).message} Search again.` };
+    if (e instanceof SwapRefused) return { error: `Not made: ${e.message} Search again for other options.` };
+    throw e;
   }
-  if (req) {
-    await db.swapRequest.update({ where: { id: req.id }, data: { status: "APPLIED", chosen: chosen as Any, decidedById: s.userId, decidedAt: new Date(), decisionNote: input.note?.trim() || null } });
-  } else {
-    const p = chosen.transfers[0];
-    req = await db.swapRequest.create({ data: {
-      programId: s.programId, scheduleId, participantId: p.from, target: p.item as Any, chosen: chosen as Any, status: "APPLIED",
-      createdById: s.userId, decidedById: s.userId, decidedAt: new Date(), decisionNote: input.note?.trim() || null,
-    } });
-  }
-  await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: req.id, action: "apply", changes: { scheduleId, transfers: chosen.transfers.length } } });
   revalidatePath("/", "layout");
   return { ok: true };
 }
