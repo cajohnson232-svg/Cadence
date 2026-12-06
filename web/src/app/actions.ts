@@ -4,12 +4,15 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { endSession, requireAdmin, requireSession } from "@/lib/auth";
+import { endSession, requireAdmin, requireSession, revealOnce } from "@/lib/auth";
 import { ENTITIES } from "@/lib/entities";
-import { friendlyDbError, parseForm, toData, type Field, type FormState, type Row } from "@/lib/crud";
-import { dow, DOW, parseYmd, toMinutes } from "@/lib/util";
+import { giveParticipantSignIn, welcomeWords } from "@/lib/onboarding";
+import { groupPeople, notify, sendSoon } from "@/lib/notify";
+import { friendlyDbError, ownedBy, ownerOf, parseForm, toData, type Field, type FormState, type Row } from "@/lib/crud";
+import { dow, DOW, fmtRange, parseYmd, toMinutes } from "@/lib/util";
 import { BUDGETS, cancelRun, startRun, type Budget } from "@/lib/engine";
 import { publish, publishChecks, unpublish } from "@/lib/schedules";
+import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const model = (name: string) => (db as any)[name];
@@ -33,35 +36,47 @@ export async function saveEntity(slug: string, id: string | null, _prev: FormSta
   if (!e) return { message: "Unknown screen" };
   const ctx = { programId: s.programId, userId: s.userId };
   const { values, errors, raw } = parseForm(e.fields, fd);
-  if (!Object.keys(errors).length) Object.assign(errors, await offeredChoices(e.fields, values, ctx, id ? await model(e.model).findFirst({ where: { id, programId: s.programId }, include: joinsOf(e.fields) }) : null));
+  if (!Object.keys(errors).length) Object.assign(errors, await offeredChoices(e.fields, values, ctx, id ? await model(e.model).findFirst({ where: { id, ...ownedBy(e, s.programId) }, include: joinsOf(e.fields) }) : null));
   if (!Object.keys(errors).length) {
     await e.prepare?.(values, ctx, id);
     Object.assign(errors, (await e.validate?.(values, ctx, id))?.errors ?? {});
   }
   if (Object.keys(errors).length) return { errors, values: raw, message: "Not saved. Please fix the highlighted fields.", at: Date.now() };
+  let created: string | null = null;
   try {
     if (id) {
-      if (!(await model(e.model).findFirst({ where: { id, programId: s.programId } }))) return { message: "Not found" };
+      if (!(await model(e.model).findFirst({ where: { id, ...ownedBy(e, s.programId) } }))) return { message: "Not found" };
       await model(e.model).update({ where: { id }, data: toData(e.fields, values, true) });
     } else {
-      await model(e.model).create({
-        data: { ...toData(e.fields, values, false), ...e.fixed, programId: s.programId, ...(e.stamp ? { createdById: s.userId } : {}),
+      created = (await model(e.model).create({
+        data: { ...toData(e.fields, values, false), ...e.fixed, ...ownerOf(e, s), ...(e.stamp ? { createdById: s.userId } : {}),
           // the secret in a participant's personal calendar link: 192 random bits, not a guessable id
           ...(slug === "participants" ? { calendarToken: randomBytes(24).toString("base64url") } : {}) },
-      });
+      })).id;
     }
   } catch (err) {
     return { message: friendlyDbError(err), values: raw, at: Date.now() };
   }
+  let said = `${e.singular.charAt(0).toUpperCase() + e.singular.slice(1)} saved.`;
+  // a new participant gets their sign-in straight away: a temporary password, emailed or shown here once
+  if (created && slug === "participants" && values.email) {
+    const w = await giveParticipantSignIn(created, s);
+    if (!w.ok) said += ` No sign-in was made for them: ${w.error}`;
+    else {
+      said += " " + welcomeWords(w.welcome);
+      if (w.welcome.kind === "reveal") await revealOnce({ ...w.welcome, group: s.programName });
+      if (w.welcome.kind !== "existing") await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: created, action: "sign-in-made", changes: { emailed: w.welcome.kind === "emailed" } } });
+    }
+  }
   revalidatePath("/", "layout");
-  redirect(`/${slug}?notice=${encodeURIComponent(`${e.singular.charAt(0).toUpperCase() + e.singular.slice(1)} saved.`)}`);
+  redirect(`/${slug}?notice=${encodeURIComponent(said)}`);
 }
 
 /** Delete; if anything still references the row, archive it instead (when the table can be archived). */
 export async function removeEntity(slug: string, id: string) {
   const s = await requireAdmin();
   const e = ENTITIES[slug];
-  if (!(await model(e.model).findFirst({ where: { id, programId: s.programId } }))) back(`/${slug}`, "error", "Not found");
+  if (!(await model(e.model).findFirst({ where: { id, ...ownedBy(e, s.programId) } }))) back(`/${slug}`, "error", "Not found");
   let note = `Deleted the ${e.singular}.`;
   let kind: "notice" | "error" = "notice";
   try {
@@ -81,7 +96,7 @@ export async function removeEntity(slug: string, id: string) {
 export async function restoreEntity(slug: string, id: string) {
   const s = await requireAdmin();
   const e = ENTITIES[slug];
-  await model(e.model).updateMany({ where: { id, programId: s.programId }, data: { archivedAt: null, ...(e.hasActive ? { active: true } : {}) } });
+  await model(e.model).updateMany({ where: { id, ...ownedBy(e, s.programId) }, data: { archivedAt: null, ...(e.hasActive ? { active: true } : {}) } });
   revalidatePath("/", "layout");
   back(`/${slug}/${id}`, "notice", "Restored.");
 }
@@ -112,7 +127,7 @@ const joinsOf = (fields: Field[]) => {
 export async function addArea(institutionId: string, fd: FormData) {
   const s = await requireAdmin();
   const path = `/institutions/${institutionId}`;
-  if (!(await db.institution.findFirst({ where: { id: institutionId, programId: s.programId } }))) back(path, "error", "Not found");
+  if (!(await db.institution.findFirst({ where: { id: institutionId, ...instOf(s.programId) } }))) back(path, "error", "Not found");
   if (!str(fd, "name") || !str(fd, "shortCode")) back(path, "error", "An area needs a name and a short code.");
   try {
     await db.area.create({ data: { institutionId, name: str(fd, "name"), shortCode: str(fd, "shortCode") } });
@@ -121,7 +136,7 @@ export async function addArea(institutionId: string, fd: FormData) {
 }
 export async function deleteArea(id: string) {
   const s = await requireAdmin();
-  const a = await db.area.findFirst({ where: { id, institution: { programId: s.programId } } });
+  const a = await db.area.findFirst({ where: { id, institution: instOf(s.programId) } });
   if (!a) redirect("/institutions");
   try { await db.area.delete({ where: { id } }); } catch (e) { back(`/institutions/${a.institutionId}`, "error", friendlyDbError(e)); }
   back(`/institutions/${a.institutionId}`, "notice", "Area deleted.");
@@ -221,7 +236,17 @@ export async function deleteAcademicChild(kind: "occurrence" | "exception", id: 
 // ───────────────────────────── requests, intervals, settings ─────────────────────────────
 export async function setRequestStatus(id: string, status: "APPROVED" | "DENIED" | "PENDING", returnTo: string) {
   const s = await requireAdmin();
+  const before = await db.timeOff.findFirst({ where: { id, programId: s.programId } });
   await db.timeOff.updateMany({ where: { id, programId: s.programId }, data: { status } });
+  if (before && before.status !== status && status !== "PENDING") {
+    const who = await db.membership.findUnique({ where: { participantId: before.participantId } });
+    const when = fmtRange(before.startDate, before.endDate);
+    if (who && who.userId !== s.userId) {
+      await notify([{ userId: who.userId, programId: s.programId, kind: "request-decided", title: `Your request off for ${when} was ${status === "APPROVED" ? "approved" : "denied"}`,
+        body: `${s.userName} ${status === "APPROVED" ? "approved" : "denied"} your request off for ${when}.`, link: "/me" }]);
+      sendSoon();
+    }
+  }
   revalidatePath("/", "layout");
   redirect(/^\/(?!\/)/.test(returnTo) ? returnTo : "/requests");      // only ever back to a page of this app
 }
@@ -260,6 +285,16 @@ export async function saveSettings(fd: FormData) {
 // ───────────────────────────── the resident's own requests ─────────────────────────────
 const canSubmit = (iv: { requestsOpen: boolean; status: string; requestDeadline: Date | null }) =>
   iv.requestsOpen && iv.status === "DRAFT" && (!iv.requestDeadline || new Date() <= iv.requestDeadline);
+
+/** A new secret for your calendar-feed link; the old link stops working at once. */
+export async function resetCalendarLink() {
+  const s = await requireSession();
+  if (!s.participantId) redirect("/me");
+  await db.participant.update({ where: { id: s.participantId }, data: { calendarToken: randomBytes(24).toString("base64url") } });
+  await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: s.participantId, action: "reset-calendar-link" } });
+  revalidatePath("/me");
+  redirect("/me?notice=" + encodeURIComponent("Your calendar link is new. Subscribe again with the link below; the old one no longer works."));
+}
 
 export async function submitMyRequest(fd: FormData) {
   const s = await requireSession();
@@ -338,6 +373,11 @@ export async function publishSchedule(sid: string, fd: FormData) {
   const r = await publish(sid, s.programId, fd.get("confirm") === "on");
   if (!r.ok) return back(here, "error", r.error);
   await audit(s, sid, "publish", { openShifts: r.open, inputsChanged: r.stale });
+  await notify((await groupPeople(s.programId)).filter((m) => m.userId !== s.userId).map((m) => ({
+    userId: m.userId, programId: s.programId, kind: "schedule-published", title: `The ${r.intervalName} schedule is published`,
+    body: m.participantId ? `Your shifts for ${r.intervalName} are ready. Your calendar link already has them.` : `${s.userName} published the ${r.intervalName} schedule.`,
+    link: m.participantId ? "/me" : here })));
+  sendSoon();
   revalidatePath("/", "layout");
   back(here, "notice", `${r.intervalName} is published. Participants can now see their shifts, and calendar links are updated.`);
 }

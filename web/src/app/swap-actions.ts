@@ -4,14 +4,18 @@
 // on the schedule as it is at that moment, or decline it.
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireSession } from "@/lib/auth";
+import { withinLimit } from "@/lib/accounts";
 import { db } from "@/lib/db";
 import { makeSwap, suggestFor, SwapRefused, type Suggestion, type Transfer } from "@/lib/swaps";
+import { transferText } from "@/lib/swap-words";
+import { groupPeople, notify, sendSoon, type Note } from "@/lib/notify";
+import type { Tx } from "@/lib/db";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
-async function ownRow(rowId: string) {
-  const s = await requireSession();
+async function ownRow(rowId: string, opts: { readOnlyOk?: boolean } = {}) {
+  const s = await requireSession(opts);
   const row = await db.scheduledShift.findUnique({ where: { id: rowId }, include: { schedule: { include: { interval: true } } } });
   if (!row || row.schedule.interval.programId !== s.programId) return { s, error: "That shift was not found." };
   if (s.access === "RESIDENT" && row.participantId !== s.participantId) return { s, error: "You can only look for swaps for your own shifts." };
@@ -20,8 +24,10 @@ async function ownRow(rowId: string) {
 }
 
 export async function findSwaps(rowId: string) {
-  const { error } = await ownRow(rowId);
+  const { s, error } = await ownRow(rowId, { readOnlyOk: true });
   if (error) return { error };
+  // each search runs the engine for a few seconds: at most 12 a minute per person, so one person cannot tie up the server
+  if (!(await withinLimit(`swap-search:${s.userId}`, 12, 60_000))) return { error: "That is a lot of searches in a minute. Wait a moment and try again." };
   try {
     return await suggestFor(rowId);
   } catch (e) {
@@ -60,6 +66,12 @@ export async function sendSwap(rowId: string, choice: Any, note: string) {
     note: note.trim().slice(0, 1000) || null, createdById: s.userId,
   } });
   await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: r.id, action: "create", changes: { kind: chosen?.kind ?? "find cover" } } });
+  const who = await db.participant.findUnique({ where: { id: row.participantId! } });
+  await notify((await groupPeople(s.programId, ["ADMIN", "CHIEF"])).filter((m) => m.userId !== s.userId).map((m) => ({
+    userId: m.userId, programId: s.programId, kind: "swap-requested", title: `Swap request from ${who?.firstName} ${who?.lastName}`,
+    body: `${who?.firstName} ${who?.lastName} asked for a swap of ${row.name} on ${target.label}${chosen ? "" : " (please find cover)"}.${note.trim() ? ` Note: ${note.trim().slice(0, 300)}` : ""}`,
+    link: "/swaps" })));
+  sendSoon();
   revalidatePath("/", "layout");
   return { ok: true, id: r.id };
 }
@@ -97,7 +109,9 @@ export async function applySwap(input: { requestId?: string; rowId?: string; cho
         } })).id;
       }
       await tx.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: id, action: "apply", changes: { scheduleId, transfers: chosen!.transfers.length } } });
+      await notify(await swapNotes(tx, s, chosen!.transfers, req?.participantId ?? null), tx);
     });
+    sendSoon();
   } catch (e) {
     if (e instanceof SwapRefused) return { error: `Not made: ${e.message} Search again for other options.` };
     throw e;
@@ -112,6 +126,13 @@ export async function declineSwap(requestId: string, note: string) {
   if (!req) return { error: "That request is no longer waiting." };
   await db.swapRequest.update({ where: { id: requestId }, data: { status: "DECLINED", decidedById: s.userId, decidedAt: new Date(), decisionNote: note.trim().slice(0, 1000) || null } });
   await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: requestId, action: "decline", changes: {} } });
+  const asker = await db.membership.findUnique({ where: { participantId: req.participantId } });
+  const t = req.target as Any;
+  if (asker && asker.userId !== s.userId) {
+    await notify([{ userId: asker.userId, programId: s.programId, kind: "swap-decided", title: "Your swap request was declined",
+      body: `${s.userName} declined your swap request for ${t?.name ?? "a shift"} on ${t?.label ?? "?"}.${note.trim() ? ` Note: ${note.trim().slice(0, 300)}` : ""} Your shift is unchanged.`, link: "/me" }]);
+    sendSoon();
+  }
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -123,4 +144,20 @@ export async function cancelSwap(requestId: string) {
   await db.swapRequest.update({ where: { id: requestId }, data: { status: "CANCELLED", decidedAt: new Date() } });
   revalidatePath("/", "layout");
   return { ok: true };
+}
+
+/** Everyone whose shifts a swap changed (and the person who asked for it) hears about it, each in their own words. */
+async function swapNotes(tx: Tx, s: { programId: string; userId: string; userName: string }, transfers: Transfer[], askedBy: string | null): Promise<Note[]> {
+  const ids = [...new Set(transfers.flatMap((t) => [t.from, t.to]).filter((x): x is string => !!x).concat(askedBy ? [askedBy] : []))];
+  const [people, members] = await Promise.all([
+    tx.participant.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } }),
+    tx.membership.findMany({ where: { participantId: { in: ids } }, select: { participantId: true, userId: true } }),
+  ]);
+  const names = new Map(people.map((p) => [p.id, `${p.firstName} ${p.lastName}`]));
+  return members.filter((m) => m.userId !== s.userId).map((m) => {
+    const mine = transfers.filter((t) => t.from === m.participantId || t.to === m.participantId);
+    return { userId: m.userId, programId: s.programId, kind: "shifts-changed",
+      title: m.participantId === askedBy ? "Your swap request was made" : "Your shifts changed",
+      body: `${s.userName} made a swap. ${(mine.length ? mine : transfers).map((t) => transferText(t, names, m.participantId ?? undefined)).join("; ")}.`, link: "/me" };
+  });
 }

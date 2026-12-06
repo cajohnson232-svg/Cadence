@@ -24,7 +24,7 @@ export default async function Access() {
   const waiting: Waiting[] = participants.filter((p) => !linked.has(p.id)).map((p) => ({ participantId: p.id, name: `${p.firstName} ${p.lastName}`, role: p.role.name, email: p.email }));
   return (
     <>
-      <PageHeader title="Sign-in & access" description="Nobody can sign in unless you invite them here. You make a one-time link for each person and send it to them yourself; they choose their own password." />
+      <PageHeader title="Sign-in & access" description="Nobody can sign in unless they are given access here. New participants get a sign-in with a temporary password when they are added; they choose their own the first time they sign in. You can also make a one-time link instead." />
       <AccessManager people={people} waiting={waiting} timezone={program.timezone} />
     </>
   );

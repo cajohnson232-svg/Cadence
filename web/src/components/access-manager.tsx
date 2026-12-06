@@ -3,7 +3,7 @@
 // A link is shown once, right after it is made, for the administrator to send on; the server keeps only its fingerprint.
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addPerson, changeLevel, inviteParticipant, makeLink, removePerson, toggleSignIn, type LinkResult } from "@/app/account-actions";
+import { addPerson, changeLevel, inviteParticipant, makeLink, participantSignIn, removePerson, sendSignInDetails, toggleSignIn, type DetailsResult, type LinkResult } from "@/app/account-actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, td, th } from "@/components/ui/misc";
@@ -22,15 +22,17 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
   const [busy, start] = useTransition();
   const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const when = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
-  const run = (name: string, job: () => Promise<LinkResult | { ok: true } | { ok: false; error: string }>) =>
+  const run = (name: string, job: () => Promise<LinkResult | DetailsResult | { ok: true } | { ok: false; error: string }>) =>
     start(async () => {
-      setError(null); setCopied(false);
+      setError(null); setNotice(null); setCopied(false);
       const r = await job();
       if (!r.ok) setError(r.error);
       else if ("link" in r) setShown({ ...r, name });
+      else if ("notice" in r) { setShown(null); setNotice(r.notice); window.scrollTo({ top: 0 }); }
       router.refresh();
     });
 
@@ -39,6 +41,7 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
   return (
     <div className="space-y-6">
       {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="access-error">{error}</p>}
+      {notice && <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-900" data-testid="access-notice">{notice}</p>}
       {shown && (
         <Card className="border-brand/40 bg-brand-soft/40 p-4" data-testid="link-card">
           <p className="text-sm font-medium">{shown.purpose === "INVITE" ? "Invitation" : "Password reset"} link for {shown.name} ({shown.email})</p>
@@ -81,6 +84,9 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
                   </td>
                   <td className={td + " whitespace-nowrap text-right"}>
                     <span className="inline-flex items-center gap-3">
+                      {!p.disabled && !p.isYou && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" data-testid="temp-password-button"
+                        onClick={() => { if (!p.hasPassword || window.confirm(`Give ${p.name} a new temporary password? Their current password stops working and they are signed out everywhere.`)) run(p.name, () => sendSignInDetails(p.userId)); }}>
+                        {p.hasPassword ? "New temporary password" : "Send sign-in details"}</button>}
                       {!p.disabled && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" onClick={() => run(p.name, () => makeLink(p.userId))}>{p.hasPassword ? "Make reset link" : p.linkExpires ? "Make new invite link" : "Make invite link"}</button>}
                       {!p.isYou && <button type="button" disabled={busy} className="text-xs text-ink/70 hover:underline" onClick={() => run(p.name, () => toggleSignIn(p.userId, p.disabled))}>{p.disabled ? "Switch sign-in on" : "Switch sign-in off"}</button>}
                       {!p.isYou && <button type="button" disabled={busy} className="text-xs text-red-700 hover:underline"
@@ -111,7 +117,10 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
                     <td className={td}>{w.email ?? <span className="text-muted">No email on record</span>}</td>
                     <td className={td + " text-right"}>
                       {w.email
-                        ? <button type="button" disabled={busy} className="text-xs text-brand hover:underline" onClick={() => run(w.name, () => inviteParticipant(w.participantId))}>Give a sign-in and make invite link</button>
+                        ? <span className="inline-flex gap-3">
+                            <button type="button" disabled={busy} className="text-xs font-medium text-brand hover:underline" onClick={() => run(w.name, () => participantSignIn(w.participantId))}>Give a sign-in (temporary password)</button>
+                            <button type="button" disabled={busy} className="text-xs text-brand hover:underline" onClick={() => run(w.name, () => inviteParticipant(w.participantId))}>or make invite link</button>
+                          </span>
                         : <span className="text-xs text-muted">Add an email under Participants first</span>}
                     </td>
                   </tr>

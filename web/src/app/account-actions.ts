@@ -5,12 +5,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { clientAddress, endSession, getSession, requireOwner, requireSession, siteOrigin, startSession } from "@/lib/auth";
+import { clientAddress, endSession, getAccount, getSession, requireAccount, requireOwner, requireSession, revealOnce, siteOrigin, startSession } from "@/lib/auth";
 import {
   changePassword, createAccessLink, grantAccess, lockedForMs, recordFailedAttempt, redeemAccessLink, removeAccess,
   setAccessLevel, setSignInEnabled, setupKeyMatches, signIn,
 } from "@/lib/accounts";
 import { runFirstSetup, setupNeeded, wipeProgram } from "@/lib/program-setup";
+import { giveParticipantSignIn, welcomeNewAccount, welcomeWords } from "@/lib/onboarding";
 
 export type FormMsg = { error?: string; notice?: string; expired?: boolean; at?: number } | null;
 export type LinkResult = { ok: true; link: string; purpose: "INVITE" | "RESET"; expires: string; email: string } | { ok: false; error: string };
@@ -26,7 +27,7 @@ export async function signInAction(_prev: FormMsg, fd: FormData): Promise<FormMs
   const r = await signIn(text(fd, "email"), text(fd, "password"), await clientAddress());
   if (!r.ok) return { error: r.error, at: Date.now() };
   await startSession(r.user);
-  redirect(home(r.access));
+  redirect(r.home);
 }
 
 export async function joinAction(token: string, _prev: FormMsg, fd: FormData): Promise<FormMsg> {
@@ -37,11 +38,13 @@ export async function joinAction(token: string, _prev: FormMsg, fd: FormData): P
 }
 
 export async function changePasswordAction(_prev: FormMsg, fd: FormData): Promise<FormMsg> {
-  const s = await requireSession();
-  const r = await changePassword(s.userId, text(fd, "current"), text(fd, "password"), text(fd, "again"));
+  const acc = await requireAccount({ tempPasswordOk: true });
+  const r = await changePassword(acc.userId, text(fd, "current"), text(fd, "password"), text(fd, "again"));
   if (!r.ok) return { error: r.error, at: Date.now() };
   await startSession(r.user);                       // this device stays signed in; every other one is signed out
-  await record(s, s.userId, "change-password");
+  const s = await getSession();
+  if (s && !s.support) await record(s, s.userId, "change-password");
+  if (acc.mustChangePassword) redirect("/?notice=" + encodeURIComponent("Your password is set. Welcome to Cadence."));
   return { notice: "Password changed. Any other device you were signed in on has been signed out.", at: Date.now() };
 }
 
@@ -82,6 +85,33 @@ export async function makeLink(userId: string): Promise<LinkResult> {
   const r = await linkFor(s, userId);
   revalidatePath("/access");
   return r;
+}
+
+export type DetailsResult = { ok: true; notice: string } | { ok: false; error: string };
+
+/** A new temporary password for someone in this group, emailed to them or shown here once. Replaces any password
+ *  they had (and signs them out everywhere): for a lost password, or an account that was never used. */
+export async function sendSignInDetails(userId: string): Promise<DetailsResult> {
+  const s = await requireOwner();
+  const m = await db.membership.findFirst({ where: { userId, programId: s.programId }, include: { user: true } });
+  if (!m) return { ok: false, error: "That person does not have access to this group." };
+  if (m.user.disabledAt) return { ok: false, error: "Their sign-in is switched off. Switch it back on first." };
+  const w = await welcomeNewAccount(userId, { groupName: s.programName, byName: s.userName });
+  if (w.kind === "reveal") await revealOnce({ ...w, group: s.programName });
+  await record(s, userId, "temp-password", { emailed: w.kind === "emailed" });
+  revalidatePath("/access");
+  return { ok: true, notice: `New temporary password for ${m.user.name}. ${welcomeWords(w)}` };
+}
+
+/** Give a participant a sign-in with a temporary password (or, if they already use Cadence, add them and tell them). */
+export async function participantSignIn(participantId: string): Promise<DetailsResult> {
+  const s = await requireOwner();
+  const r = await giveParticipantSignIn(participantId, s);
+  if (!r.ok) return r;
+  if (r.welcome.kind === "reveal") await revealOnce({ ...r.welcome, group: s.programName });
+  await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: participantId, action: "sign-in-made", changes: { emailed: r.welcome.kind === "emailed" } } });
+  revalidatePath("/access");
+  return { ok: true, notice: welcomeWords(r.welcome) };
 }
 
 /** Give a participant a sign-in (as a resident, linked to their own schedule) and make their invitation link. */
@@ -151,8 +181,8 @@ export async function startOver(_prev: FormMsg, fd: FormData): Promise<FormMsg> 
 }
 
 export async function signOutEverywhere() {
-  const s = await getSession();
-  if (s) await db.user.update({ where: { id: s.userId }, data: { sessionVersion: { increment: 1 } } });
+  const acc = await getAccount();
+  if (acc) await db.user.update({ where: { id: acc.userId }, data: { sessionVersion: { increment: 1 } } });
   await endSession();
   redirect("/login");
 }

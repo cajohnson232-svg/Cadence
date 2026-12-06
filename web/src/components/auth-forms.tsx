@@ -74,17 +74,17 @@ export function SetupForm({ timezones, keyRequired }: { timezones: string[]; key
   );
 }
 
-export function ChangePasswordForm({ email }: { email: string }) {
+export function ChangePasswordForm({ email, first = false }: { email: string; first?: boolean }) {
   const [state, action, pending] = useActionState(changePasswordAction, null);
   return (
     <form action={action} className="space-y-4" key={state?.notice ? state.at : 0}>
       <input type="text" name="username" autoComplete="username" value={email} readOnly hidden />
-      <div><Label htmlFor="current">Current password</Label><Input id="current" name="current" type="password" autoComplete="current-password" required /></div>
+      <div><Label htmlFor="current">{first ? "Temporary password" : "Current password"}</Label><Input id="current" name="current" type="password" autoComplete="current-password" required /></div>
       <div><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
         <p className="mt-1 text-xs text-muted">{hint}</p></div>
       <div><Label htmlFor="again">Type it again</Label><Input id="again" name="again" type="password" autoComplete="new-password" required /></div>
       <Message state={state} />
-      <Button disabled={pending}>{pending ? "Saving…" : "Change password"}</Button>
+      <Button disabled={pending}>{pending ? "Saving…" : first ? "Set my password" : "Change password"}</Button>
     </form>
   );
 }

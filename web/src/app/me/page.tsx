@@ -4,7 +4,7 @@ import Link from "next/link";
 import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { academicSessions, attends, requestDays, sessionLabel } from "@/lib/domain";
-import { signOut, submitMyRequest, withdrawMyRequest } from "@/app/actions";
+import { resetCalendarLink, signOut, submitMyRequest, withdrawMyRequest } from "@/app/actions";
 import { Flash } from "@/components/entity-pages";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
@@ -12,6 +12,7 @@ import { Badge, Card, Notice, td, th, type Tone } from "@/components/ui/misc";
 import { SwapRequestActions } from "@/components/swap-request-actions";
 import { KIND_TEXT, transferText, type WordTransfer } from "@/lib/swap-words";
 import { addDays, fmtDate, fmtRange, overlaps, shiftTimes, ymd } from "@/lib/util";
+import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
 
 const tone: Record<string, Tone> = { APPROVED: "green", PENDING: "amber", DENIED: "red" };
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
@@ -23,19 +24,20 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
   const me = s.participantId ? await db.participant.findUnique({ where: { id: s.participantId }, include: { role: true, program: true } }) : null;
   const shell = (body: React.ReactNode) => (
-    <div className="mx-auto max-w-5xl px-5 py-6">
-      <header className="mb-6 flex items-center justify-between border-b border-line pb-4">
-        <div><div className="text-lg font-semibold tracking-tight text-brand-dark">Cadence</div><div className="text-xs text-muted">{s.programName}</div></div>
-        <div className="flex items-center gap-4 text-sm">
+    <><SupportBar s={s} /><div className="mx-auto max-w-5xl px-5 py-6">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+        <div><div className="text-lg font-semibold tracking-tight text-brand-dark">Cadence</div><GroupMenu s={s} /></div>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
           {s.access !== "RESIDENT" && <Link href="/intervals" className="text-brand hover:underline">Admin screens</Link>}
           <span className="text-muted">{s.userName}</span>
+          <Bell acc={s} />
           <Link href="/account" className="text-brand hover:underline">Your account</Link>
           <form action={signOut}><button className="text-brand hover:underline">Sign out</button></form>
         </div>
       </header>
       <Flash sp={sp} />
       {body}
-    </div>
+    </div></>
   );
   if (!me) return shell(<Notice tone="amber">This sign-in is not linked to a participant, so there is no personal schedule to show.</Notice>);
 
@@ -192,6 +194,9 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
         )}
         <p className="mt-2 text-sm text-muted">Add your schedule to Google, Apple or Outlook calendar by subscribing to this private link:{" "}
           <code className="break-all rounded bg-white px-1 py-0.5 text-xs" data-testid="feed-url">{origin}/api/calendar/{me.calendarToken}</code></p>
+        <form action={resetCalendarLink} className="mt-1 text-xs text-muted">
+          Shared it by mistake? <button className="text-brand hover:underline" data-testid="reset-feed">Make a new link</button> (the old one stops working; subscribe again with the new one).
+        </form>
       </section>
     </>,
   );

@@ -15,20 +15,35 @@ async function lockedFor(keys: string[]): Promise<number> {
   const rows = await db.signInThrottle.findMany({ where: { key: { in: keys }, lockedUntil: { gt: new Date() } } });
   return rows.length ? Math.max(...rows.map((r) => r.lockedUntil!.getTime())) - Date.now() : 0;
 }
+/** Count one more try against a key, in one statement (times in UTC, as the app stores them), so tries made at the same moment are all counted (reading the
+ *  count and then writing it back would let parallel guesses slip past the limit). Returns the count in this window. */
+async function bump(key: string, windowMs: number, limit: number, lockMs: number): Promise<number> {
+  const rows = await db.$queryRaw<{ failures: number }[]>`
+    INSERT INTO "SignInThrottle" ("key", "failures", "windowStart", "lockedUntil")
+    VALUES (${key}, 1, (now() AT TIME ZONE 'UTC'), CASE WHEN 1 >= ${limit} THEN (now() AT TIME ZONE 'UTC') + ${lockMs} * interval '1 millisecond' END)
+    ON CONFLICT ("key") DO UPDATE SET
+      "failures"    = CASE WHEN "SignInThrottle"."windowStart" < (now() AT TIME ZONE 'UTC') - ${windowMs} * interval '1 millisecond' THEN 1 ELSE "SignInThrottle"."failures" + 1 END,
+      "windowStart" = CASE WHEN "SignInThrottle"."windowStart" < (now() AT TIME ZONE 'UTC') - ${windowMs} * interval '1 millisecond' THEN (now() AT TIME ZONE 'UTC') ELSE "SignInThrottle"."windowStart" END,
+      "lockedUntil" = CASE WHEN (CASE WHEN "SignInThrottle"."windowStart" < (now() AT TIME ZONE 'UTC') - ${windowMs} * interval '1 millisecond' THEN 1 ELSE "SignInThrottle"."failures" + 1 END) >= ${limit}
+                           THEN (now() AT TIME ZONE 'UTC') + ${lockMs} * interval '1 millisecond' ELSE "SignInThrottle"."lockedUntil" END
+    RETURNING "failures"`;
+  return Number(rows[0]?.failures ?? 0);
+}
 async function countFailure(key: string, limit: number) {
-  const now = new Date(), row = await db.signInThrottle.findUnique({ where: { key } });
-  await db.signInThrottle.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - 86_400_000) } } });      // yesterday's counts are of no use; keeps the table small
-  const fresh = !row || now.getTime() - row.windowStart.getTime() > WINDOW;
-  const failures = fresh ? 1 : row.failures + 1;
-  const data = { failures, windowStart: fresh ? now : row.windowStart, lockedUntil: failures >= limit ? new Date(now.getTime() + LOCK) : null };
-  await db.signInThrottle.upsert({ where: { key }, create: { key, ...data }, update: data });
+  await db.signInThrottle.deleteMany({ where: { windowStart: { lt: new Date(Date.now() - 86_400_000) } } });      // yesterday's counts are of no use; keeps the table small
+  await bump(key, WINDOW, limit, LOCK);
+}
+
+/** At most `limit` uses of something per window (for anything costly a signed-in person can repeat). */
+export async function withinLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  return (await bump(`limit:${key}`, windowMs, limit + 1, windowMs)) <= limit;
 }
 const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 /** Counted per email address. Whatever was typed is stored only as a short fingerprint, however long it was. */
 const emailKey = (email: string) => `email:${createHash("sha256").update(email).digest("hex").slice(0, 32)}`;
 
 // ───────────────────────────── signing in ─────────────────────────────
-export type SignInResult = { ok: true; user: { id: string; sessionVersion: number }; access: "ADMIN" | "CHIEF" | "RESIDENT" } | { ok: false; error: string };
+export type SignInResult = { ok: true; user: { id: string; sessionVersion: number }; home: string } | { ok: false; error: string };
 const NO_MATCH = "That email and password do not match.";
 
 /**
@@ -41,17 +56,52 @@ export async function signIn(emailRaw: string, password: string, ip: string | nu
   const keys = [emailKey(email), ...(ip ? [`ip:${ip.slice(0, 64)}`] : [])];
   const wait = await lockedFor(keys);
   if (wait > 0) return { ok: false, error: `Too many attempts. Try again in ${minutes(wait)} minute${minutes(wait) === 1 ? "" : "s"}.` };
-  const user = looksLikeEmail(email) ? await db.user.findUnique({ where: { email }, include: { memberships: { where: { program: { archivedAt: null } }, orderBy: { id: "asc" } } } }) : null;
-  const usable = !!user && !user.disabledAt && user.memberships.length > 0;
+  const user = looksLikeEmail(email) ? await db.user.findUnique({ where: { email }, include: {
+    memberships: { where: { program: { archivedAt: null } }, orderBy: { id: "asc" } }, systemAdmin: { where: { system: { archivedAt: null } } } } }) : null;
+  // Cadence staff named in COMPANY_ADMIN_EMAILS (a hosting setting) become company administrators when they sign in
+  const staff = !!user && companyAdminEmails().includes(user.email);
+  const usable = !!user && !user.disabledAt && (user.memberships.length > 0 || user.systemAdmin.length > 0 || user.companyAdmin || staff);
   const good = await verifyPassword(password, usable ? user.passwordHash : null);
   if (!good || !usable) {
     await countFailure(keys[0], LIMIT.email);
     if (ip) await countFailure(keys[1], LIMIT.ip);
     return { ok: false, error: NO_MATCH };
   }
+  if (user.mustChangePassword && user.tempPasswordExpiresAt && user.tempPasswordExpiresAt < new Date())
+    return { ok: false, error: "Your temporary password has expired. Ask your administrator to send you a new one." };
   await db.signInThrottle.deleteMany({ where: { key: keys[0] } });
-  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  return { ok: true, user: { id: user.id, sessionVersion: user.sessionVersion }, access: user.memberships[0].access };
+  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), ...(staff && !user.companyAdmin ? { companyAdmin: true } : {}) } });
+  const home = user.mustChangePassword ? "/account?first=1"
+    : user.memberships.length ? (user.memberships[0].access === "RESIDENT" && !user.systemAdmin.length ? "/me" : "/intervals")
+    : user.systemAdmin.length ? "/system" : "/company";
+  return { ok: true, user: { id: user.id, sessionVersion: user.sessionVersion }, home };
+}
+
+const companyAdminEmails = () => (process.env.COMPANY_ADMIN_EMAILS ?? "").split(/[,\s]+/).map(cleanEmail).filter(looksLikeEmail);
+
+// ───────────────────────────── temporary passwords ─────────────────────────────
+export const TEMP_PASSWORD_DAYS = 7;
+const WORDS = "amber birch cedar delta ember fable garnet harbor indigo juniper kestrel lumen maple nectar orchid pebble quartz raven sierra tundra umber violet willow zephyr".split(" ");
+
+/** A temporary password that is easy to read out and type: two words and four digits, e.g. "harbor-quartz-4817"
+ *  (about 33 bits; it works once, for TEMP_PASSWORD_DAYS days, and sign-in attempts are limited). */
+export function makeTempPassword(): string {
+  const n = randomBytes(6);
+  return `${WORDS[n[0] % WORDS.length]}-${WORDS[n[1] % WORDS.length]}-${String(n.readUInt32BE(2) % 10000).padStart(4, "0")}`;
+}
+
+/** Give a person a new temporary password. They must choose their own the first time they sign in with it; it stops
+ *  working after TEMP_PASSWORD_DAYS days. Any device they were signed in on is signed out. Returns the password, which
+ *  is not stored anywhere (only its hash). */
+export async function issueTempPassword(userId: string): Promise<{ password: string; expiresAt: Date }> {
+  const password = makeTempPassword();
+  const expiresAt = new Date(Date.now() + TEMP_PASSWORD_DAYS * 86_400_000);
+  await db.$transaction([
+    db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(password), passwordSetAt: null, mustChangePassword: true, tempPasswordExpiresAt: expiresAt, sessionVersion: { increment: 1 } } }),
+    db.accessLink.deleteMany({ where: { userId, usedAt: null } }),
+    db.signInThrottle.deleteMany({ where: { key: emailKey((await db.user.findUniqueOrThrow({ where: { id: userId } })).email) } }),
+  ]);
+  return { password, expiresAt };
 }
 
 // ───────────────────────────── one-time links ─────────────────────────────
@@ -81,6 +131,7 @@ export async function readAccessLink(token: string) {
 
 export type RedeemResult = { ok: true; user: { id: string; sessionVersion: number }; access: "ADMIN" | "CHIEF" | "RESIDENT" } | { ok: false; error: string; expired?: boolean };
 
+
 /** Use a link: set the password, sign every other device out, and retire the link. */
 export async function redeemAccessLink(token: string, password: string, again: string): Promise<RedeemResult> {
   const link = await readAccessLink(token);
@@ -92,7 +143,7 @@ export async function redeemAccessLink(token: string, password: string, again: s
   const claimed = await db.$transaction(async (tx) => {
     const used = await tx.accessLink.updateMany({ where: { id: link.id, usedAt: null }, data: { usedAt: new Date() } });
     if (!used.count) return null;                                   // someone used it a moment ago
-    const user = await tx.user.update({ where: { id: link.userId }, data: { passwordHash, passwordSetAt: new Date(), sessionVersion: { increment: 1 }, lastLoginAt: new Date() } });
+    const user = await tx.user.update({ where: { id: link.userId }, data: { passwordHash, passwordSetAt: new Date(), sessionVersion: { increment: 1 }, lastLoginAt: new Date(), mustChangePassword: false, tempPasswordExpiresAt: null } });
     await tx.signInThrottle.deleteMany({ where: { key: emailKey(user.email) } });
     return user;
   });
@@ -107,7 +158,7 @@ export async function changePassword(userId: string, current: string, next: stri
   if (next !== again) return { ok: false as const, error: "The two new passwords are not the same." };
   const problem = passwordProblem(next, user) ?? (next === current ? "Choose a password different from your current one." : null);
   if (problem) return { ok: false as const, error: problem };
-  const updated = await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(next), passwordSetAt: new Date(), sessionVersion: { increment: 1 } } });
+  const updated = await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(next), passwordSetAt: new Date(), sessionVersion: { increment: 1 }, mustChangePassword: false, tempPasswordExpiresAt: null } });
   return { ok: true as const, user: { id: updated.id, sessionVersion: updated.sessionVersion } };
 }
 
