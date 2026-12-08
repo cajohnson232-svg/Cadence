@@ -149,7 +149,9 @@ roles, shifts and rules. Every program that existed before 6 Dec became the only
 
 - **Company administrators** (Cadence staff) see every system and group from the **Company console** (`/company`):
   add customers, open any group to help (view-only until you click **Turn on Edit** in the yellow bar; Edit lasts two
-  hours and every change is logged under your name), and see recent support work.
+  hours and every change is logged under your name), see recent support work, and answer **demo requests** sent from
+  the landing page (the page anyone not signed in sees at the site's address; Cadence does not email them, so reply
+  from your own email and click **Mark handled**).
 - **System administrators** can do everything in the groups they look after (every group, or chosen ones). From
   `/system` they add groups (empty, or copying another group's institutions, roles, categories and shifts), rename,
   archive and restore them, clear one back to empty, add and remove

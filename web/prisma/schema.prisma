@@ -909,3 +909,20 @@ model SwapRequest {
   @@index([programId, status])
   @@index([participantId])
 }
+
+/// A demo request from the public landing page (7 Dec 2026). Listed in the company console.
+model DemoRequest {
+  id           String    @id @default(cuid())
+  name         String
+  email        String
+  role         String
+  organization String
+  peopleCount  Int?
+  plan         String?
+  message      String?
+  createdAt    DateTime  @default(now())
+  handledAt    DateTime?
+
+  @@index([createdAt])
+  @@index([email, createdAt])
+}

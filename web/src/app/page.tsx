@@ -1,7 +1,24 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { getAccount, requireSession } from "@/lib/auth";
+import { Landing } from "@/components/landing/landing";
+import { setupNeeded } from "@/lib/program-setup";
 
-export default async function Home() {
-  const s = await requireSession();
-  redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
+const DESCRIPTION = "Cadence builds your residency's emergency department schedule from your own rules, in minutes. Duty hours, nights, sites, requests off and swaps, with every hard rule kept.";
+export const metadata: Metadata = {
+  title: "Cadence: ED scheduling for emergency medicine residencies",
+  description: DESCRIPTION,
+  robots: { index: true, follow: false },
+  openGraph: { title: "Cadence: the ED schedule, made in minutes", description: DESCRIPTION, type: "website" },
+};
+
+// A site nobody has set up: to setup, as before. Signed in: straight to their schedules. Everyone else: the landing page.
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  if (await setupNeeded()) redirect("/setup");
+  if (await getAccount()) {
+    const s = await requireSession();
+    redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
+  }
+  const { plan } = await searchParams;
+  return <Landing plan={plan} />;
 }

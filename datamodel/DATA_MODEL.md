@@ -231,3 +231,9 @@ The app's schema (`web/prisma/schema.prisma`, migration `0007_rule_targets_publi
   stored schedules were pointed at its copy.
 * **AccessLevel** is ADMIN (group administrator) or RESIDENT; anyone who was CHIEF became ADMIN.
 * **SystemAdmin.allGroups** and **SystemAdminGroup** (new): a system administrator for every group, or for chosen ones.
+
+## Demo requests (7 Dec 2026)
+
+**DemoRequest**: name, email, role, organization, people scheduled (optional), plan of interest (`program`, `system`,
+`staffing` or none), note, when sent, when handled. Sent from the public landing page; belongs to no system or group;
+seen only in the Company console. Migration `0011_demo_requests`.

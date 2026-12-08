@@ -4,6 +4,8 @@ import Link from "next/link";
 import { requireCompanyAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { addCompanyAdmin, createSystem, removeCompanyAdmin, switchGroup } from "@/app/org-actions";
+import { setDemoHandled } from "@/app/demo-actions";
+import { planName } from "@/lib/demo";
 import { ConsoleShell, TimezoneSelect } from "@/components/console-shell";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -18,7 +20,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const acc = await requireCompanyAdmin();
   const q = (sp.q ?? "").trim();
-  const [systems, staff, recent, mail] = await Promise.all([
+  const [systems, staff, recent, mail, demos] = await Promise.all([
     db.system.findMany({
       where: q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { programs: { some: { name: { contains: q, mode: "insensitive" } } } }] } : {},
       orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { name: "asc" }],
@@ -30,7 +32,9 @@ export default async function Company({ searchParams }: { searchParams: Promise<
     db.user.findMany({ where: { companyAdmin: true }, orderBy: { name: "asc" } }),
     db.supportLog.findMany({ orderBy: { createdAt: "desc" }, take: 25, include: { user: true, program: { include: { system: true } } } }),
     Promise.all([db.notification.count({ where: { emailStatus: "PENDING" } }), db.notification.count({ where: { emailStatus: "FAILED" } })]),
+    db.demoRequest.findMany({ orderBy: [{ handledAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }], take: 50 }),
   ]);
+  const openDemos = demos.filter((d) => !d.handledAt).length;
   const what = { view: "opened", "edit-on": "turned Edit on in", "edit-off": "turned Edit off in", write: "changed" } as Record<string, string>;
   return (
     <ConsoleShell acc={acc} title="Company console" sp={sp}>
@@ -66,6 +70,32 @@ export default async function Company({ searchParams }: { searchParams: Promise<
               </tr>
             ))}
             {!systems.length && <tr><td className={td} colSpan={5}><span className="text-muted">No systems match.</span></td></tr>}
+          </tbody>
+        </table>
+      </Card>
+
+      <h2 className="mt-8 text-base font-semibold">Demo requests{openDemos ? ` (${openDemos} to answer)` : ""}</h2>
+      <p className="mt-1 text-sm text-muted">From the form on the landing page. Nothing is emailed: reply from your own email, then mark it handled.</p>
+      <Card className="mt-2 overflow-x-auto">
+        <table className="w-full" data-testid="demo-requests">
+          <thead className="border-b border-line bg-surface"><tr><th className={th}>When</th><th className={th}>Who</th><th className={th}>Program</th><th className={th}>Plan</th><th className={th}>Note</th><th className={th}></th></tr></thead>
+          <tbody className="divide-y divide-line">
+            {demos.map((d) => (
+              <tr key={d.id} className={d.handledAt ? "text-muted" : ""}>
+                <td className={td + " whitespace-nowrap"}>{fmtWhen(d.createdAt, TZ)}</td>
+                <td className={td}><div className="font-medium">{d.name}</div><a className="text-brand underline" href={`mailto:${d.email}`}>{d.email}</a><div className="text-xs text-muted">{d.role}</div></td>
+                <td className={td}>{d.organization}{d.peopleCount ? <div className="text-xs text-muted">{d.peopleCount} people scheduled</div> : null}</td>
+                <td className={td}>{planName(d.plan)}</td>
+                <td className={td + " max-w-md whitespace-pre-wrap"}>{d.message ?? ""}</td>
+                <td className={td + " text-right"}>
+                  {d.handledAt && <Badge tone="green" className="mr-2">Handled</Badge>}
+                  <form action={setDemoHandled.bind(null, d.id, !d.handledAt)} className="inline">
+                    <Button size="sm" variant="outline">{d.handledAt ? "Reopen" : "Mark handled"}</Button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+            {!demos.length && <tr><td className={td + " text-muted"} colSpan={6}>No demo requests yet. They appear here when someone sends the form on the landing page.</td></tr>}
           </tbody>
         </table>
       </Card>

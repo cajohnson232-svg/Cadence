@@ -41,6 +41,15 @@ The app starts the scheduling engine itself, so the engine has to be on the same
 
 ## Screens
 
+**Landing page** (7 Dec 2026). The site's main address shows a public page to anyone not signed in: what Cadence does,
+how it works, the three plans (Residency program, Health system, Staffing group; "Custom quote", no prices yet), and a
+demo-request form. **Log in** is in the header and under the headline; **Pricing** and **See pricing** scroll to the
+plans; **Get a quote** picks that plan in the form. A request is saved (`DemoRequest`) and listed in the Company console;
+nothing is emailed. A hidden field turns away robots, the same email is kept at most 3 times a day, and the form stops
+taking requests after 60 in an hour. Signed-in people still go straight to their schedules; `/welcome` shows the page
+to anyone. A site nobody has set up still sends its first visitor to setup. Search engines may list the main address
+and nothing else (`robots.txt`). Files: `src/components/landing/`, `src/app/demo-actions.ts`, migration `0011_demo_requests`.
+
 Left navigation, grouped as in the spec:
 
 * **Setup**: Institutions (with areas), Roles (with shift eligibility), Participants, Shifts (with the role grid), Shift categories
@@ -345,7 +354,8 @@ institution used by several groups is copied for each).
 * **Company administrators** (Cadence staff; `User.companyAdmin`, granted at sign-in to anyone in `COMPANY_ADMIN_EMAILS`)
   use the **Company console** (`/company`): every system with its groups, institutions and administrators; add a customer
   (system, first group, empty, and its first administrator); company
-  administrators; whether email is set up; recent support work.
+  administrators; whether email is set up; **demo requests** from the landing page (reply from your own email, then
+  **Mark handled**); recent support work.
 * **Cadence support.** A company administrator can open any group. They see it as its administrator would, under a
   yellow bar, **view-only**: a change is refused with a message, and the database refuses any write such a request tries
   anyway (`src/lib/db.ts`). Searching for swaps still works. **Turn on Edit** (two hours, red bar) allows changes; every
@@ -428,6 +438,7 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
+    node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
     node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)

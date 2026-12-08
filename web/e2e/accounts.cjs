@@ -61,7 +61,7 @@ const ME = { name: "Dana Director", email: "dana@riverside-em.example", password
   ok(res.status() === 200 && (await res.json()).ok === true, "the health check answers");
   const h = (await A.ctx.request.get(BASE + "/login", { maxRedirects: 0 })).headers();
   ok(h["x-frame-options"] === "DENY" && h["x-content-type-options"] === "nosniff" && /max-age/.test(h["strict-transport-security"] ?? "") && !h["x-powered-by"], "pages carry the security headers");
-  ok(/Disallow: \//.test(await (await A.ctx.request.get(BASE + "/robots.txt")).text()), "search engines are told to stay out");
+  { const r = await (await A.ctx.request.get(BASE + "/robots.txt")).text(); ok(/Disallow: \//.test(r) && /Allow: \/\$/.test(r), "search engines are told to stay out of everything but the landing page"); }
   ok((await A.ctx.request.get(BASE + "/intervals", { maxRedirects: 0 })).status() === 307 && (await A.ctx.request.get(BASE + "/access", { maxRedirects: 0 })).status() === 307, "nothing inside is reachable without signing in");
 
   const fill = async (key, password, again = password) => {
