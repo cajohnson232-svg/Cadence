@@ -128,9 +128,9 @@ export async function inviteParticipant(participantId: string): Promise<LinkResu
 }
 
 /** Give access to someone who is not a participant (a coordinator or program director, for example). */
-export async function addPerson(name: string, email: string, access: "ADMIN" | "CHIEF"): Promise<LinkResult> {
+export async function addPerson(name: string, email: string, access: "ADMIN"): Promise<LinkResult> {
   const s = await requireOwner();
-  if (access !== "ADMIN" && access !== "CHIEF") return { ok: false, error: "Choose administrator or chief." };
+  if (access !== "ADMIN") return { ok: false, error: "Only group administrators can be added without a participant." };
   const g = await grantAccess(s.programId, { name, email, access });
   if (!g.ok) return g;
   await record(s, g.userId, "grant-access", { access });
@@ -139,9 +139,9 @@ export async function addPerson(name: string, email: string, access: "ADMIN" | "
   return r;
 }
 
-export async function changeLevel(membershipId: string, access: "ADMIN" | "CHIEF" | "RESIDENT"): Promise<Done> {
+export async function changeLevel(membershipId: string, access: "ADMIN" | "RESIDENT"): Promise<Done> {
   const s = await requireOwner();
-  if (!["ADMIN", "CHIEF", "RESIDENT"].includes(access)) return { ok: false, error: "Unknown access level." };
+  if (!["ADMIN", "RESIDENT"].includes(access)) return { ok: false, error: "Unknown access level." };
   const r = await setAccessLevel(s.programId, membershipId, access, s.userId);
   if (r.ok) await record(s, r.userId, "set-access", { access });
   revalidatePath("/", "layout");

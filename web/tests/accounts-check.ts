@@ -91,23 +91,23 @@ async function main() {
 
   // ── who may change whom ──
   const me = await db.membership.findFirstOrThrow({ where: { userId: admin.id } });
-  ok(!(await setAccessLevel(PROG, me.id, "CHIEF", admin.id)).ok, "the only administrator who can sign in cannot be demoted");
+  ok(!(await setAccessLevel(PROG, me.id, "RESIDENT", admin.id)).ok, "the only administrator who can sign in cannot be demoted");
   ok(!(await setSignInEnabled(PROG, admin.id, false, admin.id)).ok, "nor switch off their own sign-in");
   ok(!(await removeAccess(PROG, me.id, admin.id)).ok, "nor remove their own access");
   const g = await grantAccess(PROG, { name: "Sam Second", email: " Sam@Example.ORG ", access: "ADMIN" });
   ok(g.ok && (await db.user.findUnique({ where: { email: "sam@example.org" } }))?.name === "Sam Second", "a new administrator is added, with the email stored in lower case");
   if (!g.ok) throw new Error(g.error);
   const sam = await db.membership.findFirstOrThrow({ where: { userId: g.userId } });
-  ok(!(await setAccessLevel(PROG, me.id, "CHIEF", g.userId)).ok, "an invited administrator who has not chosen a password yet does not count: the working one still cannot be demoted");
+  ok(!(await setAccessLevel(PROG, me.id, "RESIDENT", g.userId)).ok, "an invited administrator who has not chosen a password yet does not count: the working one still cannot be demoted");
   await db.user.update({ where: { id: g.userId }, data: { passwordHash: await hashPassword(GOOD) } });
-  ok((await setAccessLevel(PROG, me.id, "CHIEF", g.userId)).ok && (await setAccessLevel(PROG, me.id, "ADMIN", g.userId)).ok, "once a second administrator can sign in, the first can be changed by them");
-  ok(!(await setAccessLevel(PROG, sam.id, "CHIEF", g.userId)).ok, "nobody can remove their own administrator access");
+  ok((await setAccessLevel(PROG, me.id, "RESIDENT", g.userId)).ok && (await setAccessLevel(PROG, me.id, "ADMIN", g.userId)).ok, "once a second administrator can sign in, the first can be changed by them");
+  ok(!(await setAccessLevel(PROG, sam.id, "RESIDENT", g.userId)).ok, "nobody can remove their own administrator access");
   let refused = false;
   try { await db.user.create({ data: { email: "Capital@Example.org", name: "x" } }); } catch { refused = true; }
   ok(refused, "the database itself refuses an email address that is not lower case");
   const dup = await grantAccess(PROG, { name: "Somebody Else", email: "brooks@example.org", access: "RESIDENT", participantId: "p01" });
   ok(!dup.ok && /already signs in as adams@example.org/.test(dup.error), "one participant cannot be linked to two sign-ins");
-  ok(!(await grantAccess(PROG, { name: "X", email: "not-an-email", access: "CHIEF" })).ok, "an invalid email address is refused");
+  ok(!(await grantAccess(PROG, { name: "X", email: "not-an-email", access: "ADMIN" })).ok, "an invalid email address is refused");
   const off = await setSignInEnabled(PROG, adams.id, false, admin.id);
   const afterOff = await db.user.findUniqueOrThrow({ where: { id: adams.id } });
   ok(off.ok && afterOff.disabledAt && afterOff.sessionVersion > adams.sessionVersion + 1 && !(await signIn("adams@example.org", "brand new password 1", null)).ok, "switching a sign-in off signs the person out and refuses their password");
@@ -128,7 +128,7 @@ async function main() {
   // ── start over: only this program, administrators keep their sign-in ──
   const otherSystem = await db.system.create({ data: { name: "Other Residency", shortCode: "OTHER" } });
   const other = await db.program.create({ data: { systemId: otherSystem.id, name: "Other Residency", shortCode: "OTHER" } });
-  await db.institution.create({ data: { systemId: otherSystem.id, name: "Elsewhere General", shortCode: "EG", timezone: "America/Chicago" } });
+  await db.institution.create({ data: { programId: other.id, name: "Elsewhere General", shortCode: "EG", timezone: "America/Chicago" } });
   const outsider = await db.user.create({ data: { email: "outsider@example.org", name: "Outsider", passwordHash: await hashPassword(GOOD) } });
   await db.membership.create({ data: { programId: other.id, userId: outsider.id, access: "ADMIN" } });
   const tables = ["Institution", "Area", "Role", "Participant", "ShiftCategory", "Shift", "ShiftRole", "Interval", "Assignment", "SpecialStaffingDay", "AcademicDay", "TimeOff", "ShiftAdjustment", "Rule", "Schedule", "ScheduledShift", "AuditLog"];
@@ -137,11 +137,11 @@ async function main() {
   for (const t of tables) left[t] = Number((await db.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM "${t}"`))[0].n);
   ok(left.Participant === 0 && left.Shift === 0 && left.Interval === 0 && left.Assignment === 0 && left.Schedule === 0 && left.ScheduledShift === 0 && left.TimeOff === 0 && left.AcademicDay === 0 && left.SpecialStaffingDay === 0 && left.ShiftAdjustment === 0 && left.AuditLog === 0,
     "start over removes the program's people, shifts, intervals, time off, schedules and history");
-  ok(left.Institution === 1 && (await db.institution.count({ where: { systemId: otherSystem.id } })) === 1 && (await signIn("outsider@example.org", GOOD, null)).ok, "another program's data and people are untouched");
+  ok(left.Institution === 1 && (await db.institution.count({ where: { programId: other.id } })) === 1 && (await signIn("outsider@example.org", GOOD, null)).ok, "another program's data and people are untouched");
   ok((await db.rule.count({ where: { programId: PROG, source: "SYSTEM" } })) === 13 && left.Rule === 13 && (await db.shiftCategory.count({ where: { programId: PROG } })) === 3 && (await db.role.count({ where: { programId: PROG } })) === 4, "the standard 13 rules, 3 shift categories and 4 PGY roles are put back");
   const stay = (await db.membership.findMany({ where: { programId: PROG }, include: { user: true } })).map((m) => `${m.user.email}:${m.access}`).sort();
   ok(stay.join() === "coordinator@example.org:ADMIN,sam@example.org:ADMIN", `administrators keep their access; chiefs and residents lose it (${stay.join(", ")})`);
-  ok((await signIn("coordinator@example.org", "cadence-demo-2027", null)).ok && !(await signIn("nguyen@example.org", "cadence-demo-2027", null)).ok && !(await db.user.findUnique({ where: { email: "nguyen@example.org" } })), "an administrator can still sign in; a removed chief cannot, and their account is gone");
+  ok((await signIn("coordinator@example.org", "cadence-demo-2027", null)).ok && !(await signIn("nguyen@example.org", "cadence-demo-2027", null)).ok && !(await db.user.findUnique({ where: { email: "nguyen@example.org" } })), "an administrator can still sign in; a removed resident cannot, and their account is gone");
 
   // ── first-time setup on a brand-new database ──
   const url = process.env.DATABASE_URL!;

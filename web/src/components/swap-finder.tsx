@@ -1,6 +1,6 @@
 "use client";
-// Swap suggestions for one shift or backup day on a published schedule: a resident chooses one and sends it to the chiefs
-// (or asks them to find cover); a chief or administrator makes one on the published schedule.
+// Swap suggestions for one shift or backup day on a published schedule: a resident chooses one and sends it to the group administrators
+// (or asks them to find cover); an administrator makes one on the published schedule.
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { applySwap, findSwaps, sendSwap } from "@/app/swap-actions";
@@ -24,7 +24,7 @@ export function SwapFinder({ rowId, mode, names, you, done }: { rowId: string; m
   const finish = (text: string) => router.push(`${done}${done.includes("?") ? "&" : "?"}notice=${encodeURIComponent(text)}`);
   const send = (choice: Any) => start(async () => {
     const r = await sendSwap(rowId, choice, note);
-    if (r?.error) setMsg(r.error); else finish(choice ? "Sent to the chiefs. You will see here when it is made or declined." : "Sent: the chiefs will look for cover.");
+    if (r?.error) setMsg(r.error); else finish(choice ? "Sent to your administrators. You will see here when it is made or declined." : "Sent: your administrators will look for cover.");
   });
   const make = (choice: Any) => start(async () => {
     const r = await applySwap({ rowId, choice, note });
@@ -45,7 +45,7 @@ export function SwapFinder({ rowId, mode, names, you, done }: { rowId: string; m
         {!res.complete && " The search stopped at its time limit, so there may be more."}
       </p>
       {msg && <Notice tone="red">{msg}</Notice>}
-      {!S.length && <Notice tone="amber">No swap keeps every rule for this one. {mode === "resident" ? "You can still ask the chiefs to find cover." : ""}</Notice>}
+      {!S.length && <Notice tone="amber">No swap keeps every rule for this one. {mode === "resident" ? "You can still ask your administrators to find cover." : ""}</Notice>}
       <div className="space-y-2">
         {S.map((sg, i) => (
           <Card key={i} className={`p-3 ${pick === i ? "ring-2 ring-brand" : ""}`} data-testid="swap-suggestion">
@@ -71,14 +71,14 @@ export function SwapFinder({ rowId, mode, names, you, done }: { rowId: string; m
         ))}
       </div>
       <Card className="space-y-2 p-3">
-        <label className="block text-sm"><span className="mb-1 block font-medium">Note {mode === "resident" ? "for the chiefs" : "(kept with the swap)"} (optional)</span>
+        <label className="block text-sm"><span className="mb-1 block font-medium">Note {mode === "resident" ? "for your administrators" : "(kept with the swap)"} (optional)</span>
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} className="w-full rounded-md border border-line px-2 py-1 text-sm" aria-label="Note" />
         </label>
         {mode === "resident" && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={pending || pick === null} onClick={() => send(S[pick!])}>Send the chosen swap to the chiefs</Button>
-            <Button variant="outline" disabled={pending} onClick={() => send(null)}>Ask the chiefs to find cover instead</Button>
-            <span className="text-xs text-muted">Nothing changes until a chief makes it. Check with the people in it first.</span>
+            <Button disabled={pending || pick === null} onClick={() => send(S[pick!])}>Send the chosen swap to your administrators</Button>
+            <Button variant="outline" disabled={pending} onClick={() => send(null)}>Ask your administrators to find cover instead</Button>
+            <span className="text-xs text-muted">Nothing changes until an administrator makes it. Check with the people in it first.</span>
           </div>
         )}
         <button className="text-sm text-brand underline" disabled={pending} onClick={search}>Search again</button>

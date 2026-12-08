@@ -71,13 +71,13 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
     sent = { rowId: href.split("/").pop(), n, first };
     await p.getByTestId("swap-suggestion").first().getByRole("button", { name: "Choose this one" }).click();
     await p.getByLabel("Note").fill("Family wedding that weekend");
-    await p.getByRole("button", { name: "Send the chosen swap to the chiefs" }).click();
+    await p.getByRole("button", { name: "Send the chosen swap to your administrators" }).click();
     await p.waitForURL(/\/me\?notice=/, { timeout: 30000 }); await p.waitForLoadState("networkidle");
   }
   ok(sent, `suggestions are found (${sent?.n}); the first one reads: ${sent?.first.replace(/\n+/g, " | ").slice(0, 160)}`);
   ok(/you/i.test(sent?.first ?? "") && /score \d+\/100/.test(sent?.first ?? ""), "... written from the resident's point of view, with a score and tags");
   const mine = await p.getByTestId("my-swap").first().innerText();
-  ok(mine.includes("Waiting for the chiefs"), `the resident's page lists the request as waiting (${mine.slice(0, 120)})`);
+  ok(mine.includes("Waiting for your administrators"), `the resident's page lists the request as waiting (${mine.slice(0, 120)})`);
   ok((await owner(sent.rowId)) !== null && (await rowsOf(sid)).find((r) => r.id === sent.rowId).participantId === (await owner(sent.rowId)), "nothing has changed on the schedule yet");
   const adamsId = await owner(sent.rowId);
 
@@ -121,7 +121,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   const h2 = (await p.getByTestId("find-swap").evaluateAll((as) => as.map((a) => a.getAttribute("href")))).filter((h) => ours.has(h.split("/").pop())).slice(-1)[0];
   await go(h2);
   await p.locator('[data-testid="swap-finder"], .text-red-700').first().waitFor({ timeout: 60000 });
-  await p.getByRole("button", { name: "Ask the chiefs to find cover instead" }).click();
+  await p.getByRole("button", { name: "Ask your administrators to find cover instead" }).click();
   await p.waitForURL(/\/me\?notice=/, { timeout: 30000 }); await p.waitForLoadState("networkidle");
   await signIn(p, BASE, "Pat Coordinator"); await go("/swaps");
   const c2 = p.getByTestId("swap-request").first();
@@ -140,7 +140,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   const n3 = await p.getByTestId("swap-suggestion").count();
   if (n3 >= 2) {
     await p.getByTestId("swap-suggestion").nth(1).getByRole("button", { name: "Choose this one" }).click();
-    await p.getByRole("button", { name: "Send the chosen swap to the chiefs" }).click();
+    await p.getByRole("button", { name: "Send the chosen swap to your administrators" }).click();
     await p.waitForURL(/\/me\?notice=/, { timeout: 30000 });
     // meanwhile a chief makes a different swap for the same shift
     await signIn(p, BASE, "Pat Coordinator");

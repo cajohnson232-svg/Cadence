@@ -9,13 +9,13 @@ import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, td, th } from "@/components/ui/misc";
 
 export type Person = {
-  membershipId: string; userId: string; name: string; email: string; access: "ADMIN" | "CHIEF" | "RESIDENT"; participant: string | null;
+  membershipId: string; userId: string; name: string; email: string; access: "ADMIN" | "RESIDENT"; participant: string | null;
   hasPassword: boolean; disabled: boolean; lastLogin: string | null; linkExpires: string | null; isYou: boolean;
 };
 export type Waiting = { participantId: string; name: string; role: string; email: string | null };
 type Shown = { link: string; purpose: "INVITE" | "RESET"; expires: string; email: string; name: string };
 
-const LEVEL = { ADMIN: "Administrator", CHIEF: "Chief", RESIDENT: "Resident" } as const;
+const LEVEL = { ADMIN: "Group administrator", RESIDENT: "Resident" } as const;
 
 export function AccessManager({ people, waiting, timezone }: { people: Person[]; waiting: Waiting[]; timezone: string }) {
   const router = useRouter();
@@ -99,8 +99,8 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
           </table>
         </Card>
         <p className="mt-2 max-w-3xl text-xs text-muted">
-          Administrators can do everything, including this screen. Chiefs can edit the program&apos;s setup, rules and schedules but cannot change who has access.
-          Residents see only their own page. Switching sign-in off signs the person out at once and can be undone.
+          Group administrators can do everything in this group, including this screen. Residents see only their own page.
+          (System administrators, who look after every group in the system, are managed under System administration.) Switching sign-in off signs the person out at once and can be undone.
         </p>
       </section>
 
@@ -132,17 +132,16 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
       </section>
 
       <section>
-        <h2 className="mb-2 text-base font-semibold">Add an administrator or chief who is not a participant</h2>
+        <h2 className="mb-2 text-base font-semibold">Add a group administrator who is not a participant</h2>
         <Card className="max-w-3xl p-4">
-          <form className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_11rem_auto]" data-testid="add-person"
+          <form className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" data-testid="add-person"
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget), form = e.currentTarget;
-              run(String(f.get("name")), async () => { const r = await addPerson(String(f.get("name")), String(f.get("email")), f.get("access") as "ADMIN" | "CHIEF"); if (r.ok) form.reset(); return r; });
+              run(String(f.get("name")), async () => { const r = await addPerson(String(f.get("name")), String(f.get("email")), "ADMIN"); if (r.ok) form.reset(); return r; });
             }}>
             <div><Label htmlFor="new-name">Name</Label><Input id="new-name" name="name" required /></div>
             <div><Label htmlFor="new-email">Email</Label><Input id="new-email" name="email" type="email" required /></div>
-            <div><Label htmlFor="new-access">Access</Label><Select id="new-access" name="access" defaultValue="ADMIN"><option value="ADMIN">Administrator</option><option value="CHIEF">Chief</option></Select></div>
             <Button disabled={busy}>Add and make invite link</Button>
           </form>
         </Card>

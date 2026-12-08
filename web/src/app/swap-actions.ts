@@ -1,6 +1,6 @@
 "use server";
 // Swaps on a published schedule. Residents find suggestions for their own shifts and send the one they want (or ask
-// for cover); chiefs and administrators find suggestions for anyone, and apply a swap, which checks every hard rule again
+// for cover); group administrators find suggestions for anyone, and apply a swap, which checks every hard rule again
 // on the schedule as it is at that moment, or decline it.
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireSession } from "@/lib/auth";
@@ -47,7 +47,7 @@ function cleanChoice(c: Any, requester: string, people: Set<string>): Suggestion
   return { kind: c.kind, score: Number(c.score) || 0, tags: (c.tags ?? []).map(String).slice(0, 12), factors: {}, net: {}, transfers };
 }
 
-/** A resident (or a chief for them) sends a swap to the chiefs: the one chosen, or none ("please find cover"). */
+/** A resident (or an administrator for them) sends a swap to the group administrators: the one chosen, or none ("please find cover"). */
 export async function sendSwap(rowId: string, choice: Any, note: string) {
   const { s, row, error } = await ownRow(rowId);
   if (error || !row) return { error };
@@ -60,14 +60,14 @@ export async function sendSwap(rowId: string, choice: Any, note: string) {
     start: Math.round((row.startsAt.getTime() - start.getTime()) / 60000), end: Math.round((row.endsAt.getTime() - start.getTime()) / 60000),
     label: row.dutyDate.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }) };
   const open = await db.swapRequest.findFirst({ where: { scheduleId: row.scheduleId, participantId: row.participantId!, status: "REQUESTED", target: { path: ["day"], equals: day } } });
-  if (open && (open.target as Any)?.name === row.name) return { error: "A swap for this shift is already waiting for the chiefs. Withdraw it first to send another." };
+  if (open && (open.target as Any)?.name === row.name) return { error: "A swap for this shift is already waiting for your administrators. Withdraw it first to send another." };
   const r = await db.swapRequest.create({ data: {
     programId: s.programId, scheduleId: row.scheduleId, participantId: row.participantId!, target, chosen: (chosen ?? undefined) as Any,
     note: note.trim().slice(0, 1000) || null, createdById: s.userId,
   } });
   await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "SwapRequest", entityId: r.id, action: "create", changes: { kind: chosen?.kind ?? "find cover" } } });
   const who = await db.participant.findUnique({ where: { id: row.participantId! } });
-  await notify((await groupPeople(s.programId, ["ADMIN", "CHIEF"])).filter((m) => m.userId !== s.userId).map((m) => ({
+  await notify((await groupPeople(s.programId, ["ADMIN"])).filter((m) => m.userId !== s.userId).map((m) => ({
     userId: m.userId, programId: s.programId, kind: "swap-requested", title: `Swap request from ${who?.firstName} ${who?.lastName}`,
     body: `${who?.firstName} ${who?.lastName} asked for a swap of ${row.name} on ${target.label}${chosen ? "" : " (please find cover)"}.${note.trim() ? ` Note: ${note.trim().slice(0, 300)}` : ""}`,
     link: "/swaps" })));
@@ -76,7 +76,7 @@ export async function sendSwap(rowId: string, choice: Any, note: string) {
   return { ok: true, id: r.id };
 }
 
-/** A chief or administrator makes a swap: a request's chosen swap, or one picked on the find page. */
+/** A group administrator makes a swap: a request's chosen swap, or one picked on the find page. */
 export async function applySwap(input: { requestId?: string; rowId?: string; choice?: Any; note?: string }) {
   const s = await requireAdmin();
   let req = input.requestId ? await db.swapRequest.findFirst({ where: { id: input.requestId, programId: s.programId } }) : null;
@@ -98,7 +98,7 @@ export async function applySwap(input: { requestId?: string; rowId?: string; cho
     await makeSwap(scheduleId, chosen.transfers, { userId: s.userId, note: input.note ?? "" }, async (tx) => {
       let id: string;
       if (req) {
-        // made once only: a second click, or a second chief, finds it no longer waiting and nothing is saved
+        // made once only: a second click, or a second administrator, finds it no longer waiting and nothing is saved
         const done = await tx.swapRequest.updateMany({ where: { id: req.id, status: "REQUESTED" }, data: { status: "APPLIED", chosen: chosen as Any, ...decided } });
         if (done.count !== 1) throw new SwapRefused("this request was already made, declined or withdrawn.");
         id = req.id;

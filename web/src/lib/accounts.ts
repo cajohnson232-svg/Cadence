@@ -129,7 +129,7 @@ export async function readAccessLink(token: string) {
   return link;
 }
 
-export type RedeemResult = { ok: true; user: { id: string; sessionVersion: number }; access: "ADMIN" | "CHIEF" | "RESIDENT" } | { ok: false; error: string; expired?: boolean };
+export type RedeemResult = { ok: true; user: { id: string; sessionVersion: number }; access: "ADMIN" | "RESIDENT" } | { ok: false; error: string; expired?: boolean };
 
 
 /** Use a link: set the password, sign every other device out, and retire the link. */
@@ -163,7 +163,7 @@ export async function changePassword(userId: string, current: string, next: stri
 }
 
 // ───────────────────────────── who has access ─────────────────────────────
-type Level = "ADMIN" | "CHIEF" | "RESIDENT";
+type Level = "ADMIN" | "RESIDENT";
 type Outcome = { ok: true; userId: string } | { ok: false; error: string };
 
 /** Administrators who can actually sign in. The program must always keep at least one. */

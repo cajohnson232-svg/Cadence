@@ -11,7 +11,7 @@ export default async function Access() {
     db.membership.findMany({ where: { programId: s.programId }, include: { user: { include: { accessLinks: { where: { usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" }, take: 1 } } }, participant: true } }),
     db.participant.findMany({ where: { programId: s.programId, archivedAt: null, active: true }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
   ]);
-  const order = { ADMIN: 0, CHIEF: 1, RESIDENT: 2 } as const;
+  const order = { ADMIN: 0, RESIDENT: 1 } as const;
   const people: Person[] = members
     .sort((a, b) => order[a.access] - order[b.access] || a.user.name.localeCompare(b.user.name))
     .map((m) => ({

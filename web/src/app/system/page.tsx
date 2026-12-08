@@ -1,15 +1,33 @@
-// System administration: the groups of a system, who administers the system and each group, and its institutions.
-// For system administrators (their own systems) and Cadence staff (any system).
+// System administration: the groups of a system and who administers them. For system administrators and Cadence staff.
+// A system administrator for every group sees and does everything here; one limited to some groups sees only those
+// groups, and can rename them and choose their group administrators.
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { addGroupAdmin, addSystemAdmin, createGroup, removeSystemAdmin, renameSystem, switchGroup } from "@/app/org-actions";
+import {
+  addGroupAdmin, addSystemAdmin, archiveGroup, createGroup, removeGroupAdmin, removeSystemAdmin, renameGroup, renameSystem, setSystemAdminGroups, switchGroup,
+} from "@/app/org-actions";
 import { ConsoleShell, TimezoneSelect } from "@/components/console-shell";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge, Card, td, th } from "@/components/ui/misc";
 import { TIMEZONES } from "@/lib/domain";
+
+/** Every group, or a chosen few: used when adding a system administrator and when changing one's groups. */
+function GroupScope({ groups, all, chosen, prefix }: { groups: { id: string; name: string }[]; all: boolean; chosen: string[]; prefix: string }) {
+  return (
+    <fieldset className="text-sm">
+      <label className="mr-4"><input type="radio" name="scope" value="all" defaultChecked={all} /> Every group</label>
+      <label><input type="radio" name="scope" value="some" defaultChecked={!all} /> Only these:</label>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 pl-1">
+        {groups.map((g) => (
+          <label key={g.id} className="text-[13px]"><input type="checkbox" name="groups" value={g.id} defaultChecked={chosen.includes(g.id)} aria-label={`${prefix} ${g.name}`} /> {g.name}</label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 export default async function SystemPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -25,91 +43,119 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
     </ConsoleShell>
   );
 
+  const full = acc.companyAdmin || acc.fullSystemAdminOf.includes(id);
   const sys = await db.system.findUniqueOrThrow({
     where: { id },
     include: {
-      programs: { orderBy: { name: "asc" }, include: { memberships: { where: { access: { in: ["ADMIN", "CHIEF"] } }, include: { user: true } }, _count: { select: { participants: true } } } },
-      admins: { include: { user: true }, orderBy: { createdAt: "asc" } },
-      institutions: { where: { archivedAt: null }, orderBy: { name: "asc" } },
+      programs: {
+        where: full ? {} : { id: { in: acc.adminOfGroups } },
+        orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { name: "asc" }],
+        include: { memberships: { where: { access: "ADMIN" }, include: { user: true } }, _count: { select: { participants: true, institutions: true } } },
+      },
+      admins: { include: { user: true, groups: true }, orderBy: { createdAt: "asc" } },
     },
   });
+  const live = sys.programs.filter((p) => !p.archivedAt);
+  const allGroups = await db.program.findMany({ where: { systemId: id, archivedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } });
   return (
     <ConsoleShell acc={acc} title={`System administration · ${sys.name}`} sp={sp}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight" data-testid="system-name">{sys.name}</h1>
-          <p className="mt-1 text-sm text-muted">{sys.programs.length} group{sys.programs.length === 1 ? "" : "s"} · {sys.institutions.length} institution{sys.institutions.length === 1 ? "" : "s"} · system administrators can work in every group here.</p>
+          <p className="mt-1 text-sm text-muted">
+            {live.length} group{live.length === 1 ? "" : "s"}{full ? "" : " that you look after"}. Each group has its own institutions, roles, people, shifts, intervals, time off, swaps and rules.
+          </p>
         </div>
-        <form action={renameSystem.bind(null, sys.id)} className="flex gap-2"><Input name="name" defaultValue={sys.name} className="w-64" aria-label="System name" /><Button variant="outline">Rename</Button></form>
+        {full && <form action={renameSystem.bind(null, sys.id)} className="flex gap-2"><Input name="name" defaultValue={sys.name} className="w-64" aria-label="System name" /><Button variant="outline">Rename system</Button></form>}
       </div>
 
       <h2 className="mt-6 text-base font-semibold">Groups</h2>
-      <Card className="mt-2 overflow-x-auto">
-        <table className="w-full" data-testid="groups">
-          <thead className="border-b border-line bg-surface"><tr><th className={th}>Group</th><th className={th}>Participants</th><th className={th}>Administrators and chiefs</th><th className={th}>Add an administrator or chief</th></tr></thead>
-          <tbody className="divide-y divide-line">
-            {sys.programs.map((p) => (
-              <tr key={p.id}>
-                <td className={td}>
-                  <form action={switchGroup.bind(null, p.id)}><button className="font-medium text-brand hover:underline">{p.name}</button></form>
-                  <div className="text-xs text-muted">{p.shortCode} · {p.timezone.replace("America/", "").replace(/_/g, " ")}</div>
-                  {p.archivedAt && <Badge>Archived</Badge>}
-                </td>
-                <td className={td}>{p._count.participants}</td>
-                <td className={td}>{p.memberships.length
-                  ? <ul>{p.memberships.map((m) => <li key={m.id}>{m.user.name} <span className="text-xs text-muted">· {m.access === "ADMIN" ? "administrator" : "chief"}</span></li>)}</ul>
-                  : <span className="text-muted">None yet</span>}</td>
-                <td className={td}>
-                  <form action={addGroupAdmin.bind(null, p.id)} className="flex flex-wrap items-center gap-2">
-                    <Input name="name" placeholder="Name" required className="w-32" aria-label={`Name, for ${p.name}`} />
-                    <Input name="email" type="email" placeholder="Email" required className="w-44" aria-label={`Email, for ${p.name}`} />
-                    <select name="access" className="h-9 rounded-md border border-line bg-white px-2 text-sm" aria-label="Access"><option value="ADMIN">Administrator</option><option value="CHIEF">Chief</option></select>
-                    <Button size="sm" variant="outline">Add</Button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+      <div className="mt-2 space-y-3" data-testid="groups">
+        {sys.programs.map((p) => (
+          <Card key={p.id} className={`p-4 ${p.archivedAt ? "opacity-70" : ""}`} data-testid={`group-${p.shortCode}`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                {p.archivedAt
+                  ? <span className="font-medium">{p.name}</span>
+                  : <form action={switchGroup.bind(null, p.id)}><button className="font-medium text-brand hover:underline">{p.name}</button></form>}
+                <div className="text-xs text-muted">{p.shortCode} · {p.timezone.replace("America/", "").replace(/_/g, " ")} · {p._count.participants} participants · {p._count.institutions} institutions</div>
+                {p.archivedAt && <Badge>Archived</Badge>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!p.archivedAt && <form action={renameGroup.bind(null, p.id)} className="flex gap-2"><Input name="name" defaultValue={p.name} className="w-52" aria-label={`New name for ${p.name}`} /><Button size="sm" variant="outline">Rename</Button></form>}
+                {full && <form action={archiveGroup.bind(null, p.id, !p.archivedAt)}><Button size="sm" variant="outline">{p.archivedAt ? "Restore" : "Archive"}</Button></form>}
+              </div>
+            </div>
+            {!p.archivedAt && <div className="mt-3 border-t border-line pt-3">
+              <div className="text-[13px] font-medium">Group administrators</div>
+              <ul className="mt-1 text-sm">
+                {p.memberships.map((m) => (
+                  <li key={m.id} className="flex items-center justify-between gap-3 py-0.5">
+                    <span>{m.user.name} <span className="text-xs text-muted">· {m.user.email}</span></span>
+                    <form action={removeGroupAdmin.bind(null, p.id, m.userId)}><button className="text-xs text-red-700 hover:underline" aria-label={`Remove ${m.user.name} as administrator of ${p.name}`}>Remove</button></form>
+                  </li>
+                ))}
+                {!p.memberships.length && <li className="text-muted">None yet.</li>}
+              </ul>
+              <form action={addGroupAdmin.bind(null, p.id)} className="mt-2 flex flex-wrap items-center gap-2">
+                <Input name="name" placeholder="Name" required className="w-40" aria-label={`Name, for ${p.name}`} />
+                <Input name="email" type="email" placeholder="Email" required className="w-56" aria-label={`Email, for ${p.name}`} />
+                <Button size="sm" variant="outline">Add group administrator</Button>
+              </form>
+            </div>}
+          </Card>
+        ))}
+      </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
+      {full && <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-base font-semibold">Add a group</h2>
-          <p className="mt-1 text-sm text-muted">A group makes its own schedules: its own people, roles, shifts and rules. It works at this system&apos;s institutions. It starts with the standard rules, shift categories and PGY roles.</p>
+          <p className="mt-1 text-sm text-muted">A group makes its own schedules, with everything of its own. Start it with the standard setup (PGY roles, Day / Evening / Night, the standard rules), or with a copy of another group&apos;s institutions, roles, shift categories and shifts (no people, intervals or schedules).</p>
           <form action={createGroup.bind(null, sys.id)} className="mt-4 space-y-3">
             <div><Label htmlFor="gName">Name</Label><Input id="gName" name="name" required placeholder="Pediatric EM" /></div>
             <div><Label htmlFor="gTz">Time zone</Label><TimezoneSelect zones={TIMEZONES} /></div>
+            <div><Label htmlFor="copyFrom">Start with</Label>
+              <select id="copyFrom" name="copyFrom" defaultValue="" className="h-9 w-full rounded-md border border-line bg-white px-2 text-sm">
+                <option value="">The standard setup</option>
+                {allGroups.map((g) => <option key={g.id} value={g.id}>A copy of {g.name}&apos;s setup</option>)}
+              </select>
+            </div>
             <Button>Add group</Button>
           </form>
         </Card>
 
         <Card className="p-5">
           <h2 className="text-base font-semibold">System administrators</h2>
-          <p className="mt-1 text-sm text-muted">They can work in every group of {sys.name}, add groups, and decide who administers them.</p>
+          <p className="mt-1 text-sm text-muted">They can do everything a group administrator can in the groups they look after. Those who look after every group also add and archive groups and choose the system&apos;s administrators.</p>
           <ul className="mt-3 divide-y divide-line text-sm" data-testid="system-admins">
             {sys.admins.map((a) => (
-              <li key={a.id} className="flex items-center justify-between py-2">
-                <span>{a.user.name} <span className="text-muted">· {a.user.email}</span>{a.userId === acc.userId && <span className="text-muted"> (you)</span>}</span>
-                <form action={removeSystemAdmin.bind(null, sys.id, a.userId)}><button className="text-xs text-red-700 hover:underline">Remove</button></form>
+              <li key={a.id} className="py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span>{a.user.name} <span className="text-muted">· {a.user.email}</span>{a.userId === acc.userId && <span className="text-muted"> (you)</span>}
+                    <span className="block text-xs text-muted">{a.allGroups ? "Every group" : `Only: ${allGroups.filter((g) => a.groups.some((x) => x.programId === g.id)).map((g) => g.name).join(", ") || "no groups"}`}</span></span>
+                  <form action={removeSystemAdmin.bind(null, sys.id, a.userId)}><button className="text-xs text-red-700 hover:underline" aria-label={`Remove ${a.user.name} as system administrator`}>Remove</button></form>
+                </div>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-xs text-brand">Change groups</summary>
+                  <form action={setSystemAdminGroups.bind(null, sys.id, a.id)} className="mt-2 space-y-2">
+                    <GroupScope groups={allGroups} all={a.allGroups} chosen={a.groups.map((g) => g.programId)} prefix={`${a.user.name} looks after`} />
+                    <Button size="sm" variant="outline">Save groups</Button>
+                  </form>
+                </details>
               </li>
             ))}
             {!sys.admins.length && <li className="py-2 text-muted">None yet.</li>}
           </ul>
-          <form action={addSystemAdmin.bind(null, sys.id)} className="mt-3 grid grid-cols-[1fr_1fr_auto] items-end gap-2">
-            <div><Label htmlFor="saName">Name</Label><Input id="saName" name="name" required /></div>
-            <div><Label htmlFor="saEmail">Email</Label><Input id="saEmail" name="email" type="email" required /></div>
-            <Button variant="outline">Add</Button>
+          <form action={addSystemAdmin.bind(null, sys.id)} className="mt-4 space-y-3 border-t border-line pt-4">
+            <div className="grid grid-cols-2 gap-2">
+              <div><Label htmlFor="saName">Name</Label><Input id="saName" name="name" required /></div>
+              <div><Label htmlFor="saEmail">Email</Label><Input id="saEmail" name="email" type="email" required /></div>
+            </div>
+            <GroupScope groups={allGroups} all chosen={[]} prefix="New system administrator looks after" />
+            <Button variant="outline">Add system administrator</Button>
           </form>
         </Card>
-      </div>
-
-      <h2 className="mt-8 text-base font-semibold">Institutions</h2>
-      <p className="mt-1 text-sm text-muted">Shared by every group in {sys.name}. Add or change them from Institutions inside any of its groups.</p>
-      <ul className="mt-2 flex flex-wrap gap-2 text-sm">
-        {sys.institutions.map((i) => <li key={i.id}><Badge>{i.shortCode} · {i.name}</Badge></li>)}
-        {!sys.institutions.length && <li className="text-muted">None yet.</li>}
-      </ul>
+      </div>}
     </ConsoleShell>
   );
 }

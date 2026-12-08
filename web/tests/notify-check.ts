@@ -38,7 +38,7 @@ async function main() {
   ok((await sendPending()) === 0, "sending again sends nothing twice");
 
   const fresh = await db.user.create({ data: { email: "newbie@example.org", name: "New Person" } });
-  await db.membership.create({ data: { programId: "prog_demo", userId: fresh.id, access: "CHIEF" } });
+  await db.membership.create({ data: { programId: "prog_demo", userId: fresh.id, access: "ADMIN" } });
   const w = await welcomeNewAccount(fresh.id, { groupName: "Demo EM Residency", byName: "Pat Coordinator" });
   const welcome = readFileSync(LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)).pop();
   const temp = /Temporary password: (\S+)/.exec(welcome.text)?.[1] ?? "";

@@ -19,7 +19,7 @@ export default async function Account({ searchParams }: { searchParams: Promise<
   const user = await db.user.findUniqueOrThrow({ where: { id: acc.userId } });
   const tz = s ? (await db.program.findUniqueOrThrow({ where: { id: s.programId } })).timezone : "America/Chicago";
   const level = !s ? (acc.companyAdmin ? "Company administrator" : "System administrator")
-    : s.support ? "Cadence support" : s.systemAdmin ? "System administrator" : s.access === "ADMIN" ? "Administrator" : s.access === "CHIEF" ? "Chief" : "Resident";
+    : s.support ? "Cadence support" : s.systemAdmin ? "System administrator" : s.access === "ADMIN" ? "Group administrator" : "Resident";
   const home = !s ? (acc.companyAdmin ? "/company" : "/system") : s.access === "RESIDENT" ? "/me" : "/intervals";
   const first = user.mustChangePassword;
   return (

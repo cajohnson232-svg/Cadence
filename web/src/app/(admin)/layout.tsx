@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireAdmin();
   const swaps = await db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED" } });
-  const role = s.support ? "Cadence support" : s.systemAdmin ? "System administrator" : s.access === "ADMIN" ? "Administrator" : "Chief";
+  const role = s.support ? "Cadence support" : s.systemAdmin ? "System administrator" : "Group administrator";
   return (
     <div className="flex min-h-screen flex-col">
       <SupportBar s={s} />

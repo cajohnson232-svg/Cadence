@@ -55,7 +55,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   const aboutMe = swaps.filter((x) => x.participantId !== me.id && involves(x.chosen));
   const pnames = new Map((await db.participant.findMany({ where: { programId: me.programId } })).map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
   const swapTone: Record<string, Tone> = { REQUESTED: "amber", APPLIED: "green", DECLINED: "red", CANCELLED: "gray" };
-  const swapWord: Record<string, string> = { REQUESTED: "Waiting for the chiefs", APPLIED: "Made", DECLINED: "Declined", CANCELLED: "Withdrawn" };
+  const swapWord: Record<string, string> = { REQUESTED: "Waiting for your administrators", APPLIED: "Made", DECLINED: "Declined", CANCELLED: "Withdrawn" };
   const mineIv = intervals.filter((i) => assignments.some((a) => overlaps(a.startDate, a.endDate, i.startDate, i.endDate)));
   const open = mineIv.filter((i) => i.requestsOpen && i.status === "DRAFT" && (!i.requestDeadline || new Date() <= i.requestDeadline));
   const sessions = mineIv.length ? (await academicSessions(me.programId, mineIv[0].startDate, mineIv[mineIv.length - 1].endDate)).filter((x) => attends(x, me) && x.date >= today).slice(0, 8) : [];
@@ -66,7 +66,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   return shell(
     <>
       <h1 className="text-xl font-semibold tracking-tight">{me.firstName} {me.lastName} <span className="text-base font-normal text-muted">· {me.role.name}</span></h1>
-      <p className="mt-1 text-sm text-muted">What your schedule is built from. You can submit requests off here; everything else is set by your chiefs and coordinator.</p>
+      <p className="mt-1 text-sm text-muted">What your schedule is built from. You can submit requests off here; everything else is set by your group administrators.</p>
 
       <section className="mt-6">
         <h2 className="text-base font-semibold">Requests off</h2>
@@ -110,7 +110,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
               <div className="min-w-48 flex-1"><Label htmlFor="reason">Reason (optional)</Label><Input id="reason" name="reason" /></div>
               <Button>Submit request</Button>
             </form>
-            <p className="mt-2 text-xs text-muted">Each day you ask for counts against the allowance. {me.program.requestsRequireApproval ? "Requests count once a chief or coordinator approves them." : "Requests count as soon as you submit them."}</p>
+            <p className="mt-2 text-xs text-muted">Each day you ask for counts against the allowance. {me.program.requestsRequireApproval ? "Requests count once an administrator approves them." : "Requests count as soon as you submit them."}</p>
           </Card>
         )}
       </section>
@@ -166,7 +166,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
                 <div className="font-medium">Swaps that involve you</div>
                 <ul className="mt-1 list-disc pl-5 text-sm">
                   {aboutMe.map((x) => (
-                    <li key={x.id}>{x.status === "APPLIED" ? "Made" : "Proposed, waiting for the chiefs"}: {((x.chosen as { transfers?: WordTransfer[] })?.transfers ?? []).map((t) => transferText(t, pnames, me.id)).join("; ")}.</li>
+                    <li key={x.id}>{x.status === "APPLIED" ? "Made" : "Proposed, waiting for your administrators"}: {((x.chosen as { transfers?: WordTransfer[] })?.transfers ?? []).map((t) => transferText(t, pnames, me.id)).join("; ")}.</li>
                   ))}
                 </ul>
               </Notice>
@@ -181,8 +181,8 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
                     return (
                       <li key={x.id} data-testid="my-swap">
                         <Badge tone={swapTone[x.status]}>{swapWord[x.status]}</Badge> {tg.name}{tg.kind === "backup" ? " (backup)" : ""} on {tg.label}:{" "}
-                        {c ? `${KIND_TEXT[c.kind] ?? c.kind}: ${c.transfers.map((t) => transferText(t, pnames, me.id)).join("; ")}` : "asked the chiefs to find cover"}
-                        {x.decisionNote && <span className="text-muted"> ({x.decidedBy?.name ?? "chief"}: {x.decisionNote})</span>}
+                        {c ? `${KIND_TEXT[c.kind] ?? c.kind}: ${c.transfers.map((t) => transferText(t, pnames, me.id)).join("; ")}` : "asked your administrators to find cover"}
+                        {x.decisionNote && <span className="text-muted"> ({x.decidedBy?.name ?? "administrator"}: {x.decisionNote})</span>}
                         {x.status === "REQUESTED" && <> <SwapRequestActions id={x.id} canMake={false} mode="mine" /></>}
                       </li>
                     );

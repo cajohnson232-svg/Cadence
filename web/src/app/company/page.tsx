@@ -23,9 +23,8 @@ export default async function Company({ searchParams }: { searchParams: Promise<
       where: q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { programs: { some: { name: { contains: q, mode: "insensitive" } } } }] } : {},
       orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { name: "asc" }],
       include: {
-        programs: { orderBy: { name: "asc" }, include: { _count: { select: { memberships: true, participants: true } } } },
+        programs: { orderBy: { name: "asc" }, include: { _count: { select: { memberships: true, participants: true, institutions: true } } } },
         admins: { include: { user: true } },
-        _count: { select: { institutions: true } },
       },
     }),
     db.user.findMany({ where: { companyAdmin: true }, orderBy: { name: "asc" } }),
@@ -61,7 +60,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
                     ))}
                   </ul>
                 </td>
-                <td className={td}>{sys._count.institutions}</td>
+                <td className={td}>{sys.programs.reduce((n, p) => n + p._count.institutions, 0)}</td>
                 <td className={td}>{sys.admins.length ? sys.admins.map((a) => a.user.name).join(", ") : <span className="text-muted">None</span>}</td>
                 <td className={td}><Link href={`/system?id=${sys.id}`} className="text-brand hover:underline">Manage</Link></td>
               </tr>

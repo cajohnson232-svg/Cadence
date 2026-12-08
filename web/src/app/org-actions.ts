@@ -10,7 +10,7 @@ import {
   chooseGroup, clearReveal, getSession, groupsFor, requireAccount, requireCompanyAdmin, requireSystemAdmin, revealOnce, setEdit, withMessage,
 } from "@/lib/auth";
 import { cleanEmail, grantAccess, looksLikeEmail } from "@/lib/accounts";
-import { addProgramDefaults, shortCode } from "@/lib/program-setup";
+import { addProgramDefaults, copyGroupSetup, shortCode } from "@/lib/program-setup";
 import { welcomeNewAccount, welcomeWords, type Welcome } from "@/lib/onboarding";
 import { notify, sendSoon } from "@/lib/notify";
 import { TIMEZONES } from "@/lib/domain";
@@ -142,21 +142,56 @@ export async function removeCompanyAdmin(userId: string) {
 }
 
 // ───────────────────────────── system console (system administrators, and Cadence staff) ─────────────────────────────
+// A system administrator for every group may do all of this. One limited to some groups may look after those groups
+// (rename them, add and remove their administrators) but not add groups, archive them or change the system's administrators.
 
+async function groupOf(programId: string) {
+  const p = await db.program.findFirst({ where: { id: programId }, include: { system: true } });
+  if (!p) return back("error", "That group does not exist.");
+  return p;
+}
+
+/** A new group: the standard setup, or a copy of another group's institutions, roles, shift categories and shifts. */
 export async function createGroup(systemId: string, fd: FormData) {
   const acc = await requireSystemAdmin(systemId);
-  const name = text(fd, "name"), tz = text(fd, "timezone") || "America/Chicago";
+  const name = text(fd, "name"), tz = text(fd, "timezone") || "America/Chicago", from = text(fd, "copyFrom");
   if (!name) await back("error", "Enter the group's name.");
   if (!TIMEZONES.includes(tz)) await back("error", "Choose a time zone from the list.");
   const sys = await db.system.findFirst({ where: { id: systemId, archivedAt: null } });
   if (!sys) return back("error", "That system does not exist.");
-  await db.$transaction(async (tx) => {
+  if (from && !(await db.program.findFirst({ where: { id: from, systemId } }))) await back("error", "Copy from a group of this system.");
+  const copied = await db.$transaction(async (tx) => {
     const p = await tx.program.create({ data: { systemId, name, shortCode: await shortCode(tx, name), timezone: tz } });
-    await addProgramDefaults(tx, p.id);
-    await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "Program", entityId: p.id, action: "create", changes: { name, systemId } } });
-  });
+    const c = from ? await copyGroupSetup(tx, from, p.id) : (await addProgramDefaults(tx, p.id), null);
+    await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "Program", entityId: p.id, action: "create", changes: { name, systemId, copiedFrom: from || null } } });
+    return c;
+  }, { timeout: 60_000 });
   revalidatePath("/", "layout");
-  await back("notice", `${name} added to ${sys.name}. Add its administrator below, or open it to set it up yourself.`);
+  await back("notice", copied
+    ? `${name} added to ${sys.name}, with a copy of ${copied.institutions} institution(s), ${copied.roles} role(s), ${copied.categories} shift categor${copied.categories === 1 ? "y" : "ies"} and ${copied.shifts} shift(s). Add its administrator below.`
+    : `${name} added to ${sys.name}. Add its administrator below, or open it to set it up yourself.`);
+}
+
+export async function renameGroup(programId: string, fd: FormData) {
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId, programId);
+  const name = text(fd, "name");
+  if (!name) await back("error", "Enter a name.");
+  await db.program.update({ where: { id: programId }, data: { name } });
+  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: "rename", changes: { from: p.name, to: name } } });
+  revalidatePath("/", "layout");
+  await back("notice", `Renamed to ${name}.`);
+}
+
+/** Archive a group (nobody can open it or sign in to it; nothing is deleted), or restore it. */
+export async function archiveGroup(programId: string, archive: boolean) {
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId);
+  if (archive && (await db.program.count({ where: { systemId: p.systemId, archivedAt: null } })) <= 1) await back("error", "A system keeps at least one group. Add another before archiving this one.");
+  await db.program.update({ where: { id: programId }, data: { archivedAt: archive ? new Date() : null } });
+  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: archive ? "archive" : "restore" } });
+  revalidatePath("/", "layout");
+  await back("notice", archive ? `${p.name} is archived: nobody can open it until it is restored. Nothing in it was deleted.` : `${p.name} is restored.`);
 }
 
 export async function renameSystem(systemId: string, fd: FormData) {
@@ -168,38 +203,86 @@ export async function renameSystem(systemId: string, fd: FormData) {
   await back("notice", "Renamed.");
 }
 
+/** The groups chosen on a form: "all", or the ticked groups of this system. */
+async function chosenGroups(systemId: string, fd: FormData): Promise<{ all: true } | { all: false; ids: string[] }> {
+  if (text(fd, "scope") !== "some") return { all: true };
+  const ids = fd.getAll("groups").map(String);
+  const ok = await db.program.findMany({ where: { id: { in: ids }, systemId }, select: { id: true } });
+  if (!ok.length) return back("error", "Tick at least one group, or choose every group.");
+  return { all: false, ids: ok.map((g) => g.id) };
+}
+
+/** Would this leave the system with no administrator for every group? (Cadence staff may still do it.) */
+async function lastFullAdmin(systemId: string, userId: string) {
+  return (await db.systemAdmin.count({ where: { systemId, allGroups: true, userId: { not: userId } } })) === 0;
+}
+
 export async function addSystemAdmin(systemId: string, fd: FormData) {
   const acc = await requireSystemAdmin(systemId);
   const sys = await db.system.findUniqueOrThrow({ where: { id: systemId } });
+  const scope = await chosenGroups(systemId, fd);
   const who = await personFor(text(fd, "name"), text(fd, "email"));
   if (!who.ok) return back("error", who.error);
-  await db.systemAdmin.upsert({ where: { systemId_userId: { systemId, userId: who.userId } }, create: { systemId, userId: who.userId }, update: {} });
-  const w = await tell(who.userId, who.fresh, { title: `You administer ${sys.name} in Cadence`, body: `${acc.userName} made you an administrator of ${sys.name}: every group in it, its institutions and its administrators.`, groupName: sys.name, byName: acc.userName, link: "/system" });
+  const sa = await db.systemAdmin.upsert({ where: { systemId_userId: { systemId, userId: who.userId } }, create: { systemId, userId: who.userId, allGroups: scope.all }, update: { allGroups: scope.all } });
+  await db.systemAdminGroup.deleteMany({ where: { systemAdminId: sa.id } });
+  if (!scope.all) await db.systemAdminGroup.createMany({ data: scope.ids.map((programId) => ({ systemAdminId: sa.id, programId })) });
+  const w = await tell(who.userId, who.fresh, { title: `You administer ${sys.name} in Cadence`,
+    body: `${acc.userName} made you a system administrator of ${sys.name}${scope.all ? ": every group in it, and who administers them" : ", for some of its groups"}.`, groupName: sys.name, byName: acc.userName, link: "/system" });
   await finish(w, "System administrator added.", sys.name);
+}
+
+/** Change which groups a system administrator looks after. */
+export async function setSystemAdminGroups(systemId: string, systemAdminId: string, fd: FormData) {
+  const acc = await requireSystemAdmin(systemId);
+  const sa = await db.systemAdmin.findFirst({ where: { id: systemAdminId, systemId }, include: { user: true } });
+  if (!sa) return back("error", "That person is not a system administrator here.");
+  const scope = await chosenGroups(systemId, fd);
+  if (!scope.all && sa.allGroups && !acc.companyAdmin && (await lastFullAdmin(systemId, sa.userId))) await back("error", "The system needs at least one administrator for every group. Add another before limiting this one.");
+  await db.$transaction([
+    db.systemAdmin.update({ where: { id: sa.id }, data: { allGroups: scope.all } }),
+    db.systemAdminGroup.deleteMany({ where: { systemAdminId: sa.id } }),
+    ...(scope.all ? [] : [db.systemAdminGroup.createMany({ data: scope.ids.map((programId) => ({ systemAdminId: sa.id, programId })) })]),
+  ]);
+  revalidatePath("/", "layout");
+  await back("notice", `${sa.user.name} now looks after ${scope.all ? "every group" : `${scope.ids.length} group(s)`}.`);
 }
 
 export async function removeSystemAdmin(systemId: string, userId: string) {
   const acc = await requireSystemAdmin(systemId);
-  const left = await db.systemAdmin.count({ where: { systemId, userId: { not: userId } } });
-  if (!left && !acc.companyAdmin) await back("error", "A system keeps at least one administrator. Add another first.");
-  await db.systemAdmin.deleteMany({ where: { systemId, userId } });
+  const sa = await db.systemAdmin.findFirst({ where: { systemId, userId } });
+  if (!sa) return back("error", "That person is not a system administrator here.");
+  if (sa.allGroups && !acc.companyAdmin && (await lastFullAdmin(systemId, userId))) await back("error", "A system keeps at least one administrator for every group. Add another first.");
+  await db.systemAdmin.delete({ where: { id: sa.id } });
   revalidatePath("/", "layout");
   await back("notice", "No longer a system administrator.");
 }
 
-/** A group administrator (or chief) for one group of the system. */
+/** A group administrator for one group of the system. */
 export async function addGroupAdmin(programId: string, fd: FormData) {
-  const p = await db.program.findFirst({ where: { id: programId, archivedAt: null }, include: { system: true } });
-  if (!p) return back("error", "That group does not exist.");
-  const acc = await requireSystemAdmin(p.systemId);
-  const access = text(fd, "access") === "CHIEF" ? "CHIEF" : "ADMIN";
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId, programId);
   const who = await personFor(text(fd, "name"), text(fd, "email"));
   if (!who.ok) return back("error", who.error);
   const user = await db.user.findUniqueOrThrow({ where: { id: who.userId } });
-  const g = await grantAccess(programId, { name: user.name, email: user.email, access });
+  const g = await grantAccess(programId, { name: user.name, email: user.email, access: "ADMIN" });
   if (!g.ok) return back("error", g.error);
-  await db.membership.update({ where: { programId_userId: { programId, userId: who.userId } }, data: { access } });
-  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "User", entityId: who.userId, action: "grant-access", changes: { access, by: "system" } } });
-  const w = await tell(who.userId, who.fresh, { programId, title: `You now have access to ${p.name}`, body: `${acc.userName} made you ${access === "ADMIN" ? "an administrator" : "a chief"} of ${p.name} (${p.system.name}).`, groupName: p.name, byName: acc.userName, link: "/intervals" });
-  await finish(w, `${access === "ADMIN" ? "Administrator" : "Chief"} added to ${p.name}.`, p.name);
+  await db.membership.update({ where: { programId_userId: { programId, userId: who.userId } }, data: { access: "ADMIN" } });
+  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "User", entityId: who.userId, action: "grant-access", changes: { access: "ADMIN", by: "system" } } });
+  const w = await tell(who.userId, who.fresh, { programId, title: `You now have access to ${p.name}`, body: `${acc.userName} made you a group administrator of ${p.name} (${p.system.name}).`, groupName: p.name, byName: acc.userName, link: "/intervals" });
+  await finish(w, `Group administrator added to ${p.name}.`, p.name);
+}
+
+/** Take away someone's group administrator access. A participant stays a resident (their own page); anyone else loses
+ *  access to the group. */
+export async function removeGroupAdmin(programId: string, userId: string) {
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId, programId);
+  const m = await db.membership.findUnique({ where: { programId_userId: { programId, userId } }, include: { user: true } });
+  if (!m || m.access !== "ADMIN") return back("error", "That person is not an administrator of this group.");
+  if (m.participantId) await db.membership.update({ where: { id: m.id }, data: { access: "RESIDENT" } });
+  else await db.membership.delete({ where: { id: m.id } });
+  await db.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });          // signed out at once
+  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "User", entityId: userId, action: "remove-admin", changes: { keptAsResident: !!m.participantId } } });
+  revalidatePath("/", "layout");
+  await back("notice", `${m.user.name} is no longer an administrator of ${p.name}${m.participantId ? "; they keep their own resident page" : ""}.`);
 }

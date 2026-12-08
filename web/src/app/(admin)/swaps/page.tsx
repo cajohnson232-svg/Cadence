@@ -1,4 +1,4 @@
-// Swaps on published schedules: requests waiting for a chief, finding a swap for anyone, and what was decided.
+// Swaps on published schedules: requests waiting for an administrator, finding a swap for anyone, and what was decided.
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -62,7 +62,7 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
                   <ul className="mt-1 list-disc pl-5">{words(c)}</ul>
                 </div>
               ) : <p className="mt-2 text-sm text-muted">No swap chosen: they ask you to find cover.</p>}
-              <SwapRequestActions id={r.id} canMake={!!c} mode="chief" findHref={rows[i] ? `/swaps/find/${rows[i]}` : undefined} />
+              <SwapRequestActions id={r.id} canMake={!!c} mode="admin" findHref={rows[i] ? `/swaps/find/${rows[i]}` : undefined} />
             </Card>
           );
         })}

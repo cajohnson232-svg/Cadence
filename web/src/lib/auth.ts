@@ -23,7 +23,7 @@ function secret(): string {
 const sign = (v: string) => createHmac("sha256", secret()).update(v).digest("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export type Access = "ADMIN" | "CHIEF" | "RESIDENT";
+export type Access = "ADMIN" | "RESIDENT";
 
 /** The signed-in person, before any group is chosen. */
 export type Account = {
@@ -31,7 +31,9 @@ export type Account = {
   userName: string;
   email: string;
   companyAdmin: boolean;                  // Cadence staff
-  systemAdminOf: string[];                // ids of the systems this person administers
+  systemAdminOf: string[];                // ids of the systems this person administers (all groups or some)
+  fullSystemAdminOf: string[];            // ... of those, the ones where they look after every group
+  adminOfGroups: string[];                // for a system administrator limited to some groups: those groups' ids
   mustChangePassword: boolean;            // signed in with a temporary password
 };
 
@@ -73,10 +75,12 @@ function cookieUserId(raw: string | undefined): { userId: string; version: strin
 export const getAccount = cache(async (): Promise<Account | null> => {
   const c = cookieUserId((await cookies()).get(COOKIE)?.value);
   if (!c) return null;
-  const u = await db.user.findUnique({ where: { id: c.userId }, include: { systemAdmin: { where: { system: { archivedAt: null } } } } });
+  const u = await db.user.findUnique({ where: { id: c.userId }, include: { systemAdmin: { where: { system: { archivedAt: null } }, include: { groups: true } } } });
   if (!u || u.disabledAt || !u.passwordHash || String(u.sessionVersion) !== c.version) return null;
   if (u.mustChangePassword && u.tempPasswordExpiresAt && u.tempPasswordExpiresAt < new Date()) return null;
   return { userId: u.id, userName: u.name, email: u.email, companyAdmin: u.companyAdmin, systemAdminOf: u.systemAdmin.map((a) => a.systemId),
+    fullSystemAdminOf: u.systemAdmin.filter((a) => a.allGroups).map((a) => a.systemId),
+    adminOfGroups: u.systemAdmin.filter((a) => !a.allGroups).flatMap((a) => a.groups.map((g) => g.programId)),
     mustChangePassword: u.mustChangePassword };
 });
 
@@ -86,11 +90,11 @@ export async function groupsFor(acc: Account): Promise<GroupChoice[]> {
   const [mine, viaSystem] = await Promise.all([
     db.membership.findMany({ where: { userId: acc.userId, program: { archivedAt: null, system: { archivedAt: null } } }, include: { program: { include: { system: true } } }, orderBy: { id: "asc" } }),
     acc.systemAdminOf.length
-      ? db.program.findMany({ where: { systemId: { in: acc.systemAdminOf }, archivedAt: null }, include: { system: true }, orderBy: [{ systemId: "asc" }, { name: "asc" }] })
+      ? db.program.findMany({ where: { archivedAt: null, OR: [{ systemId: { in: acc.fullSystemAdminOf } }, { id: { in: acc.adminOfGroups } }] }, include: { system: true }, orderBy: [{ systemId: "asc" }, { name: "asc" }] })
       : Promise.resolve([]),
   ]);
   const out: GroupChoice[] = mine.map((m) => ({ programId: m.programId, programName: m.program.name, systemId: m.program.systemId, systemName: m.program.system.name,
-    access: (acc.systemAdminOf.includes(m.program.systemId) ? "ADMIN" : m.access) as Access, via: "member" as const }));
+    access: (looksAfter(acc, m.program.systemId, m.programId) ? "ADMIN" : m.access) as Access, via: "member" as const }));
   for (const p of viaSystem) if (!out.some((o) => o.programId === p.id))
     out.push({ programId: p.id, programName: p.name, systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "system" });
   return out;
@@ -124,7 +128,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
   const m = pick.via === "member" ? await db.membership.findUnique({ where: { programId_userId: { programId: pick.programId, userId: acc.userId } } }) : null;
   return {
     ...acc, programId: pick.programId, programName: pick.programName, systemId: pick.systemId, systemName: pick.systemName,
-    access: pick.access, participantId: m?.participantId ?? null, systemAdmin: acc.systemAdminOf.includes(pick.systemId),
+    access: pick.access, participantId: m?.participantId ?? null, systemAdmin: looksAfter(acc, pick.systemId, pick.programId),
     support: pick.via === "support" ? { edit: editIsOn(jar.get(EDIT_COOKIE)?.value, acc.userId, pick.programId) } : null,
   };
 });
@@ -179,17 +183,18 @@ export async function requireSession(opts: Opts = {}): Promise<Session> {
   return s;
 }
 
-/** Admins and chiefs edit everything about the schedule; residents are sent to their own page. */
+/** Group administrators (and system administrators, and Cadence support) edit everything in the group; residents are
+ *  sent to their own page. */
 export async function requireAdmin(opts: Opts = {}): Promise<Session> {
   const s = await requireSession(opts);
   if (s.access === "RESIDENT") redirect("/me");
   return s;
 }
 
-/** Only administrators decide who can sign in and what they may do. Chiefs and residents are sent home. */
+/** Who may decide who can sign in: the same people as requireAdmin (there is one administrator level in a group). */
 export async function requireOwner(opts: Opts = {}): Promise<Session> {
   const s = await requireSession(opts);
-  if (s.access !== "ADMIN") redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
+  if (s.access !== "ADMIN") redirect("/me");
   return s;
 }
 
@@ -208,11 +213,18 @@ export async function requireCompanyAdmin(): Promise<Account> {
   return acc;
 }
 
-/** An administrator of this system, or Cadence staff. */
-export async function requireSystemAdmin(systemId: string): Promise<Account> {
+/** Whether a system administrator looks after this group (every group of the system, or this one of theirs). */
+export function looksAfter(acc: Account, systemId: string, programId: string): boolean {
+  return acc.fullSystemAdminOf.includes(systemId) || acc.adminOfGroups.includes(programId);
+}
+
+/** Cadence staff, or an administrator of this system. With `group`, one who looks after that group is enough; without it,
+ *  the person must look after every group (adding groups, deciding the system's administrators). */
+export async function requireSystemAdmin(systemId: string, group?: string): Promise<Account> {
   const acc = await requireAccount();
-  if (!acc.companyAdmin && !acc.systemAdminOf.includes(systemId)) redirect("/");
-  return acc;
+  if (acc.companyAdmin || acc.fullSystemAdminOf.includes(systemId)) return acc;
+  if (group && acc.adminOfGroups.includes(group)) return acc;
+  redirect("/system?error=" + encodeURIComponent("Only a system administrator for every group, or Cadence, can do that."));
 }
 
 /** Work in another group from now on (checked again on every request). */

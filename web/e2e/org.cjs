@@ -94,20 +94,29 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok(true, "after choosing a password they are in their group as an administrator");
   ok((await one(`SELECT "mustChangePassword" m FROM "User" WHERE email = 'sam.sys@example.org'`)).m === false, "the temporary password is retired");
 
-  // a second group, its own administrator, and institutions shared by the system
+  // a second group and its administrator; each group has its own institutions
+  const card = (name) => p.getByTestId("groups").locator('[data-testid^="group-"]', { hasText: name });
+  const post = async (button) => { await Promise.all([p.waitForResponse((r) => r.request().method() === "POST"), button.click()]); await p.waitForLoadState("networkidle"); await p.waitForTimeout(300); };
+  const login = async (email, password) => {
+    await p.context().clearCookies(); await p.goto(BASE + "/login");
+    await p.getByLabel("Email").fill(email); await p.getByLabel("Password").fill(password);
+    await p.getByRole("button", { name: "Sign in" }).click(); await p.waitForLoadState("networkidle");
+  };
   await p.goto(BASE + "/system");
   ok((await p.getByTestId("system-name").innerText()) === "St. Luke's EM", "the system administrator sees their system");
+  ok(!(await p.getByRole("option", { name: /Chief/ }).count()), "there is no chief access level to choose");
   await p.locator("#gName").fill("St. Luke's Peds");
-  await p.getByRole("button", { name: "Add group" }).click();
+  await p.getByRole("button", { name: "Add group", exact: true }).click();
   await p.waitForURL("**/system*notice=*");
-  ok((await p.getByTestId("groups").innerText()).includes("St. Luke's Peds"), "a new group is added to the system");
+  ok((await card("St. Luke's Peds").count()) === 1, "a new group is added to the system");
   const peds = await one(`SELECT id FROM "Program" WHERE name = $1`, ["St. Luke's Peds"]);
   await p.getByLabel("Name, for St. Luke's Peds").fill("Gina Group");
   await p.getByLabel("Email, for St. Luke's Peds").fill("gina@example.org");
-  await p.getByTestId("groups").locator("tr", { hasText: "St. Luke's Peds" }).getByRole("button", { name: "Add" }).click();
+  await card("St. Luke's Peds").getByRole("button", { name: "Add group administrator" }).click();
   await p.getByTestId("reveal").waitFor();
   ok((await p.getByTestId("reveal").innerText()).includes("gina@example.org"), "a new group administrator gets a temporary password too");
   ok((await one(`SELECT access FROM "Membership" m JOIN "User" u ON u.id = m."userId" WHERE u.email = 'gina@example.org' AND m."programId" = $1`, [peds.id])).access === "ADMIN", "and is that group's administrator");
+  await Promise.all([p.waitForURL((u) => u.search.includes("notice=")), p.getByRole("button", { name: /hide it/ }).click()]);
 
   await p.goto(BASE + "/institutions/new");
   await p.getByLabel("Name").fill("St. Luke's Main");
@@ -118,12 +127,65 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.getByRole("button", { name: /St. Luke's Peds/ }).click();
   await p.waitForURL("**/intervals");
   await p.goto(BASE + "/institutions");
-  ok((await p.locator("tbody").innerText()).includes("St. Luke's Main"), "an institution added in one group is shared with the other groups of the system");
+  ok(!(await p.locator("tbody").innerText()).includes("St. Luke's Main"), "an institution added in one group is not in another group of the same system");
+
+  // a new group with a copy of another group's setup
+  await p.goto(BASE + "/system");
+  await p.locator("#gName").fill("St. Luke's Copy");
+  await p.locator("#copyFrom").selectOption({ label: "A copy of St. Luke's Adult's setup" });
+  await p.getByRole("button", { name: "Add group", exact: true }).click();
+  await p.waitForURL("**/system*notice=*");
+  ok((await p.locator("body").innerText()).includes("with a copy of 1 institution(s), 4 role(s), 3 shift categories"), "a group can start with a copy of another group's setup");
+  const copy = await one(`SELECT id FROM "Program" WHERE name = $1`, ["St. Luke's Copy"]);
+  const cnt = async (t, pid) => (await one(`SELECT count(*)::int n FROM "${t}" WHERE "programId" = $1`, [pid])).n;
+  ok((await one(`SELECT count(*)::int n FROM "Institution" WHERE "programId" = $1 AND "shortCode" = 'SLM'`, [copy.id])).n === 1 && (await cnt("Role", copy.id)) === 4 && (await cnt("Rule", copy.id)) === 13 && (await cnt("Participant", copy.id)) === 0,
+    "its own copy of the institution, the roles and the standard rules, and no people");
+
+  // rename, archive and restore; remove a group administrator
+  await p.getByLabel("New name for St. Luke's Peds").fill("St. Luke's Pediatrics");
+  await post(card("St. Luke's Peds").getByRole("button", { name: "Rename" }));
+  ok((await card("St. Luke's Pediatrics").count()) === 1, "a group can be renamed");
+  await post(card("St. Luke's Copy").getByRole("button", { name: "Archive" }));
+  ok((await card("St. Luke's Copy").innerText()).includes("Archived") && !!(await one(`SELECT "archivedAt" FROM "Program" WHERE id = $1`, [copy.id])).archivedAt, "a group can be archived (nothing deleted)");
+  await post(card("St. Luke's Copy").getByRole("button", { name: "Restore" }));
+  ok(!(await one(`SELECT "archivedAt" FROM "Program" WHERE id = $1`, [copy.id])).archivedAt, "and restored");
+  await post(card("St. Luke's Pediatrics").getByRole("button", { name: "Remove Gina Group as administrator of St. Luke's Pediatrics" }));
+  ok(!(await one(`SELECT count(*)::int n FROM "Membership" m JOIN "User" u ON u.id = m."userId" WHERE u.email = 'gina@example.org'`)).n, "a group administrator can be removed");
+
+  // a system administrator for one group only
+  await p.locator("#saName").fill("Lee Limited"); await p.locator("#saEmail").fill("lee.limited@example.org");
+  const addForm = p.locator("form", { has: p.locator("#saName") });
+  await addForm.getByRole("radio", { name: "Only these:" }).check();
+  await addForm.getByLabel("New system administrator looks after St. Luke's Pediatrics").check();
+  await addForm.getByRole("button", { name: "Add system administrator" }).click();
+  await p.getByTestId("reveal").waitFor();
+  const leeTemp = (await p.getByTestId("temp-password").innerText()).trim();
+  const lee = await one(`SELECT sa."allGroups", (SELECT count(*)::int FROM "SystemAdminGroup" g WHERE g."systemAdminId" = sa.id) n FROM "SystemAdmin" sa JOIN "User" u ON u.id = sa."userId" WHERE u.email = 'lee.limited@example.org'`);
+  ok(lee && lee.allGroups === false && lee.n === 1, "a system administrator can be limited to chosen groups");
+  await login("lee.limited@example.org", leeTemp);
+  await p.getByLabel("Temporary password").fill(leeTemp);
+  await p.getByLabel("New password").fill("granite-harbor-lantern-77");
+  await p.getByLabel("Type it again").fill("granite-harbor-lantern-77");
+  await p.getByRole("button", { name: "Set my password" }).click();
+  await p.waitForURL("**/intervals");
+  await p.goto(BASE + "/system");
+  const leeSees = await p.getByTestId("groups").innerText();
+  ok(leeSees.includes("St. Luke's Pediatrics") && !leeSees.includes("St. Luke's Adult") && !(await p.locator("#gName").count()) && !(await p.getByTestId("system-admins").count()),
+    "a limited system administrator sees only their groups, and cannot add groups or change the system's administrators");
+  await login("sam.sys@example.org", "sam-own-password-2027");
+  await p.goto(BASE + "/system");
+  await p.getByRole("button", { name: "Remove Lee Limited as system administrator" }).click();
+  await p.waitForURL("**/system*notice=*");
+  ok(!(await one(`SELECT count(*)::int n FROM "SystemAdmin" sa JOIN "User" u ON u.id = sa."userId" WHERE u.email = 'lee.limited@example.org'`)).n, "a system administrator can be removed");
+  await p.getByRole("button", { name: "Remove Sam System as system administrator" }).click();
+  await p.waitForURL("**/system*error=*");
+  ok((await p.locator("body").innerText()).includes("at least one administrator for every group"), "but not the last one who looks after every group");
 
   // ── isolation ──
   await signIn(p, BASE, "Pat Coordinator");
   await p.goto(BASE + "/institutions");
   ok(!(await p.locator("tbody").innerText()).includes("St. Luke's Main"), "another system's institutions stay hidden");
+  ok((await p.getByTestId("group-menu").count()) === 0 || !(await p.getByTestId("group-menu").innerText()).includes("St. Luke"), "and its groups are not offered");
   await p.goto(BASE + "/company");
   ok(!p.url().includes("/company"), "a group administrator cannot open the company console");
   await p.goto(BASE + "/system");

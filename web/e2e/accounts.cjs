@@ -145,21 +145,21 @@ const ME = { name: "Dana Director", email: "dana@riverside-em.example", password
   await signIn(other, "adams@example.org", "bright copper kettles");
   ok(other.url().endsWith("/me"), "switching it back on lets them in with the same password");
 
-  // ── a participant with no sign-in yet; a chief; a second administrator ───
+  // ── a participant with no sign-in yet; another resident; a second administrator ───
   const brooks = await linkFor(admin, admin.getByTestId("participants-waiting").locator("tbody tr", { hasText: "Blake Brooks" }), "Give a sign-in and make invite link");
   ok(/sees Blake Brooks's schedule/.test(await row(admin, "brooks@example.org").innerText()) && (await admin.getByTestId("participants-waiting").locator("tbody tr").count()) === 15, "a participant can be given a sign-in tied to their own schedule");
   ok(brooks !== invite, "each link is different");
   const chiefLink = await linkFor(admin, row(admin, "nguyen@example.org"), "Make invite link");
   await join(C.p, chiefLink, "morning coffee first");
-  await C.p.waitForURL(/\/intervals/, { timeout: 30000 }); await settle(C.p);
+  await C.p.waitForURL(/\/me/, { timeout: 30000 }); await settle(C.p);
   await go(C.p, "/access");
-  ok(C.p.url().endsWith("/intervals") && (await C.p.getByRole("link", { name: "Sign-in & access" }).count()) === 0, "a chief can edit schedules but has no access screen");
+  ok(C.p.url().endsWith("/me") && (await C.p.getByRole("link", { name: "Sign-in & access" }).count()) === 0, "a resident (there is no chief level) has no admin screens");
   await go(C.p, "/settings");
   ok((await C.p.getByTestId("start-over").count()) === 0, "and cannot start the program over");
   await admin.getByTestId("add-person").getByLabel("Name").fill("Sam Second"); await admin.getByTestId("add-person").getByLabel("Email").fill("Sam.Second@Example.org");
   await act(admin, () => admin.getByRole("button", { name: "Add and make invite link" }).click());
   const samLink = await admin.getByTestId("link-value").inputValue();
-  ok(/Administrator/.test(await row(admin, "sam.second@example.org").locator("select").evaluate((s) => s.selectedOptions[0].text)), "a second administrator can be added (email stored in lower case)");
+  ok(/administrator/i.test(await row(admin, "sam.second@example.org").locator("select").evaluate((s) => s.selectedOptions[0].text)), "a second administrator can be added (email stored in lower case)");
   const D = await open();
   await join(D.p, samLink, "second admin password");
   await D.p.waitForURL(/\/intervals/, { timeout: 30000 }); await settle(D.p);
@@ -230,7 +230,7 @@ const ME = { name: "Dana Director", email: "dana@riverside-em.example", password
   const left = await admin.getByTestId("people-with-access").locator("tbody tr").evaluateAll((r) => r.map((x) => x.getAttribute("data-email")).sort().join());
   ok(left === `${ME.email},sam.second@example.org`, "both administrators keep their sign-in; everyone else's access is gone");
   await go(other, "/me"); ok(other.url().endsWith("/login"), "the resident from the demo is signed out");
-  await go(C.p, "/intervals"); ok(C.p.url().endsWith("/login"), "and so is the chief");
+  await go(C.p, "/intervals"); ok(C.p.url().endsWith("/login"), "and so is the other resident");
 
   console.log(`\n${pass} passed, ${fails.length} failed`);
   if (fails.length) console.log("FAILED:\n  " + fails.join("\n  "));

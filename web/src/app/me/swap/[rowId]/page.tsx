@@ -15,8 +15,8 @@ export default async function MySwap({ params }: { params: Promise<{ rowId: stri
     <div className="mx-auto max-w-3xl px-5 py-6">
       <Link href="/me" className="text-sm text-brand hover:underline">← Your page</Link>
       <h1 className="mt-2 text-xl font-semibold tracking-tight">Find a swap</h1>
-      <p className="mb-4 mt-1 text-sm text-muted">Ways to be off this shift that keep every scheduling rule. Choose one and send it to the chiefs; they make it on the
-        schedule (talk to the people in it first). Or ask the chiefs to find cover.</p>
+      <p className="mb-4 mt-1 text-sm text-muted">Ways to be off this shift that keep every scheduling rule. Choose one and send it to your administrators; they make it on the
+        schedule (talk to the people in it first). Or ask your administrators to find cover.</p>
       <SwapFinder rowId={rowId} mode="resident" names={names} you={row.participantId ?? undefined} done="/me" />
     </div>
   );

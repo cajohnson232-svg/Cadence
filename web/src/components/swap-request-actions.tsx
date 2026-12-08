@@ -5,15 +5,15 @@ import { applySwap, cancelSwap, declineSwap } from "@/app/swap-actions";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/misc";
 
-/** Make or decline a swap request (chiefs), or withdraw it (the person who asked). */
-export function SwapRequestActions({ id, canMake, mode, findHref }: { id: string; canMake: boolean; mode: "chief" | "mine"; findHref?: string }) {
+/** Make or decline a swap request (administrators), or withdraw it (the person who asked). */
+export function SwapRequestActions({ id, canMake, mode, findHref }: { id: string; canMake: boolean; mode: "admin" | "mine"; findHref?: string }) {
   const router = useRouter();
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const run = (f: () => Promise<{ error?: string; ok?: boolean } | undefined>, done: string) => start(async () => {
     const r = await f();
-    if (r?.error) setMsg(r.error); else { setMsg(null); router.push(`${mode === "chief" ? "/swaps" : "/me"}?notice=${encodeURIComponent(done)}`); router.refresh(); }
+    if (r?.error) setMsg(r.error); else { setMsg(null); router.push(`${mode === "admin" ? "/swaps" : "/me"}?notice=${encodeURIComponent(done)}`); router.refresh(); }
   });
   if (mode === "mine") return (
     <span className="inline-flex items-center gap-2">

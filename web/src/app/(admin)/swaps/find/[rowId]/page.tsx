@@ -1,4 +1,4 @@
-// A chief or administrator looks for swaps for anyone's published shift or backup day, and makes one.
+// A group administrator looks for swaps for anyone's published shift or backup day, and makes one.
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";

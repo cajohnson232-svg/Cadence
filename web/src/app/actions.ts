@@ -316,7 +316,7 @@ export async function submitMyRequest(fd: FormData) {
   const used = counted.reduce((n, t) => n + Math.round((t.endDate.getTime() - t.startDate.getTime()) / 86400000) + 1, 0);
   const high = counted.filter((t) => t.priority === "HIGH").reduce((n, t) => n + Math.round((t.endDate.getTime() - t.startDate.getTime()) / 86400000) + 1, 0);
   const allow = iv!.requestAllowance ?? iv!.program.defaultRequestAllowance, allowHigh = iv!.highPriorityAllowance ?? iv!.program.defaultHighPriorityAllowance;
-  if (used + days > allow) back("/me", "error", `That would be ${used + days} request days; the allowance for ${iv!.name} is ${allow}. Ask your chief or coordinator if you need an exception.`);
+  if (used + days > allow) back("/me", "error", `That would be ${used + days} request days; the allowance for ${iv!.name} is ${allow}. Ask your group administrator if you need an exception.`);
   if (priority === "HIGH" && high + days > allowHigh) back("/me", "error", `That would be ${high + days} high-priority days; the allowance is ${allowHigh}. Choose a lower priority.`);
   const pending = iv!.program.requestsRequireApproval;
   await db.timeOff.create({
@@ -330,7 +330,7 @@ export async function withdrawMyRequest(id: string) {
   const s = await requireSession();
   const t = await db.timeOff.findFirst({ where: { id, participantId: s.participantId ?? "-", kind: "REQUEST_OFF" }, include: { interval: true } });
   if (!t) back("/me", "error", "Not found.");
-  if (t!.interval && t!.interval.status !== "DRAFT") back("/me", "error", "That interval is locked; ask your chief or coordinator.");
+  if (t!.interval && t!.interval.status !== "DRAFT") back("/me", "error", "That interval is locked; ask your group administrator.");
   await db.timeOff.delete({ where: { id } });
   revalidatePath("/", "layout");
   back("/me", "notice", "Request withdrawn.");

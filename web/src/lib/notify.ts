@@ -58,7 +58,7 @@ export function sendSoon() {
 // ───────────────────────────── who to tell ─────────────────────────────
 
 /** Everyone who can sign in to a group (optionally only some access levels). */
-export async function groupPeople(programId: string, access?: ("ADMIN" | "CHIEF" | "RESIDENT")[]) {
+export async function groupPeople(programId: string, access?: ("ADMIN" | "RESIDENT")[]) {
   const ms = await db.membership.findMany({ where: { programId, ...(access ? { access: { in: access } } : {}), user: { disabledAt: null, passwordHash: { not: null } } }, select: { userId: true, participantId: true } });
   return ms;
 }
