@@ -94,7 +94,7 @@ their own password the first time they sign in.
 For everyone else, go to **Sign-in & access** (bottom of the left menu; administrators only):
 
 * A participant added before 6 Dec, or without an email then: **Give a sign-in (temporary password)** next to their name.
-* A coordinator, program director or chief who is not a participant: use the form at the bottom (it makes a one-time
+* A coordinator or program director who is not a participant: use the form at the bottom (it makes a one-time
   link, which works once for 7 days; send it yourself), then optionally **Send sign-in details** for a temporary password instead.
 
 Forgotten password: **New temporary password** for that person (or **Make reset link**, which works for 24 hours).
@@ -150,9 +150,12 @@ roles, shifts and rules. Every program that existed before 6 Dec became the only
 - **Company administrators** (Cadence staff) see every system and group from the **Company console** (`/company`):
   add customers, open any group to help (view-only until you click **Turn on Edit** in the yellow bar; Edit lasts two
   hours and every change is logged under your name), and see recent support work.
-- **System administrators** can do everything in every group of their system, add groups, and choose who administers
-  the system and each group (`/system`).
-- **Group administrators and chiefs** work as before.
+- **System administrators** can do everything in the groups they look after (every group, or chosen ones). From
+  `/system` they add groups (optionally copying another group's setup), rename, archive and restore them, add and remove
+  system administrators, and add and remove each group's administrators.
+- **Group administrators** work as before. (Since 7 Dec 2026 there is no chief access level; the PGY-3 Chief scheduling
+  role is unaffected.)
+- Each group has its own institutions, roles, participants, shifts, categories, intervals, time off, swaps and rules.
 
 To make yourself a company administrator on the live site, add these in Render > **cadence** > **Environment**:
 
@@ -165,7 +168,7 @@ To make yourself a company administrator on the live site, add these in Render >
 an administrator does too. The temporary password works for 7 days, and the person must choose their own the first
 time they sign in. Until email is set up, the password is shown once, to whoever made the account, to pass on.
 
-**Notifications** appear under Notifications for everyone: a published schedule, a swap request (to chiefs), a swap made
+**Notifications** appear under Notifications for everyone: a published schedule, a swap request (to group administrators), a swap made
 or declined, a request off approved or denied, being added to a group.
 
 **Email (optional).** To email notifications and temporary passwords, you need your own domain (for example

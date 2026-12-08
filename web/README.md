@@ -28,7 +28,7 @@ Your spec gave the stack as an example and asked for the simplest conventional o
     npm run dev                           # http://localhost:3000
 
 After `npm run db:reset` the three demo people can sign in with the password `cadence-demo-2027`:
-`coordinator@example.org` (administrator), `nguyen@example.org` (chief), `adams@example.org` (resident).
+`coordinator@example.org` (group administrator), `nguyen@example.org` and `adams@example.org` (residents).
 That password exists only on a database built by this command on your own machine.
 
 For a database you want to keep, use `npm run db:migrate` instead of the reset: it applies only the migrations
@@ -58,8 +58,9 @@ archived instead of deleted and can be restored.
   a temporary password (emailed when email is set up, otherwise shown once to whoever made the account); an
   administrator can also make a one-time link on the Sign-in & access screen. Either way the person chooses their own
   password.
-* **Three levels.** Administrators do everything, including deciding who has access. Chiefs edit setup, rules
-  and schedules but cannot change access or start the program over. Residents see only their own page.
+* **Two levels in a group** (since 7 Dec 2026; there used to be a third, chief). Group administrators do everything in
+  the group, including deciding who has access. Residents see only their own page. Above them are system administrators
+  and Cadence company administrators (see "Company, systems and groups").
 * **Passwords** are at least 10 characters, with very common ones and ones built on the person's email refused.
   They are stored only as a salted scrypt result.
 * **Links** work once. An invitation lasts 7 days, a password reset 24 hours. Only a fingerprint of a link is
@@ -223,16 +224,17 @@ the browser's print dialog. The colours match the shift categories in the by-per
   form shows the current goal order. **The engine now follows these priorities** (before, it used a fixed built-in order).
 * **Active from / until**: either or both may be blank; both blank means ongoing.
 * **Drafts and publishing**: a new or changed rule is a draft until an administrator publishes it; only published rules
-  reach the engine. Chiefs can save drafts. Existing rules were published by the migration (except those needing review).
+  reach the engine. Existing rules were published by the migration (except those needing review).
   Publishing, unpublishing, reviewing, creating and deleting are written to the audit log.
 * **Needs review** (the wording could not be matched to a template, it is unclear who it applies to, its details do not fit
   the template, or someone ticked the box): the rule shows a Review panel saying why, and the list says how many need it.
-  Choosing a template and saving clears it; **Mark as reviewed** clears it by hand, and a rule still on the free-text
+  Having the AI turn it into a rule the engine can count clears it; **Mark as reviewed** clears it by hand, and a rule still on the free-text
   template is then kept as a **note only** (shown with the compiled rules, never enforced). Who reviewed it is recorded.
-* **Talk it through with AI**: every rule form has a conversation beside it (kept with the rule once saved). Ask whether it
-  should be hard or soft, what priority it needs, or say "make this apply to PGY-1s and PGY-2s only". A proposed change
-  is shown as a card; "Use these changes" puts it in the form; nothing is saved until the form is saved. Without an AI key,
-  the keyword reader reads a sentence that describes a rule and says so.
+* **Only through the AI** (since 7 Dec 2026): rules are made and changed by talking to the AI, never with a form. A rule's
+  page shows how it reads now and the conversation (kept with the rule). Ask whether it should be hard or soft, what
+  priority it needs, or say "make this apply to PGY-1s and PGY-2s only". The proposal is read back in words made from
+  the rule itself; **Confirm and publish** or **Confirm as a draft** saves it. Without an AI key, the keyword reader reads
+  a sentence that describes a rule and says so.
 * **How rules reach the engine** (`compile.ts`): for each person and each kind of rule, the rules set most specifically for
   them win (participant over role over institution over program), and between equally specific ones the stricter wins.
   "Cannot work" rules and the ACGME tightenings all apply together. A built-in goal with no rule for a person is off for
@@ -245,8 +247,8 @@ say the rule in your own words ("PGY-1s shouldn't work more than 2 Sunday nights
 unclear (who, how many, hard or soft and how important, dates) and then proposes an exact rule. The proposal is **read
 back in a sentence made from the rule itself** (`rule-words.ts`), not from the AI's wording, so what you confirm is what
 the engine enforces. **Try it on the latest schedule** compiles the interval with the rule added (counted, never
-enforced) and lists who it covers and what it would have caught. Save and publish, save as a draft, or open the full
-form ("Adjust the details"). Rules that no specific kind fits use two general building blocks the engine counts exactly:
+enforced) and lists who it covers and what it would have caught. Confirm and publish, or confirm as a draft (since
+7 Dec 2026 there is no form to adjust the details: tell the AI instead). Rules that no specific kind fits use two general building blocks the engine counts exactly:
 **count** (at most / at least n matching shifts, hours, weeks, weekends or days, per block, rolling window, week,
 weekend or day) and **sequence** (no matching shift within n days before/after another kind of shift, vacation,
 conference or time off). Without an AI key the keyword reader reads single sentences and says when it cannot.
@@ -288,7 +290,7 @@ backup days at all (a hand-made list, say) keeps the run's backup days, and says
 days), and covers each case, through to publishing.
 
 **Swaps on a published schedule (2 Dec 2026).** Someone needs to be off one shift or backup day. **Find a swap** (on a
-resident's own page for each published shift coming up; for chiefs and administrators, **Swaps** → "Find a swap for
+resident's own page for each published shift coming up; for group administrators, **Swaps** → "Find a swap for
 someone") lists up to 10 ways, best first: **someone covers it** (nothing given back; they must have room under their
 contract maximum), a **two-way swap**, a **three-way chain** (A's shift to B, B's to C, C's to A) and a **three-person
 cover** (B takes it and hands one of theirs to C). Shifts are exchanged for shifts and backup days for backup days, within
@@ -302,8 +304,8 @@ hours", "Leaves Kim 1 below their contract minimum", "Puts Lee on a day they ask
 4 seconds. It uses the program's inputs as they are now (vacation approved since publishing counts), or the inputs the
 schedule was built from if the schedule no longer fits the current ones.
 
-A **resident** chooses one and sends it to the chiefs with a note, or asks them to find cover; nothing changes until a
-chief acts. Chiefs see the number waiting next to **Swaps**. A **chief or administrator** makes it (**Check the rules and
+A **resident** chooses one and sends it to the group administrators with a note, or asks them to find cover; nothing changes until a
+administrator acts. Administrators see the number waiting next to **Swaps**. An **administrator** makes it (**Check the rules and
 make this swap**: every rule is checked again on the published schedule as it is at that moment, and a swap that has gone
 stale is refused, saying why), finds other options, or declines it with a note; or finds and makes a swap for anyone
 directly. A swap made changes the published schedule in place: everyone's page and calendar link show it at once, the
@@ -332,10 +334,13 @@ used, a form to submit a request (within allowance, deadline and the open switch
 **Calendar export**: `/api/calendar/<private token>` is an iCalendar feed of a participant's published shifts
 plus the academic time they attend. Google, Apple and Outlook can subscribe to it.
 
-**Company, systems and groups (6 Dec 2026).** Cadence is organized as company > system > group. A **system** is a
-customer (a residency, a health system or a staffing company) and owns the **institutions** its groups work at; its groups
-share them. A **group** (the `Program` table) makes schedules: its own roles, people, shifts, intervals and rules. Every
-program from before became the only group of a system with the same name (migration `0009_systems_notifications`).
+**Company, systems and groups (6 Dec 2026; changed 7 Dec).** Cadence is organized as company > system > group. A
+**system** is a customer (a residency, a health system or a staffing company). A **group** (the `Program` table) makes
+schedules and has everything of its own: institutions, roles, participants, shifts, shift categories, intervals,
+assignments, special staffing days, swaps, academic days, vacation, requests off and rules. Every program from before
+became the only group of a system with the same name (migration `0009_systems_notifications`). From 6 to 7 Dec a
+system's institutions were shared by its groups; migration `0010_groups_own_setup` gave each group its own again (an
+institution used by several groups is copied for each).
 
 * **Company administrators** (Cadence staff; `User.companyAdmin`, granted at sign-in to anyone in `COMPANY_ADMIN_EMAILS`)
   use the **Company console** (`/company`): every system with its groups, institutions and administrators; add a customer
@@ -346,10 +351,14 @@ program from before became the only group of a system with the same name (migrat
   anyway (`src/lib/db.ts`). Searching for swaps still works. **Turn on Edit** (two hours, red bar) allows changes; every
   write is recorded in `SupportLog` (table, operation, rows) and audit-log entries are marked `support`. Opening a group
   and turning Edit on and off are logged too.
-* **System administrators** (`SystemAdmin`) can do everything a group administrator can in every group of their system,
-  and from `/system`: add groups, rename the system, add or remove system administrators, add a group's administrators
-  or chiefs.
-* **Group administrators and chiefs** work as before. Anyone in more than one group switches from the menu under
+* **System administrators** (`SystemAdmin`) can do everything a group administrator can in the groups they look after:
+  every group of the system, or chosen ones (`SystemAdminGroup`). From `/system`, one for every group can add groups
+  (with the standard setup, or a copy of another group's institutions, roles, shift categories and shifts), rename,
+  archive and restore groups, rename the system, add and remove system administrators and choose which groups each looks
+  after (the last one for every group cannot be removed or limited, except by Cadence), and add and remove each group's
+  administrators. One limited to some groups sees only those, and can rename them and add or remove their
+  administrators. Removing a group administrator who is also a participant leaves them a resident.
+* **Group administrators** work as before. Anyone in more than one group switches from the menu under
   Cadence at the top left (the choice is kept in a cookie and checked on every request).
 
 **New accounts and temporary passwords (6 Dec 2026).** Adding a participant with an email gives them a sign-in at once
@@ -362,7 +371,7 @@ group. Sign-in & access also has "Send sign-in details" / "New temporary passwor
 
 **Notifications (6 Dec 2026).** Shown to everyone under **Notifications** (with an unread count), and emailed when email
 is set up and the person has not turned it off (Your account): a schedule published (to everyone in the group), a swap
-request (to chiefs and administrators), a swap made (to everyone whose shifts changed, and whoever asked) or declined, a
+request (to group administrators), a swap made (to everyone whose shifts changed, and whoever asked) or declined, a
 request off approved or denied, being added to a group or made an administrator. Notifications are saved in the same
 transaction as the change; emails go out right after and are retried (up to 5 times) on later page loads. Email
 settings: `EMAIL_PROVIDER` (`resend` or `postmark`), `EMAIL_API_KEY`, `EMAIL_FROM`; `SITE_URL` for links.
@@ -403,7 +412,7 @@ GitHub Actions workflow (`.github/workflows/ci.yml`) that runs every suite below
 | `src/app/(admin)/intervals/[id]/schedules/[sid]/` | The review page, the run-status address the page polls, and the spreadsheet download |
 | `src/components/run-progress.tsx` | The live progress display |
 | `src/components/schedule-calendar.tsx`, `src/app/print/schedules/[sid]/` | The calendar view, and its printable page |
-| `src/lib/rule-templates.json`, `rule-templates.ts`, `rules.ts`, `src/components/rule-form.tsx`, `src/app/rule-actions.ts` | The rule template library, the one rule form generated from it (with the rule conversation), saving, publishing and review |
+| `src/lib/rule-templates.json`, `rule-templates.ts`, `rules.ts`, `src/components/rule-describe.tsx` (the AI conversation that makes and changes rules; `rule-form.tsx` is no longer shown anywhere), `src/app/rule-actions.ts` | The rule template library, the one rule form generated from it (with the rule conversation), saving, publishing and review |
 | `src/lib/rule-chat.ts` | The conversation about one rule (Claude, or the keyword reader) |
 | `src/lib/schedule-edit.ts`, `src/app/schedule-edit-actions.ts`, `src/components/schedule-editor.tsx`, `src/lib/rule-explain.ts` | Editing a schedule by hand: the rows, the check after every move (runs `../check.py`), saving as a new draft, and which rule a checker message is about |
 | `src/lib/schedule-chat.ts`, `src/lib/schedule-ai.ts`, `src/app/schedule-chat-actions.ts`, `src/components/schedule-chat.tsx` | The conversation about a schedule: plan, why, proposed rule, running the fix; and the AI's explanation of a broken rule |
@@ -418,7 +427,7 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
-    node e2e/flows.cjs            # 64 checks in a real browser (Playwright): the input screens, and rules (several targets, hard/soft, drafts, publish, review, describing a rule, chiefs)
+    node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)
     npm run db:reset && npx tsx tests/engine-check.ts  # 46 checks on the engine runner, including optimize, no browser needed
@@ -429,7 +438,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/prior-import-check.ts  # 7 checks: uploading the previous schedule from Cadence's own download, a program grid, day-number headers, a .csv list
     npx tsx tests/ai-check.ts                          # 22 checks on the Claude readers and conversations (rule, schedule, broken-rule explanation) against a stand-in API server (and the fallback)
     npm run db:reset && npx tsx tests/accounts-check.ts  # 61 checks on sign-in, links, limits, setup and start over, no browser needed
-    npm run db:reset && node e2e/org.cjs              # 35 checks: company console, a new customer, support view-only and Edit (logged), temporary passwords, system and group administrators, shared institutions, isolation, notifications
+    npm run db:reset && node e2e/org.cjs              # 47 checks: company console, a new customer, support view-only and Edit (logged), temporary passwords, system and group administrators (adding, removing, limiting to groups), groups with their own institutions, copying a group's setup, rename / archive / restore, isolation, notifications
     npm run db:reset && npx tsx tests/notify-check.ts  # 11 checks: notifications kept, emailed once, email turned off, the welcome email's temporary password (never stored)
     npm run db:reset && npx tsx tests/audit-check.ts   # 13 checks: client address, the generation limit, simultaneous swaps
     npx tsx tests/upload-size-check.ts                 # a workbook that unpacks to 60 MB is refused; a normal one reads
@@ -533,7 +542,7 @@ Not checked:
 * A screen for reading the audit log; exporting or deleting one person's data.
 * Linting: ESLint's TypeScript support does not yet work with TypeScript 7, which this project uses.
 * One kind of rule is still "stored only": per-role headcount. The review page says so.
-* Swaps: text-message notices, residents accepting a swap in the app before a chief makes it, open-shift pickup, and swapping a shift for a
+* Swaps: text-message notices, residents accepting a swap in the app before an administrator makes it, open-shift pickup, and swapping a shift for a
   backup day (or the other way round).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.

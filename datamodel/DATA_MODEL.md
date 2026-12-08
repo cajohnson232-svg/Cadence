@@ -20,10 +20,10 @@ Your 13 entities are all here. **Bold** tables are ones I added.
 |---|---|---|
 | Access | **System** | Since 6 Dec 2026: a customer (a residency, a health system, a staffing company). Owns its institutions and has its own administrators (**SystemAdmin**) |
 | | **Program** | A group inside a system (shown as "group"): it makes schedules. Every other row except institutions belongs to a group |
-| | **User**, **Membership** | A login (email, and since 15 Nov 2026 a stored password result, when it was last used, whether it is switched off); what that login may do in a program (Admin, Chief, Resident) and which participant it is |
+| | **User**, **Membership** | A login (email, and since 15 Nov 2026 a stored password result, when it was last used, whether it is switched off); what that login may do in a group (group administrator or resident; there was also chief until 7 Dec 2026) and which participant it is |
 | | **AccessLink** | A one-time link for choosing a password: an invitation or a reset. Only a fingerprint of the link is kept |
 | | **SignInThrottle** | Counts of wrong sign-in attempts per email fingerprint and per network address |
-| Setup | Institution | Name, short code, timezone, address, active. Belongs to the system and is shared by its groups (since 6 Dec 2026) |
+| Setup | Institution | Name, short code, timezone, address, active. Belongs to one group (shared by a system's groups only from 6 to 7 Dec 2026) |
 | | **Area** | A pod inside an institution (Trauma/Medical, GP/CC). Optional |
 | | Role | PGY-1 ... Attending, with level and default min/max shifts |
 | | Participant | Name, email, phone, role, active, plus a private calendar-feed token |
@@ -223,3 +223,11 @@ The app's schema (`web/prisma/schema.prisma`, migration `0007_rule_targets_publi
 * **Notification** (new): what a person is told, shown in the app and optionally emailed (`emailStatus`). Never holds a password.
 * **SupportLog** (new): Cadence support opening a group, turning Edit on and off, and each write made with Edit on.
   **AuditLog.support** marks entries made by support.
+
+## 7 Dec 2026: every group has its own setup again; no chief level (migration 0010)
+
+* **Institution** belongs to a group again (`programId`). Each went to the group that used it; one used by several groups
+  was copied, with its areas, for each further group, and that group's shifts, special days, assignments, rule targets and
+  stored schedules were pointed at its copy.
+* **AccessLevel** is ADMIN (group administrator) or RESIDENT; anyone who was CHIEF became ADMIN.
+* **SystemAdmin.allGroups** and **SystemAdminGroup** (new): a system administrator for every group, or for chosen ones.
