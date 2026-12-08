@@ -14,11 +14,11 @@ export const metadata: Metadata = {
 
 // A site nobody has set up: to setup, as before. Signed in: straight to their schedules. Everyone else: the landing page.
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const { plan } = await searchParams;          // read first: it makes this page built per request, never ahead of time
   if (await setupNeeded()) redirect("/setup");
   if (await getAccount()) {
     const s = await requireSession();
     redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
   }
-  const { plan } = await searchParams;
   return <Landing plan={plan} />;
 }
