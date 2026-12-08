@@ -73,7 +73,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-base font-semibold">Add a customer</h2>
-          <p className="mt-1 text-sm text-muted">Makes a system, its first group (with the standard rules, shift categories and PGY roles), and its first administrator, who gets a temporary password.</p>
+          <p className="mt-1 text-sm text-muted">Makes a system, its first group (empty, to be built from scratch), and its first administrator, who gets a temporary password.</p>
           <form action={createSystem} className="mt-4 space-y-3">
             <div><Label htmlFor="systemName">System name</Label><Input id="systemName" name="systemName" required placeholder="St. Luke's Emergency Medicine" /></div>
             <div><Label htmlFor="groupName">First group</Label><Input id="groupName" name="groupName" placeholder="Same as the system if left empty" /></div>

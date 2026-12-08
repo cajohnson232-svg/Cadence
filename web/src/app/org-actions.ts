@@ -10,7 +10,7 @@ import {
   chooseGroup, clearReveal, getSession, groupsFor, requireAccount, requireCompanyAdmin, requireSystemAdmin, revealOnce, setEdit, withMessage,
 } from "@/lib/auth";
 import { cleanEmail, grantAccess, looksLikeEmail } from "@/lib/accounts";
-import { addProgramDefaults, copyGroupSetup, shortCode } from "@/lib/program-setup";
+import { copyGroupSetup, shortCode, wipeProgram } from "@/lib/program-setup";
 import { welcomeNewAccount, welcomeWords, type Welcome } from "@/lib/onboarding";
 import { notify, sendSoon } from "@/lib/notify";
 import { TIMEZONES } from "@/lib/domain";
@@ -114,7 +114,6 @@ export async function createSystem(fd: FormData) {
   const { programId } = await db.$transaction(async (tx) => {
     const sys = await tx.system.create({ data: { name: systemName, shortCode: await shortCode(tx, systemName) } });
     const p = await tx.program.create({ data: { systemId: sys.id, name: groupName, shortCode: await shortCode(tx, groupName + (groupName === systemName ? "G" : "")), timezone: tz } });
-    await addProgramDefaults(tx, p.id);
     if (level === "system") await tx.systemAdmin.create({ data: { systemId: sys.id, userId: who.userId } });
     else await tx.membership.create({ data: { programId: p.id, userId: who.userId, access: "ADMIN" } });
     await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "System", entityId: sys.id, action: "create", changes: { systemName, groupName, admin: who.userId, level } } });
@@ -151,7 +150,8 @@ async function groupOf(programId: string) {
   return p;
 }
 
-/** A new group: the standard setup, or a copy of another group's institutions, roles, shift categories and shifts. */
+/** A new group: empty, to be built from scratch, or with a copy of another group's institutions, roles, shift
+ *  categories and shifts. */
 export async function createGroup(systemId: string, fd: FormData) {
   const acc = await requireSystemAdmin(systemId);
   const name = text(fd, "name"), tz = text(fd, "timezone") || "America/Chicago", from = text(fd, "copyFrom");
@@ -162,14 +162,14 @@ export async function createGroup(systemId: string, fd: FormData) {
   if (from && !(await db.program.findFirst({ where: { id: from, systemId } }))) await back("error", "Copy from a group of this system.");
   const copied = await db.$transaction(async (tx) => {
     const p = await tx.program.create({ data: { systemId, name, shortCode: await shortCode(tx, name), timezone: tz } });
-    const c = from ? await copyGroupSetup(tx, from, p.id) : (await addProgramDefaults(tx, p.id), null);
+    const c = from ? await copyGroupSetup(tx, from, p.id) : null;
     await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "Program", entityId: p.id, action: "create", changes: { name, systemId, copiedFrom: from || null } } });
     return c;
   }, { timeout: 60_000 });
   revalidatePath("/", "layout");
   await back("notice", copied
     ? `${name} added to ${sys.name}, with a copy of ${copied.institutions} institution(s), ${copied.roles} role(s), ${copied.categories} shift categor${copied.categories === 1 ? "y" : "ies"} and ${copied.shifts} shift(s). Add its administrator below.`
-    : `${name} added to ${sys.name}. Add its administrator below, or open it to set it up yourself.`);
+    : `${name} added to ${sys.name}, empty: build it from scratch. Add its administrator below, or open it to set it up yourself.`);
 }
 
 export async function renameGroup(programId: string, fd: FormData) {
@@ -181,6 +181,20 @@ export async function renameGroup(programId: string, fd: FormData) {
   await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: "rename", changes: { from: p.name, to: name } } });
   revalidatePath("/", "layout");
   await back("notice", `Renamed to ${name}.`);
+}
+
+/** Remove everything in a group and leave it empty, as a new group starts: its rules (the standard ones too), roles,
+ *  shift categories, institutions, shifts, people, intervals, schedules and time off. Its group administrators keep their
+ *  access. Cannot be undone, so the group's name must be typed to confirm. */
+export async function clearGroup(programId: string, fd: FormData) {
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId);
+  if (text(fd, "confirm") !== p.name) await back("error", `Nothing was removed. Type the group's name exactly (${p.name}) to confirm.`);
+  if (await db.schedule.count({ where: { interval: { programId }, runStatus: { in: ["QUEUED", "RUNNING"] } } })) await back("error", "A schedule is being generated in this group. Wait for it to finish or cancel it first.");
+  await wipeProgram(programId, { defaults: false });
+  await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: "clear" } });
+  revalidatePath("/", "layout");
+  await back("notice", `Everything in ${p.name} was removed. It is empty, ready to be built from scratch.`);
 }
 
 /** Archive a group (nobody can open it or sign in to it; nothing is deleted), or restore it. */

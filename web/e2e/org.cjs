@@ -40,7 +40,8 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok((await p.locator("body").innerText()).includes("St. Luke's EM is set up"), "the console says the customer is set up");
   const sys = await one(`SELECT s.id, p.id AS pid FROM "System" s JOIN "Program" p ON p."systemId" = s.id WHERE s.name = $1`, ["St. Luke's EM"]);
   ok(!!sys && (await one(`SELECT count(*)::int n FROM "SystemAdmin" WHERE "systemId" = $1`, [sys.id])).n === 1, "the system, its first group and its system administrator exist");
-  ok((await one(`SELECT count(*)::int n FROM "Rule" WHERE "programId" = $1`, [sys.pid])).n === 13, "the new group starts with the 13 standard rules");
+  const empty = await one(`SELECT (SELECT count(*) FROM "Rule" WHERE "programId" = $1)::int + (SELECT count(*) FROM "Role" WHERE "programId" = $1)::int + (SELECT count(*) FROM "ShiftCategory" WHERE "programId" = $1)::int AS n`, [sys.pid]);
+  ok(empty.n === 0, "the new group starts empty: no rules, roles or shift categories");
   await Promise.all([p.waitForURL((u) => u.search.includes("no+longer+shown") || u.search.includes("no%20longer%20shown")), p.getByRole("button", { name: /hide it/ }).click()]);
   ok(!(await p.getByTestId("reveal").count()), "the password is hidden once dismissed");
 
@@ -129,17 +130,32 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.goto(BASE + "/institutions");
   ok(!(await p.locator("tbody").innerText()).includes("St. Luke's Main"), "an institution added in one group is not in another group of the same system");
 
-  // a new group with a copy of another group's setup
+  // a new group with a copy of another group's setup (the first group gets a role and a category to copy)
+  const adult = await one(`SELECT id FROM "Program" WHERE name = $1`, ["St. Luke's Adult"]);
+  await sql.query(`INSERT INTO "Role" (id, "programId", name, level) VALUES ('r_slm_att', $1, 'Attending', 5)`, [adult.id]);
+  await sql.query(`INSERT INTO "ShiftCategory" (id, "programId", name, "sortOrder", "isNight") VALUES ('c_slm_day', $1, 'Day', 0, false)`, [adult.id]);
   await p.goto(BASE + "/system");
   await p.locator("#gName").fill("St. Luke's Copy");
   await p.locator("#copyFrom").selectOption({ label: "A copy of St. Luke's Adult's setup" });
   await p.getByRole("button", { name: "Add group", exact: true }).click();
   await p.waitForURL("**/system*notice=*");
-  ok((await p.locator("body").innerText()).includes("with a copy of 1 institution(s), 4 role(s), 3 shift categories"), "a group can start with a copy of another group's setup");
+  ok((await p.locator("body").innerText()).includes("with a copy of 1 institution(s), 1 role(s), 1 shift category"), "a group can start with a copy of another group's setup");
   const copy = await one(`SELECT id FROM "Program" WHERE name = $1`, ["St. Luke's Copy"]);
   const cnt = async (t, pid) => (await one(`SELECT count(*)::int n FROM "${t}" WHERE "programId" = $1`, [pid])).n;
-  ok((await one(`SELECT count(*)::int n FROM "Institution" WHERE "programId" = $1 AND "shortCode" = 'SLM'`, [copy.id])).n === 1 && (await cnt("Role", copy.id)) === 4 && (await cnt("Rule", copy.id)) === 13 && (await cnt("Participant", copy.id)) === 0,
-    "its own copy of the institution, the roles and the standard rules, and no people");
+  ok((await one(`SELECT count(*)::int n FROM "Institution" WHERE "programId" = $1 AND "shortCode" = 'SLM'`, [copy.id])).n === 1 && (await cnt("Role", copy.id)) === 1 && (await cnt("Rule", copy.id)) === 0 && (await cnt("Participant", copy.id)) === 0,
+    "its own copy of the institution and the role, and no rules or people");
+
+  // clearing a group: refused without its name typed, then everything goes
+  const clearBox = card("St. Luke's Copy").locator("details", { hasText: "Clear everything" });
+  await clearBox.locator("summary").click();
+  await clearBox.getByLabel("Type St. Luke's Copy to confirm").fill("St Lukes Copy");
+  await post(clearBox.getByRole("button", { name: "Clear St. Luke's Copy" }));
+  ok((await p.locator("body").innerText()).includes("Nothing was removed") && (await cnt("Institution", copy.id)) === 1, "clearing a group needs its name typed exactly");
+  await card("St. Luke's Copy").locator("details", { hasText: "Clear everything" }).locator("summary").click();
+  await card("St. Luke's Copy").getByLabel("Type St. Luke's Copy to confirm").fill("St. Luke's Copy");
+  await post(card("St. Luke's Copy").getByRole("button", { name: "Clear St. Luke's Copy" }));
+  ok((await cnt("Institution", copy.id)) + (await cnt("Role", copy.id)) + (await cnt("ShiftCategory", copy.id)) + (await cnt("Shift", copy.id)) + (await cnt("Rule", copy.id)) === 0
+    && (await p.locator("body").innerText()).includes("It is empty"), "then everything in it is removed, leaving it empty");
 
   // rename, archive and restore; remove a group administrator
   await p.getByLabel("New name for St. Luke's Peds").fill("St. Luke's Pediatrics");

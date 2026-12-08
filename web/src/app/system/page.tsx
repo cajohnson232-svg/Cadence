@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
-  addGroupAdmin, addSystemAdmin, archiveGroup, createGroup, removeGroupAdmin, removeSystemAdmin, renameGroup, renameSystem, setSystemAdminGroups, switchGroup,
+  addGroupAdmin, addSystemAdmin, archiveGroup, clearGroup, createGroup, removeGroupAdmin, removeSystemAdmin, renameGroup, renameSystem, setSystemAdminGroups, switchGroup,
 } from "@/app/org-actions";
 import { ConsoleShell, TimezoneSelect } from "@/components/console-shell";
 import { Button } from "@/components/ui/button";
@@ -102,6 +102,16 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
                 <Input name="email" type="email" placeholder="Email" required className="w-56" aria-label={`Email, for ${p.name}`} />
                 <Button size="sm" variant="outline">Add group administrator</Button>
               </form>
+              {full && <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-xs text-red-700">Clear everything in this group…</summary>
+                <form action={clearGroup.bind(null, p.id)} className="mt-2 rounded-md border border-red-200 bg-red-50 p-3">
+                  <p className="text-red-900">Removes all of {p.name}&apos;s rules (the standard ones too), roles, shift categories, institutions, shifts, participants (and their sign-ins), intervals, schedules and time off, leaving it empty. Its group administrators keep their access. <b>This cannot be undone.</b></p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Input name="confirm" placeholder={p.name} className="w-56" aria-label={`Type ${p.name} to confirm`} />
+                    <Button size="sm" variant="danger">Clear {p.name}</Button>
+                  </div>
+                </form>
+              </details>}
             </div>}
           </Card>
         ))}
@@ -110,13 +120,13 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
       {full && <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-base font-semibold">Add a group</h2>
-          <p className="mt-1 text-sm text-muted">A group makes its own schedules, with everything of its own. Start it with the standard setup (PGY roles, Day / Evening / Night, the standard rules), or with a copy of another group&apos;s institutions, roles, shift categories and shifts (no people, intervals or schedules).</p>
+          <p className="mt-1 text-sm text-muted">A group makes its own schedules, with everything of its own. It starts empty, to be built from scratch: no rules, roles, shift categories or institutions. Or start it with a copy of another group&apos;s institutions, roles, shift categories and shifts (no rules, people, intervals or schedules).</p>
           <form action={createGroup.bind(null, sys.id)} className="mt-4 space-y-3">
             <div><Label htmlFor="gName">Name</Label><Input id="gName" name="name" required placeholder="Pediatric EM" /></div>
             <div><Label htmlFor="gTz">Time zone</Label><TimezoneSelect zones={TIMEZONES} /></div>
             <div><Label htmlFor="copyFrom">Start with</Label>
               <select id="copyFrom" name="copyFrom" defaultValue="" className="h-9 w-full rounded-md border border-line bg-white px-2 text-sm">
-                <option value="">The standard setup</option>
+                <option value="">Nothing: build it from scratch</option>
                 {allGroups.map((g) => <option key={g.id} value={g.id}>A copy of {g.name}&apos;s setup</option>)}
               </select>
             </div>

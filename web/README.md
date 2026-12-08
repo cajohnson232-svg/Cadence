@@ -344,7 +344,7 @@ institution used by several groups is copied for each).
 
 * **Company administrators** (Cadence staff; `User.companyAdmin`, granted at sign-in to anyone in `COMPANY_ADMIN_EMAILS`)
   use the **Company console** (`/company`): every system with its groups, institutions and administrators; add a customer
-  (system, first group with the standard rules, categories and PGY roles, and its first administrator); company
+  (system, first group, empty, and its first administrator); company
   administrators; whether email is set up; recent support work.
 * **Cadence support.** A company administrator can open any group. They see it as its administrator would, under a
   yellow bar, **view-only**: a change is refused with a message, and the database refuses any write such a request tries
@@ -353,8 +353,9 @@ institution used by several groups is copied for each).
   and turning Edit on and off are logged too.
 * **System administrators** (`SystemAdmin`) can do everything a group administrator can in the groups they look after:
   every group of the system, or chosen ones (`SystemAdminGroup`). From `/system`, one for every group can add groups
-  (with the standard setup, or a copy of another group's institutions, roles, shift categories and shifts), rename,
-  archive and restore groups, rename the system, add and remove system administrators and choose which groups each looks
+  (empty, to be built from scratch, or with a copy of another group's institutions, roles, shift categories and shifts;
+  never rules, people or schedules), rename, archive and restore groups, **clear** a group (everything in it removed,
+  the standard rules too, its administrators kept; the group's name must be typed), rename the system, add and remove system administrators and choose which groups each looks
   after (the last one for every group cannot be removed or limited, except by Cadence), and add and remove each group's
   administrators. One limited to some groups sees only those, and can rename them and add or remove their
   administrators. Removing a group administrator who is also a participant leaves them a resident.

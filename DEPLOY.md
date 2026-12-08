@@ -151,7 +151,8 @@ roles, shifts and rules. Every program that existed before 6 Dec became the only
   add customers, open any group to help (view-only until you click **Turn on Edit** in the yellow bar; Edit lasts two
   hours and every change is logged under your name), and see recent support work.
 - **System administrators** can do everything in the groups they look after (every group, or chosen ones). From
-  `/system` they add groups (optionally copying another group's setup), rename, archive and restore them, add and remove
+  `/system` they add groups (empty, or copying another group's institutions, roles, categories and shifts), rename,
+  archive and restore them, clear one back to empty, add and remove
   system administrators, and add and remove each group's administrators.
 - **Group administrators** work as before. (Since 7 Dec 2026 there is no chief access level; the PGY-3 Chief scheduling
   role is unaffected.)

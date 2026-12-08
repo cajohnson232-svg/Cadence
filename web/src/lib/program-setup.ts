@@ -32,8 +32,8 @@ export async function addProgramDefaults(tx: Tx, programId: string, opts: { rule
 }
 
 /** Start a new group with a copy of another group's setup: its institutions (with areas), roles, shift categories and
- *  shifts (with who can work each). Nothing else is copied: no people, intervals, time off, rules or schedules. The new
- *  group gets the standard rules. Archived items are left behind. Returns how many of each were copied. */
+ *  shifts (with who can work each). Nothing else is copied: no people, intervals, time off, rules or schedules.
+ *  Archived items are left behind. Returns how many of each were copied. */
 export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
   const [insts, roles, cats, shifts] = await Promise.all([
     tx.institution.findMany({ where: { programId: fromId, archivedAt: null }, include: { areas: true } }),
@@ -61,7 +61,6 @@ export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
     if (grid.length) await tx.shiftRole.createMany({ data: grid });
     nShifts++;
   }
-  await addProgramDefaults(tx, toId, { rulesOnly: true });
   return { institutions: insts.length, roles: roles.length, categories: cats.length, shifts: nShifts };
 }
 
@@ -141,7 +140,11 @@ export async function runFirstSetup(input: SetupInput): Promise<SetupResult> {
  * and put back the starting contents of an empty program. Administrators keep their sign-in;
  * everybody else's access to this program is removed. Other programs are not touched.
  */
-export async function wipeProgram(programId: string): Promise<void> {
+/** Remove everything in a group: people (their sign-ins too, unless they still have access elsewhere), intervals,
+ *  schedules, time off, rules, institutions, roles, shift categories. Group administrators keep their access.
+ *  With `defaults`, the standard rules, categories and PGY roles are put back (first-time setup's "start over");
+ *  without, the group is left empty, as a new group starts. */
+export async function wipeProgram(programId: string, opts: { defaults?: boolean } = { defaults: true }): Promise<void> {
   await db.$transaction(async (tx) => {
     const p = programId;
     await tx.$executeRaw`DELETE FROM "AuditLog" WHERE "programId" = ${p}`;
@@ -164,6 +167,6 @@ export async function wipeProgram(programId: string): Promise<void> {
     await tx.$executeRaw`DELETE FROM "Role" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "ShiftCategory" WHERE "programId" = ${p}`;
     for (const { userId } of leaving) await retireIfNoAccess(tx, userId);       // people left with no access anywhere lose their sign-in
-    await addProgramDefaults(tx, p);
+    if (opts.defaults) await addProgramDefaults(tx, p);
   }, { timeout: 60_000 });
 }
