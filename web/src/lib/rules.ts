@@ -1,6 +1,6 @@
 // Server-side helpers for the Rules screens: choices, validation, display names.
 import { db } from "./db";
-import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors } from "./rule-templates";
+import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors, ruleText } from "./rule-templates";
 import { SCOPE_REF, type RuleDraft, type RuleRefs } from "./rule-types";
 import { parseYmd, shiftTimes, ymd } from "./util";
 import { instOf } from "@/lib/scope";
@@ -184,4 +184,14 @@ export async function softGoals(programId: string): Promise<{ priority: number; 
   const out = rules.map((r) => ({ priority: r.priority ?? 99, label: `${TEMPLATE[r.template]?.label ?? r.template}${r.scope === "PROGRAM" ? "" : ` (${targetText(r, names)})`}` }));
   out.push({ priority: REQUESTS_PRIORITY, label: "Requests off (from Time Off)" });
   return out.sort((a, b) => a.priority - b.priority || a.label.localeCompare(b.label));
+}
+
+/** A rule in words, made from the rule itself (never from the AI's text), so a misreading shows. Used to read back what
+ *  the AI proposes and to show a saved rule. */
+export function readBackOf(c: Pick<RuleDraft, "template" | "params" | "scope" | "targetIds" | "level" | "weight" | "priority" | "activeFrom" | "activeTo">, names: Record<string, string>): string {
+  const params = cleanParams(c.template, c.params);
+  if (paramErrors(c.template, params)) return `(incomplete) ${TEMPLATE[c.template]?.label ?? c.template}`;
+  const who = c.scope === "PROGRAM" ? "everyone" : c.targetIds.map((id) => names[id] ?? id).join(", ") || "nobody chosen yet";
+  const when = c.activeFrom || c.activeTo ? `from ${c.activeFrom || "the start"} to ${c.activeTo || "no end date"}` : "ongoing";
+  return `${ruleText(c.template, params, names)}. For ${who}. ${c.level === "HARD" ? "Hard: never broken" : `Soft: a goal, priority ${c.priority}, weight ${c.weight}`}. ${when.charAt(0).toUpperCase() + when.slice(1)}.`;
 }

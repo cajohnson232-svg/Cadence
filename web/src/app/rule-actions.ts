@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdmin, type Session } from "@/lib/auth";
 import { friendlyDbError } from "@/lib/crud";
-import { cleanParams, interpreterContext, ruleRefs, softGoals, targetRows, validateDraft } from "@/lib/rules";
+import { cleanParams, interpreterContext, readBackOf, ruleRefs, softGoals, targetRows, validateDraft } from "@/lib/rules";
 import { TEMPLATE, paramErrors, ruleText } from "@/lib/rule-templates";
 import { reviewReasons, type RuleDraft, type RuleFormState } from "@/lib/rule-types";
 import { ruleChat, type ChatTurn, type RuleChange, type RuleChatAnswer } from "@/lib/rule-chat";
@@ -131,7 +131,7 @@ export async function chatAboutRule(ruleId: string | null, history: ChatTurn[], 
     message: text, draft, ctx, names, goals, status: rule ? (rule.status === "PUBLISHED" ? "published" : "draft") : "new, not saved",
     reviewReasons: reviewReasons(draft, paramErrors(draft.template, cleanParams(draft.template, draft.params))),
   });
-  if (answer.change) answer.readBack = readBack(answer.change, names);
+  if (answer.change) answer.readBack = readBackOf(answer.change, names);
   if (ruleId) await db.aiMessage.createMany({ data: [
     { programId: s.programId, ruleId, role: "user", content: text, createdById: s.userId },
     { programId: s.programId, ruleId, role: "assistant", content: answer.reply, data: { change: answer.change, by: answer.by, readBack: answer.readBack } as object, createdById: s.userId },
@@ -162,13 +162,4 @@ export async function ruleExamples(draft: RuleDraft): Promise<{ where: string; c
   } catch (e) {
     return { error: `The check could not run: ${(e as Error).message}` };
   }
-}
-
-/** The proposed rule in words, made from the rule itself (never from the AI's text), so a misreading shows. */
-function readBack(c: RuleChange, names: Record<string, string>): string {
-  const params = cleanParams(c.template, c.params);
-  if (paramErrors(c.template, params)) return `(incomplete) ${TEMPLATE[c.template]?.label ?? c.template}`;
-  const who = c.scope === "PROGRAM" ? "everyone" : c.targetIds.map((id) => names[id] ?? id).join(", ") || "nobody chosen yet";
-  const when = c.activeFrom || c.activeTo ? `from ${c.activeFrom || "the start"} to ${c.activeTo || "no end date"}` : "ongoing";
-  return `${ruleText(c.template, params, names)}. For ${who}. ${c.level === "HARD" ? "Hard: never broken" : `Soft: a goal, priority ${c.priority}, weight ${c.weight}`}. ${when.charAt(0).toUpperCase() + when.slice(1)}.`;
 }
