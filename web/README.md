@@ -50,6 +50,22 @@ taking requests after 60 in an hour. Signed-in people still go straight to their
 to anyone. A site nobody has set up still sends its first visitor to setup. Search engines may list the main address
 and nothing else (`robots.txt`). Files: `src/components/landing/`, `src/app/demo-actions.ts`, migration `0011_demo_requests`.
 
+**Calendar** (8 Dec 2026; `/calendar` in the admin menu, `/me/calendar` for residents, linked from their page and header).
+Published schedules only, as a month-style grid (a list of days on a phone):
+
+* **My group** or **Whole system**. Everyone in a system can see every group's published shifts. Hospitals are matched
+  across groups by short code, so the residents' and attendings' MHH are one MHH. Other systems are never shown.
+* **Month** (previous, next, this month) or **Interval** (any published interval in view; opens on the one under way).
+* Filters: hospital (one hospital = that institution's schedule), shift type, individual shifts, role, group, only
+  chosen people, open places on or off; **Clear filters**.
+* **Highlight**: click any name, or type one, to colour that person's shifts (each person their own colour, with their
+  number of shifts in view); **Fade everyone else**. A resident's "See everyone's shifts" link opens with them highlighted.
+* Filters and highlights are kept in the address, so a view can be bookmarked or sent, and they carry across months.
+  **Print** prints the calendar as shown.
+
+Files: `src/lib/published-calendar.ts` (what is shown and who may see it), `src/components/published-calendar.tsx`,
+`src/components/calendar-page.tsx`, `src/components/resident-shell.tsx`.
+
 Left navigation, grouped as in the spec:
 
 * **Setup**: Institutions (with areas), Roles (with shift eligibility), Participants, Shifts (with the role grid), Shift categories
@@ -438,6 +454,7 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
+    node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
     node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)

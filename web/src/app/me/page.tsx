@@ -4,15 +4,14 @@ import Link from "next/link";
 import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { academicSessions, attends, requestDays, sessionLabel } from "@/lib/domain";
-import { resetCalendarLink, signOut, submitMyRequest, withdrawMyRequest } from "@/app/actions";
-import { Flash } from "@/components/entity-pages";
+import { resetCalendarLink, submitMyRequest, withdrawMyRequest } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, Notice, td, th, type Tone } from "@/components/ui/misc";
 import { SwapRequestActions } from "@/components/swap-request-actions";
 import { KIND_TEXT, transferText, type WordTransfer } from "@/lib/swap-words";
 import { addDays, fmtDate, fmtRange, overlaps, shiftTimes, ymd } from "@/lib/util";
-import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
+import { ResidentShell } from "@/components/resident-shell";
 
 const tone: Record<string, Tone> = { APPROVED: "green", PENDING: "amber", DENIED: "red" };
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
@@ -23,22 +22,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   const origin = await siteOrigin();
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
   const me = s.participantId ? await db.participant.findUnique({ where: { id: s.participantId }, include: { role: true, program: true } }) : null;
-  const shell = (body: React.ReactNode) => (
-    <><SupportBar s={s} /><div className="mx-auto max-w-5xl px-5 py-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-        <div><div className="text-lg font-semibold tracking-tight text-brand-dark">Cadence</div><GroupMenu s={s} /></div>
-        <div className="flex flex-wrap items-center gap-4 text-sm">
-          {s.access !== "RESIDENT" && <Link href="/intervals" className="text-brand hover:underline">Admin screens</Link>}
-          <span className="text-muted">{s.userName}</span>
-          <Bell acc={s} />
-          <Link href="/account" className="text-brand hover:underline">Your account</Link>
-          <form action={signOut}><button className="text-brand hover:underline">Sign out</button></form>
-        </div>
-      </header>
-      <Flash sp={sp} />
-      {body}
-    </div></>
-  );
+  const shell = (body: React.ReactNode) => <ResidentShell s={s} sp={sp}>{body}</ResidentShell>;
   if (!me) return shell(<Notice tone="amber">This sign-in is not linked to a participant, so there is no personal schedule to show.</Notice>);
 
   const [assignments, timeOff, intervals, upcoming] = await Promise.all([
@@ -145,7 +129,10 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
       </div>
 
       <section className="mt-6">
-        <h2 className="text-base font-semibold">Published shifts</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-base font-semibold">Published shifts</h2>
+          <Link href={`/me/calendar?hl=${me.id}`} className="text-sm text-brand hover:underline" data-testid="see-calendar">See everyone's shifts on the calendar</Link>
+        </div>
         <Card className="mt-2 overflow-x-auto">
           <table className="w-full">
             <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where", ""].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>

@@ -6,7 +6,7 @@ import { cn } from "@/lib/util";
 
 const GROUPS: { title: string; items: [string, string][] }[] = [
   { title: "Setup", items: [["/institutions", "Institutions"], ["/roles", "Roles"], ["/participants", "Participants"], ["/shifts", "Shifts"], ["/categories", "Shift categories"]] },
-  { title: "Schedule", items: [["/intervals", "Intervals"], ["/assignments", "Assignments"], ["/special-days", "Special Staffing Days"], ["/swaps", "Swaps"]] },
+  { title: "Schedule", items: [["/calendar", "Calendar"], ["/intervals", "Intervals"], ["/assignments", "Assignments"], ["/special-days", "Special Staffing Days"], ["/swaps", "Swaps"]] },
   { title: "Time Off & Preferences", items: [["/academic-days", "Academic Days"], ["/vacation", "Vacation"], ["/requests", "Requests Off"]] },
   { title: "Rules", items: [["/rules", "Rules"], ["/rules/new", "Describe a new rule"]] },
 ];
