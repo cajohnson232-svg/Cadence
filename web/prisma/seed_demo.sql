@@ -3,8 +3,8 @@ INSERT INTO "Program" ("id", "systemId", "name", "shortCode", "timezone") VALUES
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_admin', 'coordinator@example.org', 'Pat Coordinator');
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_chief', 'nguyen@example.org', 'Dr. Nguyen');
 INSERT INTO "User" ("id", "email", "name") VALUES ('u_res', 'adams@example.org', 'Dr. Adams');
-INSERT INTO "Institution" ("id", "systemId", "name", "shortCode", "timezone", "address") VALUES ('inst_mhh', 'sys_prog_demo', 'Memorial Hermann Hospital', 'MHH', 'America/Chicago', '6411 Fannin St, Houston, TX');
-INSERT INTO "Institution" ("id", "systemId", "name", "shortCode", "timezone", "address") VALUES ('inst_lbj', 'sys_prog_demo', 'LBJ Hospital', 'LBJ', 'America/Chicago', '5656 Kelley St, Houston, TX');
+INSERT INTO "Institution" ("id", "programId", "name", "shortCode", "timezone", "address") VALUES ('inst_mhh', 'prog_demo', 'Memorial Hermann Hospital', 'MHH', 'America/Chicago', '6411 Fannin St, Houston, TX');
+INSERT INTO "Institution" ("id", "programId", "name", "shortCode", "timezone", "address") VALUES ('inst_lbj', 'prog_demo', 'LBJ Hospital', 'LBJ', 'America/Chicago', '5656 Kelley St, Houston, TX');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_t', 'inst_mhh', 'Trauma', 'T');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_m', 'inst_mhh', 'Medical', 'M');
 INSERT INTO "Area" ("id", "institutionId", "name", "shortCode") VALUES ('area_gp', 'inst_lbj', 'General', 'GP');
@@ -101,7 +101,7 @@ INSERT INTO "Participant" ("id", "programId", "roleId", "firstName", "lastName",
 INSERT INTO "Participant" ("id", "programId", "roleId", "firstName", "lastName", "email", "calendarToken") VALUES ('p17', 'prog_demo', 'role_pgy3', 'Quincy', 'Reyes', 'reyes@example.org', 'cal_p17');
 INSERT INTO "Participant" ("id", "programId", "roleId", "firstName", "lastName", "email", "calendarToken") VALUES ('p18', 'prog_demo', 'role_rot', 'Riley', 'Stone', 'stone@example.org', 'cal_p18');
 INSERT INTO "Membership" ("id", "programId", "userId", "access") VALUES ('m1', 'prog_demo', 'u_admin', 'ADMIN');
-INSERT INTO "Membership" ("id", "programId", "userId", "access", "participantId") VALUES ('m2', 'prog_demo', 'u_chief', 'CHIEF', 'p13');
+INSERT INTO "Membership" ("id", "programId", "userId", "access", "participantId") VALUES ('m2', 'prog_demo', 'u_chief', 'RESIDENT', 'p13');
 INSERT INTO "Membership" ("id", "programId", "userId", "access", "participantId") VALUES ('m3', 'prog_demo', 'u_res', 'RESIDENT', 'p01');
 INSERT INTO "Interval" ("id", "programId", "name", "startDate", "endDate", "status") VALUES ('iv_6', 'prog_demo', 'Block 6', '2026-12-07', '2027-01-03', 'PUBLISHED');
 INSERT INTO "Interval" ("id", "programId", "name", "startDate", "endDate", "status", "requestDeadline", "requestAllowance", "highPriorityAllowance") VALUES ('iv_7', 'prog_demo', 'Block 7', '2027-01-04', '2027-01-31', 'DRAFT', '2026-12-15 23:59:00', 4, 1);

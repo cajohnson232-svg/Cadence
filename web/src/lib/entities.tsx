@@ -47,8 +47,8 @@ const endAfterStart = (v: Values, errors: Record<string, string>) => {
 const list: Entity[] = [
   // ───────────────────────────── Setup ─────────────────────────────
   {
-    slug: "institutions", model: "institution", title: "Institutions", singular: "institution", archivable: true, hasActive: true, scope: "system",
-    description: "The hospitals and sites this system staffs, shared by all of its groups. Areas are the pods inside one (Trauma / Medical, GP / CC).",
+    slug: "institutions", model: "institution", title: "Institutions", singular: "institution", archivable: true, hasActive: true,
+    description: "The hospitals and sites this group staffs. Areas are the pods inside one (Trauma / Medical, GP / CC).",
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "shortCode", label: "Short code", type: "text", required: true, help: "Shown on schedules, e.g. MHH" },

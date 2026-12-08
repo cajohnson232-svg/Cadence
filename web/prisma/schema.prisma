@@ -22,9 +22,9 @@ datasource db {
 
 // ───────────────────────────── Tenancy and access ─────────────────────────────
 //
-// Cadence (the company) > System > Group > ... A system is a customer: a residency, a health system or a staffing
-// company. It owns the institutions (hospitals) its groups work at. A group (model Program, shown as "group") is one
-// schedule-making unit with its own roles, people, shifts, intervals and rules. A system has one group or several.
+// Cadence (the company) > System > Group. A system is a customer: a residency, a health system or a staffing company.
+// A group (model Program, shown as "group") is one schedule-making unit with everything of its own: institutions, roles,
+// people, shift categories, shifts, intervals, time off, swaps and rules. A system has one group or several.
 
 model System {
   id         String    @id @default(cuid())
@@ -33,23 +33,36 @@ model System {
   createdAt  DateTime  @default(now())
   archivedAt DateTime?
 
-  programs     Program[]
-  institutions Institution[]
-  admins       SystemAdmin[]
+  programs Program[]
+  admins   SystemAdmin[]
 }
 
-// A system administrator: may do everything a group administrator may, in every group of the system, and also
-// add groups and decide who administers the system and its groups.
+// A system administrator: may do everything a group administrator may in the system's groups. One with every group
+// (allGroups) also adds groups and decides who administers the system; one limited to some groups (SystemAdminGroup)
+// looks after only those groups and their administrators.
 model SystemAdmin {
   id        String   @id @default(cuid())
   systemId  String
   userId    String
+  allGroups Boolean  @default(true)
   createdAt DateTime @default(now())
 
-  system System @relation(fields: [systemId], references: [id])
-  user   User   @relation(fields: [userId], references: [id])
+  system System             @relation(fields: [systemId], references: [id])
+  user   User               @relation(fields: [userId], references: [id])
+  groups SystemAdminGroup[]
 
   @@unique([systemId, userId])
+}
+
+// The groups a limited system administrator looks after.
+model SystemAdminGroup {
+  systemAdminId String
+  programId     String
+
+  systemAdmin SystemAdmin @relation(fields: [systemAdminId], references: [id], onDelete: Cascade)
+  program     Program     @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@id([systemAdminId, programId])
 }
 
 model Program {
@@ -66,6 +79,7 @@ model Program {
 
   system              System               @relation(fields: [systemId], references: [id])
   memberships         Membership[]
+  institutions        Institution[]
   roles               Role[]
   participants        Participant[]
   shiftCategories     ShiftCategory[]
@@ -82,6 +96,7 @@ model Program {
   swapRequests        SwapRequest[]
   notifications       Notification[]
   supportLog          SupportLog[]
+  systemAdminGroups   SystemAdminGroup[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -150,8 +165,7 @@ model SignInThrottle {
 }
 
 enum AccessLevel {
-  ADMIN // edits everything
-  CHIEF // edits everything
+  ADMIN // group administrator: edits everything in the group, including who has access
   RESIDENT // sees own inputs, submits own requests off
 }
 
@@ -172,10 +186,10 @@ model Membership {
 
 // ─────────────────────────────────── Setup ───────────────────────────────────
 
-// A hospital or site. Owned by the system, shared by its groups (each group has its own shifts there).
+// A hospital or site, as one group staffs it. Each group has its own (two groups at one hospital each have a row).
 model Institution {
   id         String    @id @default(cuid())
-  systemId   String
+  programId  String
   name       String
   shortCode  String
   timezone   String
@@ -183,7 +197,7 @@ model Institution {
   active     Boolean   @default(true)
   archivedAt DateTime?
 
-  system              System                  @relation(fields: [systemId], references: [id])
+  program             Program                 @relation(fields: [programId], references: [id])
   areas               Area[]
   shifts              Shift[]
   assignments         AssignmentInstitution[]
@@ -191,7 +205,7 @@ model Institution {
   rules               RuleTarget[]
   scheduledShifts     ScheduledShift[]
 
-  @@unique([systemId, shortCode])
+  @@unique([programId, shortCode])
 }
 
 // A pod or zone inside an institution (e.g. Trauma / Medical, GP / CC). Optional.

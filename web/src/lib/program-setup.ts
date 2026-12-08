@@ -18,16 +18,51 @@ export async function setupNeeded(): Promise<boolean> {
 }
 
 /** What every new program starts with: the standard rules (all editable), shift categories and roles. */
-export async function addProgramDefaults(tx: Tx, programId: string) {
+export async function addProgramDefaults(tx: Tx, programId: string, opts: { rulesOnly?: boolean } = {}) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const r of (templates as any).systemRules as { template: string; level: "HARD" | "SOFT"; params: object; weight?: number; priority?: number }[])
     await tx.rule.create({ data: { programId, scope: "PROGRAM", template: r.template, params: r.params, level: r.level, weight: r.weight ?? null, priority: r.priority ?? null, source: "SYSTEM", status: "PUBLISHED", publishedAt: new Date() } });
+  if (opts.rulesOnly) return;
   await tx.shiftCategory.createMany({ data: [
     { programId, name: "Day", sortOrder: 0, isNight: false },
     { programId, name: "Evening", sortOrder: 1, isNight: false },
     { programId, name: "Night", sortOrder: 2, isNight: true },
   ] });
   await tx.role.createMany({ data: [1, 2, 3, 4].map((level) => ({ programId, name: `PGY-${level}`, level })) });
+}
+
+/** Start a new group with a copy of another group's setup: its institutions (with areas), roles, shift categories and
+ *  shifts (with who can work each). Nothing else is copied: no people, intervals, time off, rules or schedules. The new
+ *  group gets the standard rules. Archived items are left behind. Returns how many of each were copied. */
+export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
+  const [insts, roles, cats, shifts] = await Promise.all([
+    tx.institution.findMany({ where: { programId: fromId, archivedAt: null }, include: { areas: true } }),
+    tx.role.findMany({ where: { programId: fromId, archivedAt: null } }),
+    tx.shiftCategory.findMany({ where: { programId: fromId } }),
+    tx.shift.findMany({ where: { programId: fromId, archivedAt: null }, include: { roleSettings: true } }),
+  ]);
+  const instMap = new Map<string, string>(), areaMap = new Map<string, string>(), roleMap = new Map<string, string>(), catMap = new Map<string, string>();
+  for (const i of insts) {
+    const n = await tx.institution.create({ data: { programId: toId, name: i.name, shortCode: i.shortCode, timezone: i.timezone, address: i.address, active: i.active } });
+    instMap.set(i.id, n.id);
+    for (const a of i.areas) areaMap.set(a.id, (await tx.area.create({ data: { institutionId: n.id, name: a.name, shortCode: a.shortCode } })).id);
+  }
+  for (const r of roles) roleMap.set(r.id, (await tx.role.create({ data: { programId: toId, name: r.name, level: r.level, defaultMinShifts: r.defaultMinShifts, defaultMaxShifts: r.defaultMaxShifts, active: r.active } })).id);
+  for (const c of cats) catMap.set(c.id, (await tx.shiftCategory.create({ data: { programId: toId, name: c.name, sortOrder: c.sortOrder, isNight: c.isNight, balanceGroup: c.balanceGroup, color: c.color } })).id);
+  let nShifts = 0;
+  for (const sh of shifts) {
+    if (!instMap.has(sh.institutionId) || !catMap.has(sh.categoryId)) continue;          // its institution was archived
+    const n = await tx.shift.create({ data: {
+      programId: toId, institutionId: instMap.get(sh.institutionId)!, areaId: sh.areaId ? areaMap.get(sh.areaId) ?? null : null, categoryId: catMap.get(sh.categoryId)!,
+      name: sh.name, startMinute: sh.startMinute, durationMinutes: sh.durationMinutes, daysOfWeek: sh.daysOfWeek, countsAsPreviousDay: sh.countsAsPreviousDay,
+      minParticipants: sh.minParticipants, maxParticipants: sh.maxParticipants, active: sh.active, isBackup: sh.isBackup,
+      backupRules: sh.backupRules ?? undefined, backupRulesText: sh.backupRulesText } });
+    const grid = sh.roleSettings.filter((r: { roleId: string }) => roleMap.has(r.roleId)).map((r: { roleId: string; eligible: boolean; requiredCount: number }) => ({ shiftId: n.id, roleId: roleMap.get(r.roleId)!, eligible: r.eligible, requiredCount: r.requiredCount }));
+    if (grid.length) await tx.shiftRole.createMany({ data: grid });
+    nShifts++;
+  }
+  await addProgramDefaults(tx, toId, { rulesOnly: true });
+  return { institutions: insts.length, roles: roles.length, categories: cats.length, shifts: nShifts };
 }
 
 /** Load the made-up demo program (18 people, two hospitals, one interval ready to schedule). Only into a database with no programs. */
@@ -124,12 +159,8 @@ export async function wipeProgram(programId: string): Promise<void> {
     await tx.$executeRaw`DELETE FROM "Membership" WHERE "programId" = ${p} AND access <> 'ADMIN'`;
     await tx.$executeRaw`UPDATE "Membership" SET "participantId" = NULL WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "Participant" WHERE "programId" = ${p}`;
-    // institutions belong to the system: removed only when this is the system's one group (others may work there)
-    const { systemId } = await tx.program.findUniqueOrThrow({ where: { id: p }, select: { systemId: true } });
-    if ((await tx.program.count({ where: { systemId } })) === 1) {
-      await tx.$executeRaw`DELETE FROM "Area" WHERE "institutionId" IN (SELECT id FROM "Institution" WHERE "systemId" = ${systemId})`;
-      await tx.$executeRaw`DELETE FROM "Institution" WHERE "systemId" = ${systemId}`;
-    }
+    await tx.$executeRaw`DELETE FROM "Area" WHERE "institutionId" IN (SELECT id FROM "Institution" WHERE "programId" = ${p})`;
+    await tx.$executeRaw`DELETE FROM "Institution" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "Role" WHERE "programId" = ${p}`;
     await tx.$executeRaw`DELETE FROM "ShiftCategory" WHERE "programId" = ${p}`;
     for (const { userId } of leaving) await retireIfNoAccess(tx, userId);       // people left with no access anywhere lose their sign-in
