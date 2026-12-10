@@ -66,6 +66,16 @@ Published schedules only, as a month-style grid (a list of days on a phone):
 Files: `src/lib/published-calendar.ts` (what is shown and who may see it), `src/components/published-calendar.tsx`,
 `src/components/calendar-page.tsx`, `src/components/resident-shell.tsx`.
 
+**Import people** (9 Dec 2026; **Import from a spreadsheet** on Participants, `/import/people`). Upload an .xlsx or
+.csv, or paste rows copied from a spreadsheet. Any tab with a header row holding a name column ("Name", "Faculty",
+or "First name" and "Last name") and an "Email" column is offered; a phone column is used if there is one. Names may
+be "Last, First" or "First Last"; emails are stored in lower case; 10-digit phone numbers become 713-555-0100. Blank
+rows and repeated header rows are skipped; rows with no email, a bad email, a one-word name or an email already used
+higher up are listed with the reason and left out. Everyone is shown before anything is added, and people already in
+the group (same email) are skipped. Choose one of the group's roles or type a new one. **Only participants are made:
+no sign-ins and no notifications**; give sign-ins later from Sign-in & access. Recorded in the audit log. Files:
+`src/lib/people-import.ts`, `src/app/import-actions.ts`, `src/components/import-people.tsx`.
+
 Left navigation, grouped as in the spec:
 
 * **Setup**: Institutions (with areas), Roles (with shift eligibility), Participants, Shifts (with the role grid), Shift categories
@@ -454,6 +464,7 @@ Everything signs in through the real sign-in form.
 
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
+    node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
     node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)

@@ -35,6 +35,7 @@ export async function EntityListPage({ slug, sp }: { slug: string; sp: SP }) {
   return (
     <>
       <PageHeader title={e.title} description={e.description}>
+        {slug === "participants" && <Link href="/import/people" className={buttonVariants({ variant: "outline" })}>Import from a spreadsheet</Link>}
         <Link href={`/${slug}/new`} className={buttonVariants()}>New {e.singular}</Link>
       </PageHeader>
       <Flash sp={sp} />
