@@ -5,8 +5,10 @@ import { COMPILER_VERSION, fingerprint } from "./engine";
 
 /**
  * What stands between a schedule and publishing it.
- *   blocked   cannot be published at all (not finished, or it breaks a hard rule)
- *   caveats   can be published, but only with an explicit tick (open shifts, or inputs changed since it was generated)
+ *   blocked     cannot be published at all (not finished)
+ *   violations  hard rules broken: a hard stop, published only with "Publish anyway" (Cade, 9 Dec 2026: no reason asked,
+ *               nothing extra logged)
+ *   caveats     can be published, but only with an explicit tick (open shifts, or inputs changed since it was generated)
  */
 /** Every stored shift checked against the role grid as it is now, independently of the engine: a person may only be on
  *  a shift (or a backup day) their role is eligible for. A special-day shift uses the grid of the shift it copies. */
@@ -78,8 +80,7 @@ export async function publishChecks(sid: string, programId: string) {
   const open = await db.scheduledShift.count({ where: { scheduleId: sid, participantId: null, backup: false } });
   const backupOpen = await db.scheduledShift.count({ where: { scheduleId: sid, participantId: null, backup: true } });
   const stale = !!sch.inputHash && sch.inputHash !== fingerprint((await compileInterval(sch.intervalId)).config);
-  const blocked = sch.runStatus !== "DONE" ? "Only a finished schedule can be published."
-    : violations.length ? `This schedule breaks ${violations.length} hard rule${violations.length === 1 ? "" : "s"} and cannot be published.` : null;
+  const blocked = sch.runStatus !== "DONE" ? "Only a finished schedule can be published." : null;
   const caveats = [
     ...(open ? [`${open} shift${open === 1 ? " is" : "s are"} still open`] : []),
     ...(backupOpen ? [`${backupOpen} backup day${backupOpen === 1 ? " has" : "s have"} nobody on backup`] : []),
@@ -88,13 +89,15 @@ export async function publishChecks(sid: string, programId: string) {
   return { sch, violations, causes, open, backupOpen, stale, blocked, caveats };
 }
 
-export type PublishResult = { ok: true; intervalName: string; open: number; stale: boolean } | { ok: false; error: string };
+export type PublishResult = { ok: true; intervalName: string; open: number; stale: boolean; broken: number } | { ok: false; error: string };
 
 /** Publish a schedule: it replaces whatever is published for the interval, and the interval becomes published. */
-export async function publish(sid: string, programId: string, confirmed: boolean): Promise<PublishResult> {
+export async function publish(sid: string, programId: string, confirmed: boolean, anyway = false): Promise<PublishResult> {
   const c = await publishChecks(sid, programId);
   if (!c) return { ok: false, error: "That schedule does not exist." };
   if (c.blocked) return { ok: false, error: c.blocked };
+  const n = c.violations.length;
+  if (n && !anyway) return { ok: false, error: `Not published: it breaks ${n} hard rule${n === 1 ? "" : "s"}. Choose Publish anyway to publish it as it is.` };
   if (c.caveats.length && !confirmed) return { ok: false, error: `Not published: ${c.caveats.join(", and ")}. Tick the box to publish anyway.` };
   const now = new Date(), intervalId = c.sch.intervalId;
   await db.$transaction([
@@ -102,7 +105,7 @@ export async function publish(sid: string, programId: string, confirmed: boolean
     db.schedule.update({ where: { id: sid }, data: { status: "PUBLISHED", publishedAt: now } }),
     db.interval.update({ where: { id: intervalId }, data: { status: "PUBLISHED", publishedAt: now, lockedAt: c.sch.interval.lockedAt ?? now } }),
   ]);
-  return { ok: true, intervalName: c.sch.interval.name, open: c.open, stale: c.stale };
+  return { ok: true, intervalName: c.sch.interval.name, open: c.open, stale: c.stale, broken: n };
 }
 
 /** Take an interval's published schedule back to a draft. The interval stays locked. Returns the schedule's id, if there was one. */

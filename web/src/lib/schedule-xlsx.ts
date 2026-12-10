@@ -312,7 +312,7 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
     line(["Request days granted", rep ? `${requested - missed} of ${requested}` : "–"]);
 
     if (violations.length) {
-      section("Hard rules broken (this schedule cannot be published)");
+      section("Hard rules broken (publishing it needs Publish anyway)");
       for (const v of violations) note(v, true);
       for (const c of checks.causes) note(c);
     }

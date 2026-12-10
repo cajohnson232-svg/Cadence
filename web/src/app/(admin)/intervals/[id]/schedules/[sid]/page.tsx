@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { settleRun } from "@/lib/engine";
 import { publishChecks } from "@/lib/schedules";
 import { discardSchedule, optimizeSchedule, publishSchedule, unpublishSchedule } from "@/app/actions";
+import { PublishAnyway } from "@/components/publish-anyway";
 import { BUDGETS } from "@/lib/engine";
 import { Select } from "@/components/ui/input";
 import { GOALS, categoryColors, fmtDuration, fmtWhen, shortCodes, standing, tint } from "@/lib/schedule-view";
@@ -146,7 +147,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
               Download this schedule with &ldquo;Download Excel&rdquo; or &ldquo;Download CSV&rdquo;, change who works which shift and who is on backup (on the
               By person sheet, where BU marks a backup day, or on the By shift sheet, not both), and upload it here. It is compared with {sch.label ?? "this schedule"}, every hard rule is checked again by the same
               checker the engine uses, and it is saved as a new draft listing every change. This schedule is not changed. Publish the new draft
-              from its own page; one that breaks a hard rule cannot be published until it is fixed. Shift times come from the schedule, not the file;
+              from its own page; one that breaks a hard rule lists them there, and can only be published with Publish anyway. Shift times come from the schedule, not the file;
               backup days are checked against the backup rules too.
             </p>
             <input type="file" name="file" required accept=".xlsx,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" aria-label="Edited schedule file" className="block text-xs" />
@@ -163,7 +164,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
       )}
       {violations.length > 0 && (
         <Notice tone="red">
-          <p className="font-medium">The independent rule check found {violations.length} hard rule{violations.length === 1 ? "" : "s"} broken. This schedule cannot be published.</p>
+          <p className="font-medium">The independent rule check found {violations.length} hard rule{violations.length === 1 ? "" : "s"} broken. Publishing it needs Publish anyway.</p>
           <ul className="mt-1 list-disc pl-5">{violations.slice(0, 20).map((v, i) => <li key={i}>{v}</li>)}</ul>
           {violations.length > 20 && <p className="mt-1">… and {violations.length - 20} more.</p>}
           {checks.causes.map((c, i) => <p key={"c" + i} className="mt-2 font-medium" data-testid="grid-cause">{c}</p>)}
@@ -216,6 +217,8 @@ export default async function ScheduleReview({ params, searchParams }: { params:
           </p>
           {checks.blocked ? (
             <p className="mt-3 text-sm font-medium text-red-700" data-testid="publish-blocked">{checks.blocked}</p>
+          ) : checks.violations.length ? (
+            <div className="mt-3"><PublishAnyway action={publishSchedule.bind(null, sid)} violations={checks.violations} causes={checks.causes} caveats={checks.caveats} /></div>
           ) : (
             <form action={publishSchedule.bind(null, sid)} className="mt-3 flex flex-wrap items-center gap-4">
               {checks.caveats.length > 0 && (

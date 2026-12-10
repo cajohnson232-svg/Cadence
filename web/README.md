@@ -171,7 +171,7 @@ schedule, so its backup days can differ. A schedule whose inputs have changed si
 * **Shift eligibility.** Every person is now sent to the engine with their own list of allowed shifts, taken from the
   role grid every time (before, the list was only sent when the grid could not be expressed as "PGY-x and up"). On top
   of the engine's own checker, the site checks every stored shift and backup day against the role grids as they are
-  now: any mismatch is listed on the review page and the schedule cannot be published, even with the tick (for
+  now: any mismatch is listed on the review page as a broken hard rule, so publishing it needs Publish anyway (for
   example when a grid is changed after the schedule was generated). An extra shift on a special staffing day must say
   which normal shift it is like; that shift's grid decides who can work it. Optimize matches shifts by id, so two
   shifts with the same name and times are never confused.
@@ -222,8 +222,10 @@ switch for requests, and "Download engine input", which is the JSON the Python e
   with the reason nobody else can take them, the goals in priority order with their scores, per-person figures,
   the independent rule check, and a spreadsheet download.
 * **Publish** shows the shifts to participants (their page and calendar link), marks the interval published,
-  and makes the schedule's last week the starting point for the next interval. Publishing is refused if the rule
-  check found a hard rule broken. It needs a deliberate tick if shifts are still open or if the inputs have
+  and makes the schedule's last week the starting point for the next interval. The Publish button is always
+  there. If the rule check found hard rules broken, it opens a **hard stop** listing every one (and any open shifts or
+  changed inputs), with Cancel and **Publish anyway** (since 9 Dec 2026; no reason is asked for and nothing beyond the
+  usual publish entry is logged). Otherwise it needs a deliberate tick if shifts are still open or if the inputs have
   changed since the schedule was generated (the review page says so). Publishing a newer schedule replaces the
   older one; **Unpublish** takes it back to a draft; drafts can be discarded.
 * Every run is kept as its own schedule until discarded. Generating, cancelling, publishing, unpublishing and
@@ -317,7 +319,7 @@ saved**: a file that does not read as this interval's schedule, an unchanged fil
 interval, a shift on a day it does not run, more people on a shift than its maximum, someone twice on one shift.
 **Otherwise saved as a new draft** "Run 1 (uploaded)", with every change listed person by person, the file's name,
 anything that could not be read, and anyone left with no shifts. The run it came from is not changed. It is published
-like any other schedule: a draft that breaks a hard rule (shown on its page) cannot be published until fixed. **Backup
+like any other schedule: a draft that breaks a hard rule (shown on its page) is published only with Publish anyway. **Backup
 (on call) days are read from the file too**: a BU cell on "By person" (or the backup line's name, when there is more
 than one line), a backup line on "By shift", a backup row of the CSV. They are checked against the backup rules (who
 can take it, days between, not around nights or vacation, ...); two people on one backup day is refused. A file with no
@@ -465,6 +467,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
     node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
+    node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
     node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)

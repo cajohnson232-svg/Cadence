@@ -244,7 +244,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
               {issues.map((i, k) => { const e = explainIssue(i.text); return <li key={k}><b>{i.resident ? name.get(i.resident) : "Schedule"}</b>: {i.text} <span className="text-xs text-muted">({e.rule})</span></li>; })}
             </ul>
           )}
-          {issues.length > 0 && <p className="mt-2 text-xs text-muted">You can save with rules broken, but the draft cannot be published until they are fixed.</p>}
+          {issues.length > 0 && <p className="mt-2 text-xs text-muted">You can save with rules broken. Publishing the draft then needs Publish anyway, which lists them first.</p>}
         </section>
         <section className="rounded-lg border border-line bg-white p-3">
           <h2 className="mb-1 text-sm font-semibold">Changes ({changes.length})</h2>

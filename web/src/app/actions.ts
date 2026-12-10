@@ -370,7 +370,8 @@ export async function publishSchedule(sid: string, fd: FormData) {
   const sch = await mySchedule(sid, s.programId);
   if (!sch) return back("/intervals", "error", "That schedule does not exist.");
   const here = `/intervals/${sch.intervalId}/schedules/${sid}`;
-  const r = await publish(sid, s.programId, fd.get("confirm") === "on");
+  const anyway = fd.get("anyway") === "on";
+  const r = await publish(sid, s.programId, fd.get("confirm") === "on" || anyway, anyway);
   if (!r.ok) return back(here, "error", r.error);
   await audit(s, sid, "publish", { openShifts: r.open, inputsChanged: r.stale });
   await notify((await groupPeople(s.programId)).filter((m) => m.userId !== s.userId).map((m) => ({
@@ -379,7 +380,7 @@ export async function publishSchedule(sid: string, fd: FormData) {
     link: m.participantId ? "/me" : here })));
   sendSoon();
   revalidatePath("/", "layout");
-  back(here, "notice", `${r.intervalName} is published. Participants can now see their shifts, and calendar links are updated.`);
+  back(here, "notice", `${r.intervalName} is published${r.broken ? `, with ${r.broken} hard rule${r.broken === 1 ? "" : "s"} broken` : ""}. Participants can now see their shifts, and calendar links are updated.`);
 }
 
 export async function unpublishSchedule(intervalId: string, returnTo: string) {
