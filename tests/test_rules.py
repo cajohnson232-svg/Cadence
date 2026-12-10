@@ -147,4 +147,44 @@ for PP, rr, chosen, want in [(P, r, run7, False), (P, r, run7[:6], True), (Ph, P
     others = [m for m in check(PP, rr, PP.hist[rr.id] + list(chosen)) if "in a row" not in m]
     assert others or legal == want, (legal, want, others)
 print("the exact model agrees on every one of these")
+
+# ---- academic time counted as a day worked for days in a row, unless a night was worked the day before (9 Dec 2026) ----
+cfg_a = make_config((8,), 12, seed=33)
+cfg_a["rules"]["max_consecutive_days"] = 3
+cfg_a["rules"]["academic_work"] = ["Academic time"]
+Pa = Problem(cfg_a)
+ses = next(a for a in Pa.academic if a.day >= 4)
+ok_for = lambda P, rr, s: s.min_pgy <= rr.pgy and P.static_block_reason(rr, s) is None           # noqa: E731
+ra = next(x for x in Pa.residents if Pa.attends(x, ses) and not Pa.hist[x.id] and not x.vacation and not x.mandatory_off
+          and not x.chief_days and all(any(ok_for(Pa, x, s) and not Pa.is_night(s) for s in Pa.slot_list if s.day == ses.day - k) for k in (1, 2, 3))
+          and any(ok_for(Pa, x, s) and Pa.is_night(s) for s in Pa.slot_list if s.day == ses.day - 1))
+D = ses.day
+day_of = lambda P, rr, d: min((s for s in P.slot_list if s.day == d and not P.is_night(s) and ok_for(P, rr, s)), key=lambda s: s.start)  # noqa: E731
+night_of = lambda P, rr, d: next(s for s in P.slot_list if s.day == d and P.is_night(s) and ok_for(P, rr, s))                   # noqa: E731
+runs = lambda P, rr, sh: [m for m in check(P, rr, sh) if "in a row" in m]                                                       # noqa: E731
+three = [day_of(Pa, ra, D - k) for k in (3, 2, 1)]
+v = runs(Pa, ra, three)
+assert v == [f"4 days worked in a row, {Pa.label(D - 3)} to {Pa.label(D)} (limit 3), counting Academic time on {Pa.label(D)}"], v
+print(f"rejected: 3 days of shifts, then the academic day -> {v[0]}")
+after_night = three[:2] + [night_of(Pa, ra, D - 1)]
+assert not runs(Pa, ra, after_night), runs(Pa, ra, after_night)
+print("allowed:  the same, but a night shift the day before: the academic day does not count")
+cfg_n = copy.deepcopy(cfg_a); cfg_n["rules"]["academic_work"] = []
+Pn = Problem(cfg_n)
+assert not runs(Pn, Pn.by_id[ra.id], [Pn.slots[s.key] for s in three])
+print("allowed:  without the setting, academic days do not count")
+cfg_v = copy.deepcopy(cfg_a); next(x for x in cfg_v["residents"] if x["id"] == ra.id)["vacation"] = [D]
+Pv = Problem(cfg_v)
+assert not runs(Pv, Pv.by_id[ra.id], [Pv.slots[s.key] for s in three])
+print("allowed:  on vacation that day: not at the session, so it does not count")
+# the exact model agrees
+for PP, rr, chosen, want in [(Pa, ra, three, False), (Pa, ra, after_night, True), (Pa, ra, three[1:], True), (Pn, Pn.by_id[ra.id], [Pn.slots[s.key] for s in three], True)]:
+    b = Block(PP, rr, PP.balance_share())
+    x = np.zeros(b.nx)
+    for s in chosen:
+        x[b.xpos[s.key]] = 1
+    legal = b.broken_rows(b.complete(x)) == 0
+    others = [m for m in check(PP, rr, PP.hist[rr.id] + list(chosen)) if "in a row" not in m]
+    assert others or legal == want, (legal, want, others, [s.name for s in chosen])
+print("the exact model agrees on the academic-day cases")
 print("ALL RULE TESTS PASSED")

@@ -20,6 +20,11 @@ configs = {
     "8h+10h+12h, late overnights, excused academic time": make_config((8, 10, 12), 12, seed=22, late_nights=True,
                                                                          academic_policy="excused"),
 }
+# academic time counted as a day worked for days-in-a-row, unless a night was worked the day before (9 Dec 2026)
+_acw = make_config((8, 12), 12, seed=41)
+_acw["rules"]["academic_work"] = ["Academic time"]
+_acw["rules"]["max_consecutive_days"] = 4
+configs["8h+12h, academic time counts as a day worked (limit 4)"] = _acw
 # a few residents with a personal limit on days worked in a row (the program's is 6)
 for cfg in configs.values():
     for i, r in enumerate(cfg["residents"]):

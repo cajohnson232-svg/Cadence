@@ -71,6 +71,7 @@ export async function ruleChat(opts: {
       ].join("\n");
       const ctxText = `${contextBlock({ today: opts.ctx.today, roles: opts.ctx.roles, institutions: opts.ctx.institutions, categories: opts.ctx.categories, participants: opts.ctx.participants })}
 Shifts (id: name @ institution): ${(opts.ctx.shifts ?? []).map((x) => `${x.id}: ${x.name} @ ${x.institution}`).join("; ")}
+Academic days (names): ${(opts.ctx.academicDays ?? []).join("; ") || "none"}
 
 Templates:
 ${JSON.stringify(templates)}

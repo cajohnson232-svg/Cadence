@@ -112,6 +112,8 @@ class Rules:
     pod_tolerance_shifts: int = 1           # |pod A - pod B| up to this is "balanced"
     site_share_tolerance_shifts: int = 1    # within this many shifts of a person's target split between sites is "met"
     max_consecutive_days: int | None = 6    # hard: days worked in a row (a shift counts on the day it belongs to); None/0 = no limit
+    academic_work: tuple = ()               # academic sessions (by name) that count as a day worked for the limit above,
+                                            # for whoever attends, unless they worked a night shift the day before
     history_days: int = 7
 
 
@@ -126,6 +128,8 @@ class Problem:
             rc["max_week_minutes"] = to_min(rc.pop("max_week_hours"))
         if "min_rest_hours" in rc:
             rc["min_rest_minutes"] = to_min(rc.pop("min_rest_hours"))
+        if "academic_work" in rc:
+            rc["academic_work"] = tuple(str(x) for x in rc["academic_work"] or ())
         self.rules = Rules(**rc)
         H = self.rules.history_days
 
@@ -274,6 +278,14 @@ class Problem:
     def max_run(self, r):
         """Most days in a row this person may work (None = no limit)."""
         return r.max_consecutive_days or self.R(r).max_consecutive_days or None
+
+    def academic_work_days(self, r) -> dict:
+        """Days (this block and the week before) on which an academic session this person attends counts as a day
+        worked for days-in-a-row, by session name. Whether a night the day before cancels it is for the caller."""
+        names = {x.casefold() for x in self.R(r).academic_work}
+        if not names:
+            return {}
+        return {a.day: a.name for a in self.academic if a.name.casefold() in names and self.attends(r, a)}
 
     def is_night(self, s: Shift) -> bool:
         return s.cat in self.night_cats

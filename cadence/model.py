@@ -110,13 +110,20 @@ class Block:
                 self._row(work(d), hi=1)
 
         # at most L days worked in a row: every L+1 consecutive days hold at most L shifts (one per day, above).
-        # Only windows where every day has a possible shift can break it; history days are fixed at what was worked.
+        # Only windows where every day can be a day worked can break it; history days are fixed at what was worked.
+        # An academic session named in the rule counts as a day worked for whoever attends it, unless they worked a
+        # night shift the day before: that day is worked = max(its shifts, 1 - night the day before).
         L = P.max_run(r)
         if L:
+            acad = P.academic_work_days(r)
+            worked = {}
+            for d in acad:
+                rows = [([(X(s), -1)], 0) for s in byday.get(d, ())] + [(night(d - 1), 1)]
+                worked[d] = [(self._aux("min", 0, 1, rows), 1)]
             for w in range(-H, n - L):
                 window = range(w, w + L + 1)
-                if w + L >= 0 and all(byday.get(e) for e in window):
-                    self._row([t for e in window for t in work(e)], hi=L)
+                if w + L >= 0 and all(byday.get(e) or e in worked for e in window):
+                    self._row([t for e in window for t in (worked[e] if e in worked else work(e))], hi=L)
 
         # rest after a shift >= its own length (carries across the block boundary)
         for a in mine:

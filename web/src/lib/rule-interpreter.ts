@@ -15,6 +15,7 @@ export type InterpreterContext = {
   institutions: (Named & { shortCode: string })[];
   categories: (Named & { isNight: boolean })[];
   shifts?: (Named & { institution: string })[];   // for rules that name particular shifts
+  academicDays?: string[];                         // names, for rules that count an academic day as a day worked
 };
 export type Proposal = {
   template: string;

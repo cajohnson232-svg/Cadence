@@ -393,6 +393,18 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       : { excused: s.excused, also_attend: s.also, ...(s.roleIds.length ? { pgy: [...new Set(s.roleIds.map((r) => roles[r].level))].sort((a, b) => a - b) } : {}) }),
   }));
   const series = await db.academicDay.findMany({ where: { programId: pid, active: true, archivedAt: null }, include: { roles: true, _count: { select: { exceptions: true } } }, orderBy: { id: "asc" } });
+  // academic days that count as a day worked for days-in-a-row (whole-program hard rule only; matched by name)
+  const seriesNames = new Map(series.map((a) => [a.name.trim().toLowerCase(), a.name]));
+  const academicWork = new Set<string>();
+  for (const r of live.filter((r) => r.template === "max_days_in_a_row" && Array.isArray(r.params.count_academic) && r.params.count_academic.length)) {
+    if (r.scope !== "PROGRAM" || r.level !== "HARD") { warn.push(`'${TEMPLATE[r.template].label}' (${target(r)}): academic days count as a day worked only on a hard rule for everyone; ignored here.`); continue; }
+    for (const name of r.params.count_academic as string[]) {
+      const hit = seriesNames.get(String(name).trim().toLowerCase());
+      if (hit) academicWork.add(hit);
+      else warn.push(`'${TEMPLATE[r.template].label}': no academic day is called "${name}", so it is not counted as a day worked.`);
+    }
+  }
+  if (academicWork.size) cfgRules.academic_work = [...academicWork];
   for (const a of series) {
     const count = sessions.filter((s) => s.academicDayId === a.id && s.date >= start).length;
     if (a.participantId && !count) continue;

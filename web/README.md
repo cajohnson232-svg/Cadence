@@ -185,6 +185,13 @@ schedule, so its backup days can differ. A schedule whose inputs have changed si
 * **At most 6 days worked in a row** (a new standard rule, "Max days worked in a row", hard). A day counts when a
   shift belongs to it, so a night counts on the evening it starts; backup (on call) does not count; the previous
   interval's last week does. It can be set per role or person to a smaller number; the tightest applies.
+  **Academic days can count as a day worked** (10 Dec 2026): the whole-program hard rule can name academic days
+  (`count_academic`, e.g. "Conference"). Such a session counts as a day worked for everyone who attends it (by its
+  roles and personal exceptions, not on vacation), unless they worked a night shift the day before; the previous
+  interval's last week counts too. The engine and the independent rule check count it the same way, and the check says
+  so ("…, counting Conference on Thu 01/21"). A name that matches no academic day, or the setting on a rule for fewer
+  people, is reported on the compiled rules and not used. UT Houston's rule was set this way by migration
+  `0012_uth_conference_counts`, as Cade asked, because no AI key was set yet.
 
 **Minimum and maximum headcount (19 Nov 2026).** A shift's minimum headcount must be filled; places above it, up
 to its maximum, are optional. The engine uses an optional place only where it gets someone to their minimum number
@@ -474,6 +481,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)
     npm run db:reset && npx tsx tests/engine-check.ts  # 46 checks on the engine runner, including optimize, no browser needed
+    npm run db:reset && npx tsx tests/academic-work-check.ts  # 9 checks: an academic day counted as a day worked (wording, engine input, warnings)
     npm run db:reset && npx tsx tests/hard-rules-check.ts  # 25 checks: role grid, institutions and 6 days in a row, both solvers and optimize, the pre-run check, the review page's causes (about 4 minutes)
     npm run db:reset && npx tsx tests/optional-places-check.ts  # 11 checks: shifts that can take 1-2 and a 0-1 Dugout used to reach everyone's minimum (about 2 minutes)
     npm run db:reset && npx tsx tests/grid-property-check.ts  # 150 random role grids (with roles sharing levels): what the engine is told equals the grid and institutions, for every person and shift

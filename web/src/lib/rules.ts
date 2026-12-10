@@ -163,12 +163,14 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
 
 /** What the plain-English readers may know about the program: names and ids only. */
 export async function interpreterContext(programId: string) {
-  const [people, roles, inst, cats, shifts] = await Promise.all([
+  const [people, roles, inst, cats, shifts, academic] = await Promise.all([
     db.participant.findMany({ where: { programId, archivedAt: null } }), db.role.findMany({ where: { programId, archivedAt: null } }),
     db.institution.findMany({ where: { ...instOf(programId), archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
+    db.academicDay.findMany({ where: { programId, active: true, archivedAt: null, participantId: null }, select: { name: true } }),
   ]);
   return {
+    academicDays: [...new Set(academic.map((a) => a.name))],
     shifts: shifts.map((x) => ({ id: x.id, name: x.name, institution: x.institution.shortCode })),
     today: new Date().toISOString().slice(0, 10),
     participants: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, lastName: p.lastName, roleId: p.roleId })),

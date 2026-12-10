@@ -91,14 +91,19 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
         if len(group) > 1 and any(not s.hist for s in group):
             V.append(f"two shifts on {P.label(d)}")
     # days worked in a row (a day counts when a shift belongs to it; the previous block's last week counts too)
+    # an academic session named in the rule counts as a day worked, unless a night shift was worked the day before
     L = P.max_run(r)
     if L:
-        worked_days, cur_days = sorted(per_day), {s.day for s in cur}
+        nights = {s.day for s in shifts if P.is_night(s)}
+        acad = {d: name for d, name in P.academic_work_days(r).items() if d - 1 not in nights}
+        worked_days, cur_days = sorted(set(per_day) | set(acad)), {s.day for s in cur} | {d for d in acad if d >= 0}
         run = []
         for d in worked_days + [None]:
             if run and (d is None or d != run[-1] + 1):
                 if len(run) > L and cur_days & set(run):
-                    V.append(f"{len(run)} days worked in a row, {P.label(run[0])} to {P.label(run[-1])} (limit {L})")
+                    counted = [f"{acad[e]} on {P.label(e)}" for e in run if e in acad and e not in per_day]
+                    V.append(f"{len(run)} days worked in a row, {P.label(run[0])} to {P.label(run[-1])} (limit {L})"
+                             + (f", counting {', '.join(counted)}" if counted else ""))
                 run = []
             if d is not None:
                 run.append(d)

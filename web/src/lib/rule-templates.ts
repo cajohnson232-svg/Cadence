@@ -50,6 +50,11 @@ export function ruleText(template: string, params: Any, names: Record<string, st
     const b = look(params.participant_id ?? "?");
     return params.together ? `Only works when ${b} is also on (every shift overlaps one of ${b}'s)` : `Never on shift at the same time as ${b}`;
   }
+  if (template === "max_days_in_a_row" && Array.isArray(params?.count_academic) && params.count_academic.length) {
+    const a: string[] = params.count_academic;
+    const list = a.length === 1 ? a[0] : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`;
+    return `${t.sentence.replace("{n}", String(params.n ?? "?"))}. ${list} ${a.length === 1 ? "counts" : "count"} as a day worked for everyone who attends, unless they worked a night shift the day before`;
+  }
   if (template === "unavailable") {
     const parts: string[] = [];
     if (params.category_ids?.length) parts.push(params.category_ids.map(look).join("/") + " shifts");
