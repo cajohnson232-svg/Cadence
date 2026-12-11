@@ -10,8 +10,11 @@ export async function readBackupRules(shiftId: string, text: string): Promise<Ba
   const s = await requireAdmin();
   if (!(await db.shift.findFirst({ where: { id: shiftId, programId: s.programId, isBackup: true } }))) return { error: "That backup shift does not exist." };
   if (text.trim().length < 4) return { error: "Describe the rules first." };
-  const roles = await db.role.findMany({ where: { programId: s.programId, archivedAt: null }, orderBy: { level: "asc" } });
-  return proposeBackupRules(text.slice(0, 2000), { today: new Date().toISOString().slice(0, 10), roles: roles.map((r) => ({ id: r.id, name: r.name, level: r.level })) });
+  const [roles, categories] = await Promise.all([
+    db.role.findMany({ where: { programId: s.programId, archivedAt: null }, orderBy: { level: "asc" } }),
+    db.shiftCategory.findMany({ where: { programId: s.programId }, select: { id: true, name: true, isNight: true } }),
+  ]);
+  return proposeBackupRules(text.slice(0, 2000), { today: new Date().toISOString().slice(0, 10), roles: roles.map((r) => ({ id: r.id, name: r.name, level: r.level })), categories });
 }
 
 export async function saveBackupRules(shiftId: string, input: { text: string; rules: BackupRules; eligibleRoleIds: string[] | null }): Promise<{ error?: string; notice?: string }> {

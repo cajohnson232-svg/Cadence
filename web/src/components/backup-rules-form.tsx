@@ -6,8 +6,8 @@ import { describeBackupRules, type BackupRules } from "@/lib/backup-rules";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 
-export function BackupRulesForm({ shiftId, aiLabel, text: text0, rules: rules0, roles }: {
-  shiftId: string; aiLabel: string; text: string; rules: BackupRules; roles: { id: string; name: string; eligible: boolean }[];
+export function BackupRulesForm({ shiftId, aiLabel, text: text0, rules: rules0, roles, categories = [] }: {
+  shiftId: string; aiLabel: string; text: string; rules: BackupRules; roles: { id: string; name: string; eligible: boolean }[]; categories?: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const [text, setText] = useState(text0);
@@ -57,7 +57,19 @@ export function BackupRulesForm({ shiftId, aiLabel, text: text0, rules: rules0, 
         <label className="flex items-center gap-2"><input type="checkbox" checked={rules.not_after_night} onChange={(e) => set({ not_after_night: e.target.checked })} className="size-4" />Not the day after a night shift</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={rules.not_before_night} onChange={(e) => set({ not_before_night: e.target.checked })} className="size-4" />Not the day before a night shift</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={rules.not_next_to_vacation} onChange={(e) => set({ not_next_to_vacation: e.target.checked })} className="size-4" />Not the day before or after vacation</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={rules.within_days_in_a_row} onChange={(e) => set({ within_days_in_a_row: e.target.checked })} className="size-4" />
+          Not where being called in would make too many days in a row</label>
       </div>
+      {categories.length > 0 && (["not_before_categories", "not_after_categories"] as const).map((key) => (
+        <fieldset key={key} className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" data-testid={`backup-${key}`}>
+          <legend className="sr-only">{key === "not_before_categories" ? "Not the day before a shift of type" : "Not the day after a shift of type"}</legend>
+          <span className="w-56 font-medium">{key === "not_before_categories" ? "Not the day before a shift of type" : "Not the day after a shift of type"}</span>
+          {categories.map((c) => (
+            <label key={c.id} className="flex items-center gap-2"><input type="checkbox" checked={rules[key].includes(c.id)} aria-label={`${key === "not_before_categories" ? "Not the day before" : "Not the day after"} a ${c.name} shift`}
+              onChange={(e) => set({ [key]: e.target.checked ? [...rules[key], c.id] : rules[key].filter((x) => x !== c.id) } as Partial<BackupRules>)} className="size-4" />{c.name}</label>
+          ))}
+        </fieldset>
+      ))}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rules.counts_as_shift} onChange={(e) => set({ counts_as_shift: e.target.checked })} className="size-4" />
         Counts as a worked shift (toward shift totals and hours). Leave unticked for on call only.</label>
       {elig && (
@@ -73,7 +85,7 @@ export function BackupRulesForm({ shiftId, aiLabel, text: text0, rules: rules0, 
           Not understood, so not enforced: &quot;{rules.not_understood}&quot; <button type="button" className="ml-2 underline" onClick={() => set({ not_understood: undefined })}>Dismiss</button>
         </div>
       )}
-      <p className="text-sm text-muted" data-testid="backup-summary">Reads as: {describeBackupRules(rules)}{!elig ? `; ${roles.filter((r) => r.eligible).map((r) => r.name).join(", ") || "nobody"} can take it` : ""}.</p>
+      <p className="text-sm text-muted" data-testid="backup-summary">Reads as: {describeBackupRules(rules, (id) => categories.find((c) => c.id === id)?.name ?? id)}{!elig ? `; ${roles.filter((r) => r.eligible).map((r) => r.name).join(", ") || "nobody"} can take it` : ""}.</p>
       {msg?.error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{msg.error}</p>}
       {msg?.notice && <p role="alert" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{msg.notice}</p>}
       <Button type="button" disabled={busy} onClick={save}>Save backup rules</Button>

@@ -22,6 +22,9 @@ Hard rules (never broken; a day nobody can take is left open, with reasons):
   * not while on a clinical shift, with the configured rest before and after;
   * one backup per person per day, at most max_per_person in the interval, and at least
     min_days_between days between two of one person's backups;
+  * optionally (10 Dec 2026): not the day before a shift of the categories in not_before_categories, not the day
+    after one in not_after_categories, and (within_days_in_a_row) not where being called in would make more days
+    worked in a row than the person's limit (counted as for clinical shifts, academic days that count included);
   * a person's weekly 24 hours free stay free of backup too (ACGME: at-home call is not assigned on
     the free day), in every 7 days, counting the end of the previous block.
 Goals, in order: fill every backup day; spread backups as evenly as possible (smallest maximum per
@@ -55,6 +58,9 @@ class Line:
         self.not_after_night = bool(r.get("not_after_night"))          # not the day after a night shift
         self.not_before_night = bool(r.get("not_before_night"))        # not the day before a night shift
         self.not_next_to_vacation = bool(r.get("not_next_to_vacation"))  # not the day before vacation starts or after it ends
+        self.not_before_cats = set(r.get("not_before_categories") or ())   # not the day before a shift of these categories
+        self.not_after_cats = set(r.get("not_after_categories") or ())     # not the day after a shift of these categories
+        self.within_run = bool(r.get("within_days_in_a_row"))             # being called in must not make too many days in a row
         self.min_per_person = int(r["min_per_person"]) if r.get("min_per_person") else 0   # aimed for: everyone eligible gets this many
 
     def runs(self, P, d):
@@ -101,7 +107,33 @@ def static_reason(P: Problem, L: Line, r, d, shifts):
         return "the day before a night shift"
     if L.not_next_to_vacation and (d - 1 in r.vacation or d + 1 in r.vacation):
         return "next to vacation"
+    for s in shifts:
+        if s.cat in L.not_before_cats and s.day == d + 1:
+            return f"the day before a {s.cat} shift"
+        if s.cat in L.not_after_cats and s.day == d - 1:
+            return f"the day after a {s.cat} shift"
+    if L.within_run:
+        n, lim = run_if_called(P, r, d, shifts), P.max_run(r)
+        if lim and n > lim:
+            return f"would be day {n} in a row if called in"
     return None
+
+
+def run_if_called(P: Problem, r, d, shifts) -> int:
+    """How many days in a row the person would work if called in on day d: d itself plus the days worked right
+    before and after it (a day with a shift; an academic day that counts as a day worked, unless a night was
+    worked the day before; the previous block's last week included). 0 when d is already a day worked."""
+    nights = {s.day for s in shifts if P.is_night(s)}
+    worked = {s.day for s in shifts} | {e for e in P.academic_work_days(r) if e - 1 not in nights}
+    if d in worked:
+        return 0
+    left = 0
+    while d - 1 - left in worked:
+        left += 1
+    right = 0
+    while d + 1 + right in worked:
+        right += 1
+    return left + 1 + right
 
 
 def _free_windows(P, r, shifts, cands):
@@ -308,6 +340,24 @@ def check(P: Problem, assignment, result):
                     V.append(f"{tag}: the day before the {s.name} night shift")
             if l.not_next_to_vacation and (d - 1 in r.vacation or d + 1 in r.vacation):
                 V.append(f"{tag}: next to vacation")
+            for s in shifts:
+                if s.cat in l.not_before_cats and s.day == d + 1:
+                    V.append(f"{tag}: the day before the {s.name} shift ({s.cat})")
+                if s.cat in l.not_after_cats and s.day == d - 1:
+                    V.append(f"{tag}: the day after the {s.name} shift ({s.cat})")
+            if l.within_run and P.max_run(r):
+                worked = {s.day for s in shifts}
+                nights = {s.day for s in shifts if P.is_night(s)}
+                worked |= {e for e in P.academic_work_days(r) if e - 1 not in nights}
+                if d not in worked:
+                    lo_d = d
+                    while lo_d - 1 in worked:
+                        lo_d -= 1
+                    hi_d = d
+                    while hi_d + 1 in worked:
+                        hi_d += 1
+                    if hi_d - lo_d + 1 > P.max_run(r):
+                        V.append(f"{tag}: if called in, {hi_d - lo_d + 1} days in a row, {P.label(lo_d)} to {P.label(hi_d)} (limit {P.max_run(r)})")
         days = sorted(d for d, *_ in items)
         if len(days) != len(set(days)):
             V.append(f"{r.name}: two backups on one day")

@@ -54,14 +54,41 @@ function backupRoles(s: string, roles: (Named & { level: number })[]): { ids: st
   return { ids, why: `Can take backup: ${roles.filter((r) => pick(r.level)).map((r) => r.name).join(", ")}${seniors && !named.size && up == null ? " (\"seniors\" read as the most senior level; change below if you mean more)" : ""}.` };
 }
 
-function mockBackup(text: string, roles: (Named & { level: number })[]): BackupProposal {
+type Cat = Named & { isNight?: boolean };
+function mockBackup(text: string, roles: (Named & { level: number })[], categories: Cat[] = []): BackupProposal {
   const why: string[] = [], left: string[] = [];
   const r: BackupRules = cleanBackupRules({});
   let eligible: string[] | null = null;
   const sentences = text.split(/(?<=[.;!?\n])\s+|\s*\n\s*|\s+(?:and|but)\s+(?=(?:no|not|never|nobody|no one|each|every|everyone|at least|at most|max|only|they|it|backup)\b)/i).map((x) => x.trim()).filter((x) => x.replace(/[.;!?\s]/g, ""));
+  const NEG = /\b(no|not|never|nobody|no one|cannot|can't|can not|shouldn't|should not|mustn't|must not|isn't|aren't|avoid)\b/;
+  const catsIn = (s: string) => categories.filter((c) => new RegExp(`\\b${c.name.toLowerCase().trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+shifts?\\b`).test(s));
   for (const raw of sentences) {
     const t = low(raw), before = why.length;
     let m: RegExpExecArray | null;
+    let runHere = false;
+    // a reason given for the rule before it: kept with the words, nothing to enforce
+    if (/^\s*(this is because|because|that's because|this is so|the reason|so that)\b/.test(t)) { why.push(""); continue; }
+    // one person a day: that is the shift's headcount
+    if (/\b(one|a single|1)\s+(resident|person|people|individual)\b[^.]*\b(back[- ]?up|on[- ]call)\b/.test(t) && !/\b(at least|at most|each|per)\b/.test(t)) why.push("One person a day (the shift's headcount).");
+    // the day before / after a shift of a given type (10 Dec 2026)
+    if (NEG.test(t)) {
+      const b = /\bday before\b/.exec(t), a = /\bday after\b/.exec(t);
+      if (b) {
+        const seg = t.slice(b.index, a && a.index > b.index ? a.index : undefined), hit = catsIn(seg);
+        for (const c of hit) if (c.isNight) r.not_before_night = true; else if (!r.not_before_categories.includes(c.id)) r.not_before_categories.push(c.id);
+        if (hit.length) why.push(`Not the day before a ${hit.map((c) => c.name.toLowerCase()).join(" or ")} shift.`);
+      }
+      if (a) {
+        const seg = t.slice(a.index, b && b.index > a.index ? b.index : undefined), hit = catsIn(seg);
+        for (const c of hit) if (c.isNight) r.not_after_night = true; else if (!r.not_after_categories.includes(c.id)) r.not_after_categories.push(c.id);
+        if (hit.length) why.push(`Not the day after a ${hit.map((c) => c.name.toLowerCase()).join(" or ")} shift.`);
+      }
+      // a day that would be one too many in a row if they were called in
+      if (/\b(seventh|7th)\s+(calendar\s+)?day\b/.test(t) || /\bscheduled (?:for|on)\s+(\d+|five|six|seven)\s+(?:calendar\s+|consecutive\s+|straight\s+)?days\b/.test(t)
+          || /\bcalled in\b[^.]*\b(in a row|consecutive|straight)\b/.test(t) || /\b(too many|more) days in a row\b/.test(t)) {
+        r.within_days_in_a_row = runHere = true; why.push("Not where being called in would make more days in a row than the limit.");
+      }
+    }
     // most per person
     if ((m = new RegExp(`(?:no more than|not more than|at most|max(?:imum)?(?: of)?|up to|limit(?:ed)? to|cap(?:ped)? at|cap of|never more than)\\s+${N}\\b`).exec(t)) ??
         (m = new RegExp(`\\b${N}\\s*(?:backups?|back-ups?|on[- ]calls?|days?|shifts?|times?)?\\s*(?:max(?:imum)?|at most|tops)\\b`).exec(t)) ??
@@ -79,7 +106,7 @@ function mockBackup(text: string, roles: (Named & { level: number })[]): BackupP
     if ((m = new RegExp(`(?:at least\\s+)?${N}\\s+(?:full\\s+)?days?\\s+(?:apart|between|in between|off between|gap)`).exec(t)) ??
         (m = new RegExp(`\\b(?:no two|not two)\\b[^.]{0,30}\\bwithin\\s+${N}\\s+days?`).exec(t))) {
       r.min_days_between = numOf(m[1]); why.push(`At least ${r.min_days_between} days between one person's backups.`);
-    } else if (/\b(back[- ]to[- ]back|consecutive days?|two days in a row|days in a row|in a row)\b/.test(t) && /\b(no|not|never|avoid|nobody|no one)\b/.test(t) && !/night/.test(t)) {
+    } else if (/\b(back[- ]to[- ]back|consecutive days?|two days in a row|days in a row|in a row)\b/.test(t) && NEG.test(t) && !/night/.test(t) && !runHere) {
       r.min_days_between = Math.max(r.min_days_between, 1); why.push("Not on back-to-back days (at least 1 day between one person's backups).");
     }
     // nights and vacation next to backup
@@ -118,10 +145,11 @@ function mockBackup(text: string, roles: (Named & { level: number })[]): BackupP
   return { rules: r, eligibleRoleIds: eligible, explanation: why, by: "keyword stand-in" };
 }
 
-export async function proposeBackupRules(text: string, ctx: { today: string; roles: (Named & { level: number })[] }): Promise<BackupProposal> {
+export async function proposeBackupRules(text: string, ctx: { today: string; roles: (Named & { level: number })[]; categories?: Cat[] }): Promise<BackupProposal> {
   return withFallback(async () => {
     const out = await askForTool<{ max_per_person: number | null; min_days_between: number; rest_before_hours: number; rest_after_hours: number; counts_as_shift: boolean;
       min_per_person: number | null; not_after_night: boolean; not_before_night: boolean; not_next_to_vacation: boolean;
+      not_before_category_ids: string[]; not_after_category_ids: string[]; within_days_in_a_row: boolean;
       eligible_role_ids: string[] | null; not_understood: string; explanation: string[] }>({
       system: [
         "You turn an emergency medicine residency administrator's description of their BACKUP (on-call, at home) shift into structured rules.",
@@ -133,30 +161,39 @@ export async function proposeBackupRules(text: string, ctx: { today: string; rol
         "min_per_person: at least this many backup days for each eligible person (aimed for), or null.",
         "not_after_night / not_before_night: true if the text says no backup the day after / the day before a night shift.",
         "not_next_to_vacation: true if the text says no backup right before or right after a vacation.",
+        "not_before_category_ids / not_after_category_ids: shift categories other than nights (ids from the list) before / after which backup may not fall: e.g. 'not the day before a day shift' puts the Day category in not_before_category_ids; 'not the day after a swing or night shift' puts Swing in not_after_category_ids and sets not_after_night.",
+        "within_days_in_a_row: true if the text says backup must not be where being called in would make a 7th day in a row (or too many days in a row).",
+        "Sentences that only explain the reason for a rule are not rules: leave them out of not_understood.",
         "Backup is always spread as evenly as possible and never on a day the person works; say so in the explanation rather than in not_understood.",
         "eligible_role_ids: the roles allowed to take backup if the text limits it (use ids from the list), else null.",
         "not_understood: any part of the text these fields cannot express, quoted, else empty. Do not stretch a field to fit.",
         "explanation: short plain sentences saying how you read the text.",
       ].join("\n"),
-      user: `${contextBlock({ today: ctx.today, roles: ctx.roles.map((r) => ({ id: r.id, name: `${r.name} (level ${r.level})` })) })}\n\nBackup shift rules:\n${text}`,
+      user: `${contextBlock({ today: ctx.today, roles: ctx.roles.map((r) => ({ id: r.id, name: `${r.name} (level ${r.level})` })) })}\nShift categories (id: name): ${(ctx.categories ?? []).map((c) => `${c.id}: ${c.name}${c.isNight ? " (night)" : ""}`).join("; ") || "none"}\n\nBackup shift rules:\n${text}`,
       tool: { name: "propose_backup_rules", description: "The backup shift's rules.", input_schema: { type: "object",
         required: ["max_per_person", "min_days_between", "rest_before_hours", "rest_after_hours", "counts_as_shift", "min_per_person", "not_after_night", "not_before_night",
-          "not_next_to_vacation", "eligible_role_ids", "not_understood", "explanation"],
+          "not_next_to_vacation", "not_before_category_ids", "not_after_category_ids", "within_days_in_a_row", "eligible_role_ids", "not_understood", "explanation"],
         properties: {
           max_per_person: { type: ["integer", "null"], minimum: 0, maximum: 31 }, min_days_between: { type: "integer", minimum: 0, maximum: 14 },
           rest_before_hours: { type: "number", minimum: 0, maximum: 48 }, rest_after_hours: { type: "number", minimum: 0, maximum: 48 },
           counts_as_shift: { type: "boolean" }, min_per_person: { type: ["integer", "null"], minimum: 0, maximum: 31 },
-          not_after_night: { type: "boolean" }, not_before_night: { type: "boolean" }, not_next_to_vacation: { type: "boolean" }, eligible_role_ids: { type: ["array", "null"], items: { type: "string" } },
+          not_after_night: { type: "boolean" }, not_before_night: { type: "boolean" }, not_next_to_vacation: { type: "boolean" },
+          not_before_category_ids: { type: "array", items: { type: "string" } }, not_after_category_ids: { type: "array", items: { type: "string" } }, within_days_in_a_row: { type: "boolean" },
+          eligible_role_ids: { type: ["array", "null"], items: { type: "string" } },
           not_understood: { type: "string" }, explanation: { type: "array", items: { type: "string" } },
         } } },
     });
-    const known = new Set(ctx.roles.map((r) => r.id));
+    const known = new Set(ctx.roles.map((r) => r.id)), cats = new Map((ctx.categories ?? []).map((c) => [c.id, c]));
+    const pick = (ids: string[] | undefined) => (ids ?? []).filter((x) => cats.has(x) && !cats.get(x)!.isNight);
+    const night = (ids: string[] | undefined) => (ids ?? []).some((x) => cats.get(x)?.isNight);
     return {
-      rules: cleanBackupRules({ ...out, not_understood: out.not_understood }),
+      rules: cleanBackupRules({ ...out, not_understood: out.not_understood,
+        not_before_night: out.not_before_night || night(out.not_before_category_ids), not_after_night: out.not_after_night || night(out.not_after_category_ids),
+        not_before_categories: pick(out.not_before_category_ids), not_after_categories: pick(out.not_after_category_ids) }),
       eligibleRoleIds: Array.isArray(out.eligible_role_ids) ? out.eligible_role_ids.filter((x) => known.has(x)) : null,
       explanation: Array.isArray(out.explanation) ? out.explanation.map(String).slice(0, 12) : [], by: aiLabel(),
     };
-  }, () => mockBackup(text, ctx.roles));
+  }, () => mockBackup(text, ctx.roles, ctx.categories ?? []));
 }
 
 // ───────────────────────────── special staffing day changes ─────────────────────────────

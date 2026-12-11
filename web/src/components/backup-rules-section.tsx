@@ -6,10 +6,11 @@ import { BackupRulesForm } from "@/components/backup-rules-form";
 import { Card } from "@/components/ui/misc";
 
 export async function BackupRulesSection({ shiftId, programId }: { shiftId: string; programId: string }) {
-  const [shift, roles, elig] = await Promise.all([
+  const [shift, roles, elig, cats] = await Promise.all([
     db.shift.findUniqueOrThrow({ where: { id: shiftId } }),
     db.role.findMany({ where: { programId, archivedAt: null }, orderBy: { level: "asc" } }),
     db.shiftRole.findMany({ where: { shiftId } }),
+    db.shiftCategory.findMany({ where: { programId }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, isNight: true } }),
   ]);
   const ok = new Map(elig.map((e) => [e.roleId, e.eligible]));
   return (
@@ -21,7 +22,7 @@ export async function BackupRulesSection({ shiftId, programId }: { shiftId: stri
       </p>
       <Card className="mt-2 p-4">
         <BackupRulesForm shiftId={shiftId} aiLabel={aiLabel()} text={shift.backupRulesText ?? ""} rules={cleanBackupRules(shift.backupRules)}
-          roles={roles.map((r) => ({ id: r.id, name: r.name, eligible: ok.get(r.id) ?? true }))} />
+          roles={roles.map((r) => ({ id: r.id, name: r.name, eligible: ok.get(r.id) ?? true }))} categories={cats.filter((c) => !c.isNight)} />
       </Card>
     </section>
   );

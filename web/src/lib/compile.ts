@@ -445,14 +445,16 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     const r = cleanBackupRules(b.backupRules);
     const eligible = residents.filter((x) => isElig(b.id, people[x.id].roleId)).map((x) => x.id);
     compiled.push({ origin: "Backup shift", id: b.id, template: "backup", scope: "INSTITUTION", appliesTo: insts[b.institutionId].name, level: "HARD", engine: "enforced",
-      text: `${b.name} every ${b.daysOfWeek.length === 7 ? "day" : "listed weekday"}, ${hhmm(b.startMinute)} for ${b.durationMinutes / 60}h, ${b.minParticipants} person: ${describeBackupRules(r)}; ${eligible.length} eligible`,
+      text: `${b.name} every ${b.daysOfWeek.length === 7 ? "day" : "listed weekday"}, ${hhmm(b.startMinute)} for ${b.durationMinutes / 60}h, ${b.minParticipants} person: ${describeBackupRules(r, (id) => catList.find((c) => c.id === id)?.name ?? id)}; ${eligible.length} eligible`,
       note: r.not_understood ? `Not understood, not enforced: ${r.not_understood}` : undefined });
     if (r.not_understood) warn.push(`${b.name}: part of its rules could not be turned into rules and is not enforced: "${r.not_understood}"`);
     if (!eligible.length) warn.push(`${b.name}: nobody assigned to this interval is eligible for it. Tick roles in its eligibility grid.`);
     return { name: b.name, ref: b.id, site: site(b.institutionId), category: cat(b.categoryId), start: hhmm(b.startMinute), hours: b.durationMinutes / 60,
       weekdays: [...b.daysOfWeek], headcount: b.minParticipants, eligible, rules: { max_per_person: r.max_per_person, min_days_between: r.min_days_between,
         rest_before_hours: r.rest_before_hours, rest_after_hours: r.rest_after_hours, min_per_person: r.min_per_person,
-        not_after_night: r.not_after_night, not_before_night: r.not_before_night, not_next_to_vacation: r.not_next_to_vacation } };
+        not_after_night: r.not_after_night, not_before_night: r.not_before_night, not_next_to_vacation: r.not_next_to_vacation,
+        not_before_categories: r.not_before_categories.filter((c) => catOf.has(c)).map(cat), not_after_categories: r.not_after_categories.filter((c) => catOf.has(c)).map(cat),
+        within_days_in_a_row: r.within_days_in_a_row } };
   });
 
   const config = {
