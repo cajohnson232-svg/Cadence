@@ -51,7 +51,7 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   const pick = (
     <form className="mb-5 flex flex-wrap items-end gap-3" data-testid="interval-picker">
       <label className="text-sm"><span className="mb-1 block font-medium">Interval</span>
-        <Select name="interval" defaultValue={iv.id} className="w-72">{intervals.map((i) => <option key={i.id} value={i.id}>{i.name} ({fmtRange(i.startDate, i.endDate)})</option>)}</Select></label>
+        <Select name="interval" defaultValue={iv.id} className="w-full sm:w-72">{intervals.map((i) => <option key={i.id} value={i.id}>{i.name} ({fmtRange(i.startDate, i.endDate)})</option>)}</Select></label>
       <Button variant="outline">Open</Button>
     </form>
   );

@@ -60,7 +60,7 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
       <section>
         <h2 className="mb-2 text-base font-semibold">People with access</h2>
         <Card className="overflow-x-auto">
-          <table className="w-full" data-testid="people-with-access">
+          <table className="rtable w-full" data-testid="people-with-access">
             <thead className="border-b border-line bg-surface"><tr>{["Person", "Access", "Sign-in", ""].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {people.map((p) => (
@@ -108,7 +108,7 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
         <h2 className="mb-2 text-base font-semibold">Participants without a sign-in</h2>
         {waiting.length === 0 ? <p className="text-sm text-muted">Every active participant has a sign-in.</p> : (
           <Card className="overflow-x-auto">
-            <table className="w-full" data-testid="participants-waiting">
+            <table className="rtable w-full" data-testid="participants-waiting">
               <thead className="border-b border-line bg-surface"><tr>{["Participant", "Email", ""].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-line">
                 {waiting.map((w) => (

@@ -19,7 +19,7 @@ export async function GroupMenu({ s }: { s: Session }) {
   return (
     <details className="group relative text-xs" data-testid="group-menu">
       <summary className="cursor-pointer list-none rounded-md px-1 py-0.5 hover:bg-surface">{label}<span className="text-muted"> ▾</span></summary>
-      <div className="absolute z-20 mt-1 w-64 rounded-md border border-line bg-white p-1 shadow-lg">
+      <div className="absolute z-20 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-line bg-white p-1 shadow-lg">
         {others.length > 0 && <div className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Switch group</div>}
         {others.map((g) => (
           <form key={g.programId} action={switchGroup.bind(null, g.programId)}>

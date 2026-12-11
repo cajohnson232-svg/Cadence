@@ -72,7 +72,7 @@ export function SpecialDayForm({ id, institutions, categories, shifts, initial, 
       {!f.institutionId ? <p className="text-sm text-muted">Choose the institution to see its shifts.</p> : f.mode === "REPLACE" ? (
         <div data-testid="replace-list">
           <p className="mb-2 text-sm text-muted">Tick the shifts that run that day. Inactive shifts are listed too, for days that need a shift you do not normally run. You can change a shift&apos;s time or people for that day only.</p>
-          <table className="w-full text-sm">
+          <table className="w-full text-sm max-md:block max-md:overflow-x-auto">
             <thead><tr className="text-left text-xs font-semibold uppercase tracking-wide text-muted"><th className="py-1 pr-2">Runs</th><th className="py-1 pr-2">Shift</th><th className="py-1 pr-2">Usually</th><th className="py-1 pr-2">Start that day</th><th className="py-1 pr-2">Hours</th><th className="py-1">People</th></tr></thead>
             <tbody className="divide-y divide-line">
               {here.map((x) => {
@@ -108,7 +108,7 @@ export function SpecialDayForm({ id, institutions, categories, shifts, initial, 
               <ul className="mt-1 list-disc pl-5">{reading.explanation.map((e, i) => <li key={i}>{e}</li>)}</ul>
             </div>
           )}
-          <table className="w-full text-sm" data-testid="modify-lines">
+          <table className="w-full text-sm max-md:block max-md:overflow-x-auto" data-testid="modify-lines">
             <thead><tr className="text-left text-xs font-semibold uppercase tracking-wide text-muted"><th className="py-1 pr-2">Change</th><th className="py-1 pr-2">Shift</th><th className="py-1 pr-2">Name (new shift)</th><th className="py-1 pr-2">Category</th><th className="py-1 pr-2">Start</th><th className="py-1 pr-2">Hours</th><th className="py-1 pr-2">People</th><th /></tr></thead>
             <tbody className="divide-y divide-line">
               {f.lines.map((l, i) => (

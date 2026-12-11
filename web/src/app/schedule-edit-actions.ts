@@ -113,7 +113,7 @@ export async function uploadSchedule(sid: string, fd: FormData) {
   const broken = (c.report?.validator?.hard_violations ?? []).length || c.violations.length + c.backup.length;   // backup rules count too
   redirect(`/intervals/${sch.intervalId}/schedules/${made.id}?notice=${encodeURIComponent(
     `Saved ${f.name} as ${made.label}, a new draft (${u.changes.length} change${u.changes.length === 1 ? "" : "s"} from ${sch.label ?? "the original"}, which is unchanged). ` +
-    (broken ? `It breaks ${broken} hard rule${broken === 1 ? "" : "s"}, listed below; it can be published once they are fixed.` : "No hard rule is broken; review it and publish."))}`);
+    (broken ? `It breaks ${broken} hard rule${broken === 1 ? "" : "s"}, listed below. Publishing shows them first, with Publish anyway.` : "No hard rule is broken; review it and publish."))}`);
 }
 
 /** The same, from the interval's Schedule tab: the schedule it was downloaded from is the one chosen, or the one named in

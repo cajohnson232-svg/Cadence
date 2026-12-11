@@ -102,9 +102,10 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   const pub = await pg.query(`select count(*) from "ScheduledShift" s join "Participant" x on x.id=s."participantId" where s."scheduleId"=$1 and s."dutyDate"=date '2027-01-04' + $2::int and x."lastName" || ', ' || x."firstName" = $3 and s.backup=false`, [clean.url.split("/").pop(), clean.d, clean.A.name]);
   ok(+pub.rows[0].count >= 1, `${clean.A.name} is on the published schedule that day, on the shift given in the file`);
 
-  // the breaking one: saved, the broken rule shown, and it cannot be published
+  // the breaking one: saved as a draft, the broken rule shown, and publishing stops on a hard-stop list first (since 9 Dec 2026)
   await go(broken.url);
-  ok(/It breaks \d+ hard rule/.test(broken.notice) && await p.getByTestId("publish-blocked").isVisible(), `an upload that breaks a hard rule is saved as a draft, but publishing is refused (${(await p.getByTestId("publish-blocked").innerText()).slice(0, 80)})`);
+  ok(/It breaks \d+ hard rule/.test(broken.notice) && await p.getByTestId("hard-stop").count() === 1 && (await p.getByTestId("hard-stop-list").locator("li").count()) > 0,
+    `an upload that breaks a hard rule is saved as a draft, and publishing it goes through the hard stop (${broken.notice.slice(-70)})`);
 
   // ── a workbook saved again by another program (here openpyxl, which writes the cell notes with full paths, as some
   //    spreadsheet programs do; the first Excel reader used could not open such files) ──
@@ -215,8 +216,8 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
       const r = await upload(R1, "backup-3-days.xlsx", await save(wb));
       await go(r.url.split("?")[0]);
       const body = await p.locator("body").innerText();
-      ok(!r.error && /It breaks \d+ hard rule/.test(r.notice) && await p.getByTestId("publish-blocked").isVisible() && new RegExp(`${X.name.split(", ")[1]} ${X.name.split(", ")[0]}|${X.name}`).test(body) && /Backup/.test(body),
-        `${X.name} on backup three days running is saved as a draft, the backup rule shown, and it cannot be published (${r.error || r.notice.slice(-90)})`);
+      ok(!r.error && /It breaks \d+ hard rule/.test(r.notice) && await p.getByTestId("hard-stop").count() === 1 && new RegExp(`${X.name.split(", ")[1]} ${X.name.split(", ")[0]}|${X.name}`).test(body) && /Backup/.test(body),
+        `${X.name} on backup three days running is saved as a draft, the backup rule shown, and publishing goes through the hard stop (${r.error || r.notice.slice(-90)})`);
     }
   }
 

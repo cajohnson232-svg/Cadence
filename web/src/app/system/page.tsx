@@ -66,7 +66,7 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
             {live.length} group{live.length === 1 ? "" : "s"}{full ? "" : " that you look after"}. Each group has its own institutions, roles, people, shifts, intervals, time off, swaps and rules.
           </p>
         </div>
-        {full && <form action={renameSystem.bind(null, sys.id)} className="flex gap-2"><Input name="name" defaultValue={sys.name} className="w-64" aria-label="System name" /><Button variant="outline">Rename system</Button></form>}
+        {full && <form action={renameSystem.bind(null, sys.id)} className="flex gap-2"><Input name="name" defaultValue={sys.name} className="w-full sm:w-64" aria-label="System name" /><Button variant="outline">Rename system</Button></form>}
       </div>
 
       <h2 className="mt-6 text-base font-semibold">Groups</h2>
@@ -99,7 +99,7 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
               </ul>
               <form action={addGroupAdmin.bind(null, p.id)} className="mt-2 flex flex-wrap items-center gap-2">
                 <Input name="name" placeholder="Name" required className="w-40" aria-label={`Name, for ${p.name}`} />
-                <Input name="email" type="email" placeholder="Email" required className="w-56" aria-label={`Email, for ${p.name}`} />
+                <Input name="email" type="email" placeholder="Email" required className="w-full sm:w-56" aria-label={`Email, for ${p.name}`} />
                 <Button size="sm" variant="outline">Add group administrator</Button>
               </form>
               {full && <details className="mt-3 text-sm">
@@ -107,7 +107,7 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
                 <form action={clearGroup.bind(null, p.id)} className="mt-2 rounded-md border border-red-200 bg-red-50 p-3">
                   <p className="text-red-900">Removes all of {p.name}&apos;s rules (the standard ones too), roles, shift categories, institutions, shifts, participants (and their sign-ins), intervals, schedules and time off, leaving it empty. Its group administrators keep their access. <b>This cannot be undone.</b></p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Input name="confirm" placeholder={p.name} className="w-56" aria-label={`Type ${p.name} to confirm`} />
+                    <Input name="confirm" placeholder={p.name} className="w-full sm:w-56" aria-label={`Type ${p.name} to confirm`} />
                     <Button size="sm" variant="danger">Clear {p.name}</Button>
                   </div>
                 </form>

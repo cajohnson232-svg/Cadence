@@ -11,7 +11,7 @@ export const buttonVariants = cva(
         ghost: "hover:bg-surface",
         danger: "border border-red-200 bg-white text-red-700 hover:bg-red-50",
       },
-      size: { default: "h-9 px-3.5", sm: "h-8 px-2.5 text-[13px]" },
+      size: { default: "h-10 px-4 md:h-9 md:px-3.5", sm: "h-9 px-3 text-[13px] md:h-8 md:px-2.5" },   // a little taller on phones, for thumbs
     },
     defaultVariants: { variant: "default", size: "default" },
   },

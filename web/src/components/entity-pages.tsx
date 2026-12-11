@@ -40,9 +40,9 @@ export async function EntityListPage({ slug, sp }: { slug: string; sp: SP }) {
       </PageHeader>
       <Flash sp={sp} />
       <form className="mb-3 flex flex-wrap items-center gap-2" role="search">
-        {e.search && <Input name="q" defaultValue={sp.q} placeholder={`Search ${e.title.toLowerCase()}…`} className="w-64" aria-label="Search" />}
+        {e.search && <Input name="q" defaultValue={sp.q} placeholder={`Search ${e.title.toLowerCase()}…`} className="w-full sm:w-64" aria-label="Search" />}
         {filters.map((f) => (
-          <Select key={f.name} name={f.name} defaultValue={sp[f.name] ?? ""} className="w-auto" aria-label={f.label}>
+          <Select key={f.name} name={f.name} defaultValue={sp[f.name] ?? ""} className="w-auto max-sm:flex-1" aria-label={f.label}>
             <option value="">All: {f.label.toLowerCase()}</option>
             {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
@@ -53,13 +53,13 @@ export async function EntityListPage({ slug, sp }: { slug: string; sp: SP }) {
         <span className="ml-auto text-sm text-muted">{rows.length} {rows.length === 1 ? e.singular : e.title.toLowerCase()}</span>
       </form>
       <Card className="overflow-x-auto">
-        <table className="w-full">
+        <table className="rtable w-full">
           <thead className="border-b border-line bg-surface"><tr>{e.columns.map((c) => <th key={c.label} className={th}>{c.label}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {rows.map((r) => (
               <tr key={r.id} className={r.archivedAt ? "opacity-60" : undefined}>
                 {e.columns.map((c, i) => (
-                  <td key={c.label} className={td}>
+                  <td key={c.label} className={i === 0 ? `${td} rtable-title` : td} data-label={i === 0 ? undefined : c.label}>
                     {i === 0 ? <Link href={e.rowHref?.(r) ?? `/${slug}/${r.id}`} className="font-medium text-brand hover:underline">{c.cell(r)}</Link> : c.cell(r)}
                   </td>
                 ))}

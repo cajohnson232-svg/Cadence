@@ -134,7 +134,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
           <Link href={`/me/calendar?hl=${me.id}`} className="text-sm text-brand hover:underline" data-testid="see-calendar">See everyone's shifts on the calendar</Link>
         </div>
         <Card className="mt-2 overflow-x-auto">
-          <table className="w-full">
+          <table className="rtable w-full">
             <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where", ""].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {upcoming.map((x) => (

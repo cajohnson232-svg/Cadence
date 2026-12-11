@@ -35,7 +35,7 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
       <PageHeader title="Assignments" description="Choose a participant to set up an interval for them: where they work, extra or fewer shifts, required time off, no nights, personal academic days and notes. Shift counts and eligible shifts come from their role." />
       <Flash sp={sp} />
       <form className="mb-4 flex flex-wrap items-end gap-3" data-testid="assignment-filters">
-        <label className="text-sm"><span className="mb-1 block font-medium">Search</span><Input name="q" defaultValue={sp.q ?? ""} placeholder="Name" className="w-56" /></label>
+        <label className="text-sm"><span className="mb-1 block font-medium">Search</span><Input name="q" defaultValue={sp.q ?? ""} placeholder="Name" className="w-full sm:w-56" /></label>
         <label className="text-sm"><span className="mb-1 block font-medium">Role</span>
           <Select name="role" defaultValue={sp.role ?? ""} className="w-48"><option value="">All roles</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
         <label className="text-sm"><span className="mb-1 block font-medium">Sort by</span>

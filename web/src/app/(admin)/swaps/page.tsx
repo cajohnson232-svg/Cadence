@@ -69,9 +69,9 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
       </div>
 
       <h2 className="mb-2 text-base font-semibold">Find a swap for someone</h2>
-      <form className="mb-3 flex items-end gap-2" method="get">
-        <label className="text-sm"><span className="mb-1 block font-medium">Participant</span>
-          <Select name="participant" defaultValue={who} className="w-72">
+      <form className="mb-3 flex flex-wrap items-end gap-2" method="get">
+        <label className="text-sm max-sm:w-full"><span className="mb-1 block font-medium">Participant</span>
+          <Select name="participant" defaultValue={who} className="w-full sm:w-72">
             <option value="">Choose…</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.lastName}, {p.firstName}</option>)}
           </Select>
@@ -80,7 +80,7 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
       </form>
       {who && (
         <Card className="mb-8 overflow-x-auto">
-          <table className="w-full" data-testid="their-shifts">
+          <table className="rtable w-full" data-testid="their-shifts">
             <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where", ""].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {theirs.map((x) => (
@@ -101,7 +101,7 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
       <h2 className="mb-2 text-base font-semibold">Decided</h2>
       {!recent.length ? <p className="text-sm text-muted">None yet.</p> : (
         <Card className="overflow-x-auto">
-          <table className="w-full">
+          <table className="rtable w-full">
             <thead className="border-b border-line bg-surface"><tr>{["When", "For", "Swap", "Outcome"].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {recent.map((r) => {

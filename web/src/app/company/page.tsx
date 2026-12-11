@@ -43,11 +43,11 @@ export default async function Company({ searchParams }: { searchParams: Promise<
           <h1 className="text-xl font-semibold tracking-tight">Customers</h1>
           <p className="mt-1 text-sm text-muted">{systems.length} system{systems.length === 1 ? "" : "s"}. Open any group to see it as its administrator would; you are view-only there until you turn on Edit.</p>
         </div>
-        <form className="flex gap-2"><Input name="q" defaultValue={q} placeholder="Find a system or group" className="w-64" /><Button variant="outline">Find</Button></form>
+        <form className="flex gap-2"><Input name="q" defaultValue={q} placeholder="Find a system or group" className="w-full sm:w-64" /><Button variant="outline">Find</Button></form>
       </div>
 
       <Card className="mt-4 overflow-x-auto">
-        <table className="w-full" data-testid="systems">
+        <table className="rtable w-full" data-testid="systems">
           <thead className="border-b border-line bg-surface"><tr><th className={th}>System</th><th className={th}>Groups</th><th className={th}>Institutions</th><th className={th}>System administrators</th><th className={th}></th></tr></thead>
           <tbody className="divide-y divide-line">
             {systems.map((sys) => (
@@ -77,7 +77,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
       <h2 className="mt-8 text-base font-semibold">Demo requests{openDemos ? ` (${openDemos} to answer)` : ""}</h2>
       <p className="mt-1 text-sm text-muted">From the form on the landing page. Nothing is emailed: reply from your own email, then mark it handled.</p>
       <Card className="mt-2 overflow-x-auto">
-        <table className="w-full" data-testid="demo-requests">
+        <table className="rtable w-full" data-testid="demo-requests">
           <thead className="border-b border-line bg-surface"><tr><th className={th}>When</th><th className={th}>Who</th><th className={th}>Program</th><th className={th}>Plan</th><th className={th}>Note</th><th className={th}></th></tr></thead>
           <tbody className="divide-y divide-line">
             {demos.map((d) => (
@@ -146,7 +146,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
 
       <h2 className="mt-8 text-base font-semibold">Recent support activity</h2>
       <Card className="mt-2 overflow-x-auto">
-        <table className="w-full" data-testid="support-log">
+        <table className="rtable w-full" data-testid="support-log">
           <thead className="border-b border-line bg-surface"><tr><th className={th}>When</th><th className={th}>Who</th><th className={th}>What</th><th className={th}>Group</th></tr></thead>
           <tbody className="divide-y divide-line">
             {recent.map((r) => {

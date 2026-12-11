@@ -69,10 +69,10 @@ export default async function IntervalHub({ params, searchParams }: { params: Pr
       <Flash sp={sp} />
       {iv.status === "LOCKED" && <Notice tone="amber">This interval is locked. Its inputs are meant to stay as they are; unlock it to make changes.</Notice>}
       {iv.status === "PUBLISHED" && <Notice tone="amber">This interval is published. Changing its inputs does not change the published schedule: generate again and publish the new one.</Notice>}
-      <div role="tablist" className="mb-4 flex gap-1 border-b border-line">
+      <div role="tablist" className="-mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] md:mx-0 md:px-0">
         {TABS.map(([k, label]) => (
           <Link key={k} role="tab" aria-selected={tab === k} href={`${here}?tab=${k}`}
-            className={cn("-mb-px border-b-2 px-3 py-2 text-sm", tab === k ? "border-brand font-medium text-brand-dark" : "border-transparent text-muted hover:text-ink")}>
+            className={cn("-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm", tab === k ? "border-brand font-medium text-brand-dark" : "border-transparent text-muted hover:text-ink")}>
             {label}{k === "rules" ? ` (${c.compiledRules.length})` : ""}
           </Link>
         ))}
@@ -202,7 +202,7 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
         </span>
       </div>
       <Card className="overflow-x-auto">
-        <table className="w-full" data-testid="requests-table">
+        <table className="rtable w-full" data-testid="requests-table">
           <thead className="border-b border-line bg-surface"><tr>{["Participant", "Vacation", "Requests off", "Allowance used"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {people.map((p) => {
@@ -259,7 +259,7 @@ async function Adjustments({ c, id }: { c: C; id: string }) {
         <span className="ml-auto text-xs text-muted">Adjustments are made on each participant&apos;s page under Assignments.</span>
       </div>
       <Card className="overflow-x-auto">
-        <table className="w-full" data-testid="adjustments-table">
+        <table className="rtable w-full" data-testid="adjustments-table">
           <thead className="border-b border-line bg-surface"><tr>{["Participant", "Assignment", "Adjustments", "Shifts this interval"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {(c.config.residents as Any[]).map((r) => {
@@ -312,7 +312,7 @@ function Rules({ c, id, engine, enforced }: { c: C; id: string; engine?: string;
         </span>
       </div>
       <Card className="overflow-x-auto">
-        <table className="w-full" data-testid="compiled-rules">
+        <table className="rtable w-full" data-testid="compiled-rules">
           <thead className="border-b border-line bg-surface"><tr>{["From", "Applies to", "Rule", "Level", "Dates", "Engine"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {rows.map((r, i) => (
@@ -383,7 +383,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
             <form action={generateSchedule.bind(null, id)} className="mt-4 flex flex-wrap items-end gap-3">
               <label className="text-sm">
                 <span className="mb-1 block font-medium">Time to spend</span>
-                <Select name="budget" defaultValue="standard" className="w-64">
+                <Select name="budget" defaultValue="standard" className="w-full sm:w-64">
                   {Object.entries(BUDGETS).map(([k, b]) => <option key={k} value={k}>{b.label} ({b.hint})</option>)}
                 </Select>
               </label>
@@ -406,7 +406,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
             </p>
             <label className="block text-xs">
               <span className="mb-1 block font-medium">Downloaded from</span>
-              <Select name="base" defaultValue="" className="w-80">
+              <Select name="base" defaultValue="" className="w-full sm:w-80">
                 <option value="">Work it out from the file</option>
                 {schedules.filter((x) => x.runStatus === "DONE").map((x) => <option key={x.id} value={x.id}>{x.label ?? "Schedule"}{x.status === "PUBLISHED" ? " (published)" : ""}</option>)}
               </Select>
@@ -419,7 +419,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
 
       <h2 className="mb-2 text-base font-semibold">Schedules for this interval</h2>
       <Card className="overflow-x-auto">
-        <table className="w-full" data-testid="schedules-table">
+        <table className="rtable w-full" data-testid="schedules-table">
           <thead className="border-b border-line bg-surface"><tr>{["Schedule", "Made", "Status", "Shifts", "Rule check", ""].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {schedules.map((x) => {

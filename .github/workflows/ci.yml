@@ -71,6 +71,6 @@ jobs:
       - name: Browser tests
         working-directory: web
         run: |
-          for t in smoke flows schedule assignments editor upload swaps audit org; do
+          for t in smoke flows schedule assignments editor upload swaps audit org mobile; do
             echo "== e2e $t"; npm run db:reset > /dev/null && node e2e/$t.cjs || { tail -50 /tmp/server.log; exit 1; }
           done

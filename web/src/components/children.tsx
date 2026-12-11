@@ -22,7 +22,7 @@ const Del = ({ action, label = "Remove" }: { action: () => Promise<void>; label?
 export function AreasSection({ institution }: { institution: Row }) {
   return (
     <Section title="Areas" hint="Pods or zones inside this institution. Shifts can be tied to an area, and two areas can be balanced against each other by a rule.">
-      <table className="w-full">
+      <table className="rtable w-full">
         <thead className="border-b border-line bg-surface"><tr><th className={th}>Name</th><th className={th}>Code</th><th className={th} /></tr></thead>
         <tbody className="divide-y divide-line">
           {institution.areas.map((a: Row) => (
@@ -53,7 +53,7 @@ export async function EligibilitySection({ side, id, programId }: { side: "shift
     <Section title={side === "shift" ? "Roles for this shift" : "Shifts this role is eligible for"}
       hint={side === "shift" ? "Tick who may work this shift, and how many of each role it requires." : "Untick any shift this role may not work. Required headcounts are set on each shift."}>
       <form action={saveEligibility.bind(null, side, id)}>
-        <table className="w-full">
+        <table className="rtable w-full">
           <thead className="border-b border-line bg-surface"><tr>
             <th className={th}>{side === "shift" ? "Role" : "Shift"}</th><th className={th}>Eligible</th>{side === "shift" && <th className={th}>Required headcount</th>}
           </tr></thead>
@@ -88,7 +88,7 @@ export async function SpecialLinesSection({ day, programId }: { day: Row; progra
   };
   return (
     <Section title="What changes that day" hint={day.mode === "REPLACE" ? "Only the shifts listed here run at this institution on this date." : "The normal shifts run, with these additions, changes and removals."}>
-      <table className="w-full">
+      <table className="rtable w-full">
         <thead className="border-b border-line bg-surface"><tr><th className={th}>Action</th><th className={th}>Shift</th><th className={th}>Time</th><th className={th}>Headcount</th><th className={th} /></tr></thead>
         <tbody className="divide-y divide-line">
           {day.shifts.map((l: Row) => { const d = describe(l); return (
@@ -139,7 +139,7 @@ export async function AcademicExtras({ academicDayId, programId }: { academicDay
         </form>
       </Section>
       <Section title="Weeks that differ" hint="A single session at a different time or length, or with a different overlap setting.">
-        <table className="w-full">
+        <table className="rtable w-full">
           <thead className="border-b border-line bg-surface"><tr><th className={th}>Date</th><th className={th}>Change</th><th className={th} /></tr></thead>
           <tbody className="divide-y divide-line">
             {changed.map((o) => (
@@ -159,7 +159,7 @@ export async function AcademicExtras({ academicDayId, programId }: { academicDay
         </form>
       </Section>
       <Section title="Personal exceptions" hint="Someone excused although their role attends, or required although it does not.">
-        <table className="w-full">
+        <table className="rtable w-full">
           <thead className="border-b border-line bg-surface"><tr><th className={th}>Participant</th><th className={th}>Exception</th><th className={th}>Dates</th><th className={th}>Reason</th><th className={th} /></tr></thead>
           <tbody className="divide-y divide-line">
             {exc.map((x) => (

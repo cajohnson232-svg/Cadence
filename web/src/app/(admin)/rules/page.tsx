@@ -54,7 +54,7 @@ export default async function RulesPage({ searchParams }: { searchParams: Promis
         </div>
       )}
       <form className="mb-3 flex flex-wrap items-center gap-2" role="search">
-        <Input name="q" defaultValue={sp.q} placeholder="Search rules…" className="w-56" aria-label="Search" />
+        <Input name="q" defaultValue={sp.q} placeholder="Search rules…" className="w-full sm:w-56" aria-label="Search" />
         <Select name="scope" defaultValue={sp.scope ?? ""} className="w-auto" aria-label="Scope"><option value="">All: scope</option>{Object.entries(SCOPE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
         <Select name="level" defaultValue={sp.level ?? ""} className="w-auto" aria-label="Level"><option value="">All: hard and soft</option><option value="HARD">Hard</option><option value="SOFT">Soft</option></Select>
         <Select name="group" defaultValue={sp.group ?? ""} className="w-auto" aria-label="Kind"><option value="">All: kinds</option>{groups.map((g) => <option key={g} value={g}>{g}</option>)}</Select>
@@ -65,7 +65,7 @@ export default async function RulesPage({ searchParams }: { searchParams: Promis
         <span className="ml-auto text-sm text-muted">{rows.length} of {all.length} rules</span>
       </form>
       <Card className="overflow-x-auto">
-        <table className="w-full" data-testid="rules-table">
+        <table className="rtable w-full" data-testid="rules-table">
           <thead className="border-b border-line bg-surface"><tr>{["Rule", "Applies to", "Level", "Active", "Source", "Status", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {rows.map(({ r, target, text, status }) => (

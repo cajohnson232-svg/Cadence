@@ -228,7 +228,7 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
               {d.scope !== "PROGRAM" && (
                 <div className="mt-2 rounded-md border border-line bg-white p-3" data-testid="targets">
                   <div className="mb-2 flex flex-wrap items-center gap-2">
-                    {targetChoices.length > 8 && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Find ${SCOPE_WORD[d.scope]}…`} className="h-8 w-56" aria-label="Find" />}
+                    {targetChoices.length > 8 && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Find ${SCOPE_WORD[d.scope]}…`} className="h-8 w-full sm:w-56" aria-label="Find" />}
                     <button type="button" className="text-xs text-brand hover:underline" onClick={() => set({ targetIds: [...new Set([...d.targetIds, ...shown.map((o) => o.value)])] })}>Select {find ? "these" : "all"}</button>
                     <button type="button" className="text-xs text-brand hover:underline" onClick={() => set({ targetIds: [] })}>Clear</button>
                     <span className="ml-auto text-xs text-muted">{d.targetIds.length} chosen</span>

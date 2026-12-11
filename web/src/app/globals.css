@@ -13,3 +13,31 @@
 
 body { color: var(--color-ink); background: var(--color-surface); }
 :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+
+/* ── phones and tablets (10 Dec 2026) ─────────────────────────────────────────────────────────────── */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { -webkit-tap-highlight-color: rgba(15, 110, 110, 0.12); }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: none; } }
+
+@media (max-width: 767px) {
+  /* 16px text in fields: iPhones zoom the page in on anything smaller when a field is tapped */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea { font-size: 16px !important; }
+  /* comfortable touch targets */
+  input[type="checkbox"], input[type="radio"] { min-width: 1.15rem; min-height: 1.15rem; }
+
+  /* tables marked .rtable become a list of cards; each cell shows its column name (data-label) on the left */
+  table.rtable, table.rtable > tbody, table.rtable > tbody > tr, table.rtable > tbody > tr > td { display: block; width: 100%; }
+  table.rtable { border-collapse: separate; }
+  table.rtable > thead { display: none; }
+  table.rtable > tbody > tr { border-bottom: 1px solid var(--color-line); padding: 0.65rem 0.9rem; }
+  table.rtable > tbody > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.15rem 0 !important; border: 0 !important; text-align: right; }
+  table.rtable > tbody > tr > td:empty { display: none; }
+  table.rtable > tbody > tr > td[data-label]::before { content: attr(data-label); color: var(--color-muted); font-size: 0.8rem; text-align: left; flex: none; max-width: 45%; }
+  table.rtable > tbody > tr > td.rtable-title, table.rtable > tbody > tr > td:first-child:not([data-label]) { display: block; text-align: left; font-size: 1rem; font-weight: 600; padding-bottom: 0.25rem !important; }
+  table.rtable > tbody > tr > td.rtable-title::before { content: none; }
+  table.rtable > tbody > tr > td:not([data-label]):not(:first-child) { justify-content: flex-end; }
+  table.rtable > tbody > tr > td > * { min-width: 0; }
+  table.rtable > tbody > tr > td[colspan] { display: block; text-align: left; }
+  table.rtable > tbody > tr > td[colspan]::before { content: none; }
+}

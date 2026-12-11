@@ -16,7 +16,7 @@ export function InstitutionsForm({ action, rows, min, max }: { action: (fd: Form
   const sum = chosen.reduce((t, r) => t + (Number(pct[r.id]) || 0), 0);
   return (
     <form action={action} className="space-y-3" data-testid="institutions-form">
-      <table className="w-full text-sm">
+      <table className="rtable w-full text-sm">
         <thead><tr className="text-left text-xs font-semibold uppercase tracking-wide text-muted">
           <th className="py-1 pr-3">Institution</th><th className="py-1 pr-3">{split ? "Share of shifts" : ""}</th><th className="py-1 pr-3">Only from</th><th className="py-1">Only until</th>
         </tr></thead>

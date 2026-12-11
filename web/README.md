@@ -437,6 +437,24 @@ sign-in counting done in one database statement; workbooks that unpack to more t
 Content-Security-Policy; "Make a new link" for a calendar feed shared by mistake; links in emails from `SITE_URL`; and a
 GitHub Actions workflow (`.github/workflows/ci.yml`) that runs every suite below.
 
+**Phones and tablets (10 Dec 2026).** The whole site works on a phone; each screen size gets its own frame, chosen by the
+browser from the screen width (CSS breakpoints), so it is right on any iPhone, Android phone, tablet or desktop and turns
+with the device:
+- **Desktop (1024 px and wider):** unchanged: the sidebar for administrators, the header links for residents.
+- **Phones (under 768 px):** a top bar (Cadence, the group, the bell with its unread count) and a bottom tab bar.
+  Administrators: Calendar, Intervals, Swaps (with the waiting count), Rules, Menu. Residents: Schedule, Calendar,
+  Alerts, Account, Menu. **Menu** opens a drawer with every page (the same navigation as the sidebar), the group switcher,
+  notifications, your account and sign out. It closes on choosing a page, on Escape or on tapping outside.
+- **Tablets (768-1023 px):** the top bar with a menu button for the drawer, and no bottom tabs.
+- **On phones:** list tables (participants, shifts, rules, swaps, access, interval tabs, the company console and others)
+  turn into cards, one per row, each line with its column's name (`rtable` class; `table-cards.tsx` copies the header text
+  onto the cells). Schedule grids and calendars scroll sideways with the names kept in place. Fields use 16 px text (so
+  iPhones do not zoom in on tapping a field) and are taller, as are buttons; page headers and filter rows wrap; fixed-width
+  fields fill the width. Bars leave room for the notch, rounded corners and home bar (`viewport-fit=cover` and
+  safe-area insets).
+- **Add to Home Screen:** a web app manifest (`src/app/manifest.ts`), iPhone and Android icons (including Android's
+  maskable icons) and an Apple home-screen title, so Cadence opens full-screen like an app with its own icon.
+
 ## How it is put together
 
 | File | What it does |
@@ -484,6 +502,7 @@ Everything signs in through the real sign-in form.
     node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
     node e2e/backup-rules.cjs     # 14 checks: the backup rules added 10 Dec 2026, read from Cade's own words, set by hand, saved, compiled
     node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
+    node e2e/mobile.cjs           # 67 checks: phones (iPhone, Android), tablet and desktop frames, the drawer and tabs, cards, 16px fields, no sideways scrolling on any page, home-screen setup
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
     node e2e/flows.cjs            # 56 checks in a real browser (Playwright): the input screens, and rules made and changed only through the AI chat (read-back, confirm, drafts, publish, review, chiefs)

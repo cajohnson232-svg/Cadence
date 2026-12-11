@@ -262,10 +262,10 @@ export default async function ScheduleReview({ params, searchParams }: { params:
         </Card>
       )}
 
-      <div role="tablist" className="mb-4 flex gap-1 border-b border-line">
+      <div role="tablist" className="-mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] md:mx-0 md:px-0">
         {VIEWS.map(([k, label]) => (
           <Link key={k} role="tab" aria-selected={view === k} href={`${here}?view=${k}`}
-            className={cn("-mb-px border-b-2 px-3 py-2 text-sm", view === k ? "border-brand font-medium text-brand-dark" : "border-transparent text-muted hover:text-ink")}>
+            className={cn("-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm", view === k ? "border-brand font-medium text-brand-dark" : "border-transparent text-muted hover:text-ink")}>
             {label}{k === "details" && openRows.length > 0 ? ` (${openRows.length} open)` : ""}
           </Link>
         ))}
@@ -476,7 +476,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
               <h2 className="mb-1 text-base font-semibold">Goals, in priority order</h2>
               <p className="mb-2 max-w-3xl text-sm text-muted">The engine never gives up a goal higher in this list to improve one lower down. A score of 0 means the goal is fully met. Any other number is what is left over: sometimes these inputs make it unavoidable, sometimes more time would improve it.</p>
               <Card className="overflow-x-auto">
-                <table className="w-full" data-testid="goals-table">
+                <table className="rtable w-full" data-testid="goals-table">
                   <thead className="border-b border-line bg-surface"><tr>{["", "Goal", "Result", "What the number counts"].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
                   <tbody className="divide-y divide-line">
                     {(rep.goals as Any[]).map((x, i) => (
@@ -497,7 +497,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
             <section>
               <h2 className="mb-2 text-base font-semibold">Per person</h2>
               <Card className="overflow-x-auto">
-                <table className="w-full" data-testid="people-table">
+                <table className="rtable w-full" data-testid="people-table">
                   <thead className="border-b border-line bg-surface"><tr>{["Participant", "Role", "Shifts", "Contract", "Hours", "Nights", "Weekend shifts", "Most hours in 7 days", "Request days not granted"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
                   <tbody className="divide-y divide-line">
                     {ids.filter((p) => stats.has(p)).map((pid) => {
