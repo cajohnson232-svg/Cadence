@@ -144,7 +144,15 @@ Since 19 Nov 2026 the rules also include: fewest backup days per person (aimed f
 not the day before a night shift, and not the day before vacation starts or after it ends. The built-in reader (used
 when no Anthropic key is set) reads the text sentence by sentence and knows many everyday phrasings ("seniors",
 "interns can't", "PGY-2s and PGY-3s", "not back to back", "roughly the same number", "max 3 each"); a sentence it
-cannot read is listed as not understood, and the rules can always be set with the fields and saved.
+cannot read is listed as not understood, and the rules can always be set with the fields and saved. Since 10 Dec 2026 also:
+**not the day before a shift of chosen types** and **not the day after a shift of chosen types** (a row of tick boxes
+each, one per shift category other than nights, which keep their own switches; stored by category id), and **not where
+being called in would make too many days in a row** (the backup day plus the days worked right before and after it,
+counted as for the clinical "Max days worked in a row" limit, academic days that count included, must not exceed the
+person's limit). The built-in reader understands these in everyday words ("Backup cannot be scheduled the day before
+someone works a day shift", "the day after a swing shift OR a night shift", "scheduled for 6 calendar days", "two days in
+a row") and skips sentences that only give the reason ("This is because…"). The engine and the separate backup check
+both enforce them; a day nobody can take lists the reason by name.
 
 **Special staffing days** now have their own form. **Modify**: describe the changes in words, "Read the changes"
 turns them into lines you can edit (a shift that does not run, a changed time or headcount, an extra shift), then
@@ -474,6 +482,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npm run build && npm start         # then, in another shell:
     node e2e/smoke.cjs            # every list, edit and new page loads without browser errors
     node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
+    node e2e/backup-rules.cjs     # 14 checks: the backup rules added 10 Dec 2026, read from Cade's own words, set by hand, saved, compiled
     node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width
