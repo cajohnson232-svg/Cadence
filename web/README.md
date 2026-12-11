@@ -93,9 +93,14 @@ archived instead of deleted and can be restored.
   a temporary password (emailed when email is set up, otherwise shown once to whoever made the account); an
   administrator can also make a one-time link on the Sign-in & access screen. Either way the person chooses their own
   password.
-* **Two levels in a group** (since 7 Dec 2026; there used to be a third, chief). Group administrators do everything in
-  the group, including deciding who has access. Residents see only their own page. Above them are system administrators
-  and Cadence company administrators (see "Company, systems and groups").
+* **Three access levels** (named this way since 11 Dec 2026), chosen per person on Sign-in & access:
+  **Participant** (sees their own schedule and page, asks for time off and swaps; stored as `RESIDENT`), **Group
+  Administrator** (setup and schedules for this group only, including who has access; `ADMIN`), and **System
+  Administrator** (the same for every group in the system, plus adding groups and choosing their administrators; a
+  `SystemAdmin` row). Only a System Administrator for every group, or Cadence with Edit on, can give or take away System
+  Administrator; nobody can take away their own; the system keeps at least one for every group. Participant needs a
+  participant record in the group. System Administrators who look after the group are listed there even when they
+  are not members of it. Cadence company administrators sit above all three (see "Company, systems and groups").
 * **Passwords** are at least 10 characters, with very common ones and ones built on the person's email refused.
   They are stored only as a salted scrypt result.
 * **Links** work once. An invitation lasts 7 days, a password reset 24 hours. Only a fingerprint of a link is
@@ -502,6 +507,7 @@ Everything signs in through the real sign-in form.
     node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
     node e2e/backup-rules.cjs     # 14 checks: the backup rules added 10 Dec 2026, read from Cade's own words, set by hand, saved, compiled
     node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
+    node e2e/access-levels.cjs    # 21 checks: Participant, Group Administrator and System Administrator on Sign-in & access (who may give which, guards, non-member system administrators, notifications)
     node e2e/mobile.cjs           # 67 checks: phones (iPhone, Android), tablet and desktop frames, the drawer and tabs, cards, 16px fields, no sideways scrolling on any page, home-screen setup
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
     node e2e/landing.cjs          # 23 checks: the landing page, Log in and pricing buttons, the demo form (refusals, robots), the requests in the console, phone width

@@ -7,17 +7,16 @@ import { addPerson, changeLevel, inviteParticipant, makeLink, participantSignIn,
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, td, th } from "@/components/ui/misc";
+import { LEVEL_NAME, type Level3 } from "@/lib/access-levels";
 
 export type Person = {
-  membershipId: string; userId: string; name: string; email: string; access: "ADMIN" | "RESIDENT"; participant: string | null;
+  membershipId: string | null; userId: string; name: string; email: string; level: Level3; someGroups: boolean; participant: string | null;
   hasPassword: boolean; disabled: boolean; lastLogin: string | null; linkExpires: string | null; isYou: boolean;
 };
 export type Waiting = { participantId: string; name: string; role: string; email: string | null };
 type Shown = { link: string; purpose: "INVITE" | "RESET"; expires: string; email: string; name: string };
 
-const LEVEL = { ADMIN: "Group administrator", RESIDENT: "Resident" } as const;
-
-export function AccessManager({ people, waiting, timezone }: { people: Person[]; waiting: Waiting[]; timezone: string }) {
+export function AccessManager({ people, waiting, timezone, canSystem, systemName }: { people: Person[]; waiting: Waiting[]; timezone: string; canSystem: boolean; systemName: string }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [shown, setShown] = useState<Shown | null>(null);
@@ -64,15 +63,19 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
             <thead className="border-b border-line bg-surface"><tr>{["Person", "Access", "Sign-in", ""].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {people.map((p) => (
-                <tr key={p.membershipId} data-email={p.email}>
+                <tr key={p.userId} data-email={p.email} data-level={p.level}>
                   <td className={td}>
                     <span className="font-medium">{p.name}</span>{p.isYou && <Badge tone="blue" className="ml-2">You</Badge>}
                     <div className="text-xs text-muted">{p.email}{p.participant ? ` · sees ${p.participant}'s schedule` : ""}</div>
                   </td>
                   <td className={td}>
-                    <Select aria-label={`Access level for ${p.name}`} value={p.access} disabled={busy} className="w-40"
-                      onChange={(e) => run(p.name, () => changeLevel(p.membershipId, e.target.value as Person["access"]))}>
-                      {Object.entries(LEVEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    <Select aria-label={`Access level for ${p.name}`} value={p.level} disabled={busy || (p.level === "SYSTEM" && !canSystem)} className="w-52"
+                      onChange={(e) => run(p.name, () => changeLevel(p.userId, e.target.value as Level3))}>
+                      {(Object.keys(LEVEL_NAME) as Level3[]).map((k) => (
+                        <option key={k} value={k} disabled={(k === "SYSTEM" && !canSystem) || (k === "RESIDENT" && !p.participant)}>
+                          {LEVEL_NAME[k]}{k === "SYSTEM" && p.level === "SYSTEM" && p.someGroups ? " (some groups)" : ""}
+                        </option>
+                      ))}
                     </Select>
                   </td>
                   <td className={td}>
@@ -84,13 +87,14 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
                   </td>
                   <td className={td + " whitespace-nowrap text-right"}>
                     <span className="inline-flex items-center gap-3">
-                      {!p.disabled && !p.isYou && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" data-testid="temp-password-button"
+                      {!p.membershipId && <span className="text-xs text-muted">Looks after every group{p.someGroups ? " it is given" : ""} in {systemName}</span>}
+                      {p.membershipId && !p.disabled && !p.isYou && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" data-testid="temp-password-button"
                         onClick={() => { if (!p.hasPassword || window.confirm(`Give ${p.name} a new temporary password? Their current password stops working and they are signed out everywhere.`)) run(p.name, () => sendSignInDetails(p.userId)); }}>
                         {p.hasPassword ? "New temporary password" : "Send sign-in details"}</button>}
-                      {!p.disabled && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" onClick={() => run(p.name, () => makeLink(p.userId))}>{p.hasPassword ? "Make reset link" : p.linkExpires ? "Make new invite link" : "Make invite link"}</button>}
-                      {!p.isYou && <button type="button" disabled={busy} className="text-xs text-ink/70 hover:underline" onClick={() => run(p.name, () => toggleSignIn(p.userId, p.disabled))}>{p.disabled ? "Switch sign-in on" : "Switch sign-in off"}</button>}
-                      {!p.isYou && <button type="button" disabled={busy} className="text-xs text-red-700 hover:underline"
-                        onClick={() => { if (window.confirm(`Remove ${p.name}'s access altogether? They will no longer be able to sign in. Their participant record and schedule are not affected.`)) run(p.name, () => removePerson(p.membershipId)); }}>Remove</button>}
+                      {p.membershipId && !p.disabled && <button type="button" disabled={busy} className="text-xs text-brand hover:underline" onClick={() => run(p.name, () => makeLink(p.userId))}>{p.hasPassword ? "Make reset link" : p.linkExpires ? "Make new invite link" : "Make invite link"}</button>}
+                      {p.membershipId && !p.isYou && <button type="button" disabled={busy} className="text-xs text-ink/70 hover:underline" onClick={() => run(p.name, () => toggleSignIn(p.userId, p.disabled))}>{p.disabled ? "Switch sign-in on" : "Switch sign-in off"}</button>}
+                      {p.membershipId && p.level !== "SYSTEM" && !p.isYou && <button type="button" disabled={busy} className="text-xs text-red-700 hover:underline"
+                        onClick={() => { if (window.confirm(`Remove ${p.name}'s access altogether? They will no longer be able to sign in. Their participant record and schedule are not affected.`)) run(p.name, () => removePerson(p.membershipId!)); }}>Remove</button>}
                     </span>
                   </td>
                 </tr>
@@ -99,8 +103,10 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
           </table>
         </Card>
         <p className="mt-2 max-w-3xl text-xs text-muted">
-          Group administrators can do everything in this group, including this screen. Residents see only their own page.
-          (System administrators, who look after every group in the system, are managed under System administration.) Switching sign-in off signs the person out at once and can be undone.
+          <b>Participant</b>: sees their own schedule and page, and asks for time off and swaps. <b>Group Administrator</b>: does
+          everything in this group, including this screen. <b>System Administrator</b>: does everything in every group of {systemName},
+          and decides who administers them{canSystem ? "" : " (only a System Administrator can give or take away this level)"}.
+          Switching sign-in off signs the person out at once and can be undone.
         </p>
       </section>
 
@@ -132,7 +138,7 @@ export function AccessManager({ people, waiting, timezone }: { people: Person[];
       </section>
 
       <section>
-        <h2 className="mb-2 text-base font-semibold">Add a group administrator who is not a participant</h2>
+        <h2 className="mb-2 text-base font-semibold">Add a Group Administrator who is not a participant</h2>
         <Card className="max-w-3xl p-4">
           <form className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" data-testid="add-person"
             onSubmit={(e) => {

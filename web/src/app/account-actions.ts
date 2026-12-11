@@ -12,6 +12,8 @@ import {
 } from "@/lib/accounts";
 import { runFirstSetup, setupNeeded, wipeProgram } from "@/lib/program-setup";
 import { giveParticipantSignIn, welcomeNewAccount, welcomeWords } from "@/lib/onboarding";
+import { notify, sendSoon } from "@/lib/notify";
+import { LEVEL_NAME, type Level3 } from "@/lib/access-levels";
 
 export type FormMsg = { error?: string; notice?: string; expired?: boolean; at?: number } | null;
 export type LinkResult = { ok: true; link: string; purpose: "INVITE" | "RESET"; expires: string; email: string } | { ok: false; error: string };
@@ -139,13 +141,53 @@ export async function addPerson(name: string, email: string, access: "ADMIN"): P
   return r;
 }
 
-export async function changeLevel(membershipId: string, access: "ADMIN" | "RESIDENT"): Promise<Done> {
+/** Set someone's access level here: Participant, Group Administrator or System Administrator (11 Dec 2026).
+ *  System Administrator looks after every group in this system. Only someone who may manage system administrators (a
+ *  system administrator for every group, or Cadence with Edit on) can give or take it away; the system always keeps at
+ *  least one administrator for every group. Participant needs a participant record in this group. */
+export async function changeLevel(userId: string, level: Level3): Promise<Done> {
   const s = await requireOwner();
-  if (!["ADMIN", "RESIDENT"].includes(access)) return { ok: false, error: "Unknown access level." };
-  const r = await setAccessLevel(s.programId, membershipId, access, s.userId);
-  if (r.ok) await record(s, r.userId, "set-access", { access });
+  if (!(level in LEVEL_NAME)) return { ok: false, error: "Unknown access level." };
+  const [m, sa] = await Promise.all([
+    db.membership.findFirst({ where: { userId, programId: s.programId }, include: { user: true } }),
+    db.systemAdmin.findUnique({ where: { systemId_userId: { systemId: s.systemId, userId } }, include: { user: true, groups: true } }),
+  ]);
+  const isSys = !!sa && (sa.allGroups || sa.groups.some((g) => g.programId === s.programId));
+  if (!m && !isSys) return { ok: false, error: "That person does not have access to this group." };
+  const user = m?.user ?? sa!.user;
+  const current: Level3 = isSys ? "SYSTEM" : m!.access;
+  if (current === level) return { ok: true };
+  const mayManageSystem = s.companyAdmin || s.fullSystemAdminOf.includes(s.systemId);
+
+  if (level === "SYSTEM" || current === "SYSTEM") {
+    if (!mayManageSystem) return { ok: false, error: "Only a System Administrator for every group in this system can give or take away System Administrator access." };
+    if (userId === s.userId && current === "SYSTEM") return { ok: false, error: "You cannot take away your own System Administrator access. Ask another System Administrator to do it." };
+  }
+  if (level === "RESIDENT" && !m?.participantId) return { ok: false, error: `${user.name} is not a participant in this group, so they cannot be a Participant here. Add them under Participants first, or choose Group Administrator.` };
+
+  if (level === "SYSTEM") {
+    if (user.disabledAt) return { ok: false, error: `${user.name}'s sign-in is switched off. Switch it back on first.` };
+    const row = await db.systemAdmin.upsert({ where: { systemId_userId: { systemId: s.systemId, userId } }, create: { systemId: s.systemId, userId, allGroups: true }, update: { allGroups: true } });
+    await db.systemAdminGroup.deleteMany({ where: { systemAdminId: row.id } });
+    await notify([{ userId, programId: null, kind: "account", title: `You administer ${s.systemName} in Cadence`,
+      body: `${s.userName} made you a System Administrator of ${s.systemName}: every group in it, and who administers them.`, link: "/system" }]);
+    sendSoon();
+  } else {
+    if (current === "SYSTEM") {
+      if (sa!.allGroups && !s.companyAdmin && (await db.systemAdmin.count({ where: { systemId: s.systemId, allGroups: true, userId: { not: userId } } })) === 0)
+        return { ok: false, error: "The system needs at least one System Administrator for every group. Make someone else one first." };
+      await db.systemAdmin.delete({ where: { id: sa!.id } });
+      if (m) await db.membership.update({ where: { id: m.id }, data: { access: level } });
+      else await db.membership.create({ data: { programId: s.programId, userId, access: "ADMIN" } });   // level is ADMIN here (RESIDENT needs a participant)
+      await db.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });    // signed out at once
+    } else {
+      const r = await setAccessLevel(s.programId, m!.id, level, s.userId);
+      if (!r.ok) return r;
+    }
+  }
+  await record(s, userId, "set-access", { access: level, was: current });
   revalidatePath("/", "layout");
-  return r.ok ? { ok: true } : r;
+  return { ok: true };
 }
 
 export async function toggleSignIn(userId: string, enabled: boolean): Promise<Done> {

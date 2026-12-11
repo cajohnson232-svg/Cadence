@@ -283,7 +283,7 @@ export async function addGroupAdmin(programId: string, fd: FormData) {
   await db.membership.update({ where: { programId_userId: { programId, userId: who.userId } }, data: { access: "ADMIN" } });
   await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "User", entityId: who.userId, action: "grant-access", changes: { access: "ADMIN", by: "system" } } });
   const w = await tell(who.userId, who.fresh, { programId, title: `You now have access to ${p.name}`, body: `${acc.userName} made you a group administrator of ${p.name} (${p.system.name}).`, groupName: p.name, byName: acc.userName, link: "/intervals" });
-  await finish(w, `Group administrator added to ${p.name}.`, p.name);
+  await finish(w, `Group Administrator added to ${p.name}.`, p.name);
 }
 
 /** Take away someone's group administrator access. A participant stays a resident (their own page); anyone else loses

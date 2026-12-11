@@ -13,7 +13,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED" } }),
     db.notification.count({ where: { userId: s.userId, readAt: null } }),
   ]);
-  const role = s.support ? "Cadence support" : s.systemAdmin ? "System administrator" : "Group administrator";
+  const role = s.support ? "Cadence support" : s.systemAdmin ? "System Administrator" : "Group Administrator";
   const account = (
     <div className="text-xs text-muted">
       <div className="font-medium text-ink">{s.userName}</div>

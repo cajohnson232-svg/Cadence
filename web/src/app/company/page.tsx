@@ -113,9 +113,9 @@ export default async function Company({ searchParams }: { searchParams: Promise<
               <div><Label htmlFor="adminEmail">Their email</Label><Input id="adminEmail" name="adminEmail" type="email" required /></div>
             </div>
             <fieldset className="text-sm">
-              <legend className="mb-1 text-[13px] font-medium">They administer</legend>
-              <label className="mr-4"><input type="radio" name="level" value="system" defaultChecked /> the whole system</label>
-              <label><input type="radio" name="level" value="group" /> only the first group</label>
+              <legend className="mb-1 text-[13px] font-medium">Their access level</legend>
+              <label className="mr-4"><input type="radio" name="level" value="system" defaultChecked /> System Administrator (the whole system)</label>
+              <label><input type="radio" name="level" value="group" /> Group Administrator (only the first group)</label>
             </fieldset>
             <Button>Add customer</Button>
           </form>
