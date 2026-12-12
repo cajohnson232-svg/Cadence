@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { db, type Tx } from "./db";
 import { compileInterval } from "./compile";
+import { otherGroupShifts, sameOtherGroups } from "./cross-group";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,6 +59,8 @@ export async function swapContext(scheduleId: string) {
   try {
     const c = await compileInterval(sch.intervalId);
     config = c.config; current = true;
+    // the schedule was built around these people's shifts in other groups: check swaps against what is published there now
+    if (sameOtherGroups(sch.inputSnapshot)) config = { ...config, external: (await otherGroupShifts(sch.intervalId)).external };
   } catch { /* the inputs it was built from */ }
   return { sch, rows, start, config, current, snapshot: sch.inputSnapshot };
 }

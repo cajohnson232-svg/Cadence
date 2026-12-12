@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireAdmin, type Session } from "@/lib/auth";
 import { compileInterval } from "@/lib/compile";
+import { sameOtherGroups } from "@/lib/cross-group";
 import { BUDGETS, startRun, type Budget, type RunFix } from "@/lib/engine";
 import { publishChecks } from "@/lib/schedules";
 import { interpreterContext, ruleRefs, targetRows, validateDraft } from "@/lib/rules";
@@ -138,7 +139,7 @@ export async function runChatFix(sid: string, msgId: string, budget: string): Pr
   const c = await publishChecks(sid, s.programId);
   const label = (sch.label ?? "the schedule").replace(/ \((optimized from|AI fix of|edited)[^)]*\)$/, "");
   const r = await startRun(sch.intervalId, s.userId, (budget in BUDGETS ? budget : "quick") as Budget,
-    c?.stale ? undefined : { scheduleId: sid, label, kind: "AI fix" }, { pins: [...pins.values()], focus: plan.focus });
+    c?.stale ? undefined : { scheduleId: sid, label, kind: "AI fix" }, { pins: [...pins.values()], focus: plan.focus }, sameOtherGroups(sch.inputSnapshot));
   if (!r.ok) return { error: r.error };
   await db.aiMessage.update({ where: { id: m.id }, data: { data: { ...(m.data as object), ran: r.scheduleId } } });
   await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Schedule", entityId: r.scheduleId, action: "ai-fix", changes: { from: sid, plan: plan as object, why: why.content } } });

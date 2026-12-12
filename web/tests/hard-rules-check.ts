@@ -84,12 +84,13 @@ async function main() {
   ok((await until(o.scheduleId, 200)) === "DONE", "optimizing finishes");
   ok((await gridBreaks(o.scheduleId)).length === 0 && Math.max(...Object.values(await longestRuns(o.scheduleId))) <= 6, "the optimized schedule respects the grid and the 6-day limit");
 
-  // a grid change after generating: the schedule is refused for publishing, naming the person and the shift
+  // a grid change after generating: the review lists it as a broken hard rule, naming the person and the shift; since
+  // 9 Dec 2026 publishing then needs Publish anyway
   const victim = await db.scheduledShift.findFirstOrThrow({ where: { scheduleId: o.scheduleId, shiftId: "s_dm", backup: false, participantId: { not: null } }, include: { participant: { include: { role: true } } } });
   await set("s_dm", [victim.participant!.roleId], false);
   const chk = await publishChecks(o.scheduleId, "prog_demo");
-  ok(!!chk?.blocked && chk.violations.some((v) => v.startsWith(`Role grid: ${victim.participant!.firstName} ${victim.participant!.lastName} (${victim.participant!.role.name}) is on Day M`)),
-    `after ${victim.participant!.role.name} is made ineligible for Day M, the schedule is blocked and the review names the shifts (${chk?.violations.filter((v) => v.startsWith("Role grid")).length} found)`);
+  ok(!!chk && chk.violations.some((v) => v.startsWith(`Role grid: ${victim.participant!.firstName} ${victim.participant!.lastName} (${victim.participant!.role.name}) is on Day M`)),
+    `after ${victim.participant!.role.name} is made ineligible for Day M, the review names the shifts as broken hard rules (${chk?.violations.filter((v) => v.startsWith("Role grid")).length} found)`);
   ok(chk!.causes.some((x) => /its inputs allowed these shifts; a role grid or a person's role has changed since/.test(x)), "and it says why: the grid changed after the schedule was generated");
   const snap = (await db.schedule.findUniqueOrThrow({ where: { id: o.scheduleId } })).inputSnapshot as Record<string, unknown>;
   await db.schedule.update({ where: { id: o.scheduleId }, data: { inputSnapshot: { ...snap, _compiler: undefined } as object } });
@@ -98,7 +99,7 @@ async function main() {
   await db.schedule.update({ where: { id: o.scheduleId }, data: { inputSnapshot: told as object } });
   ok((await publishChecks(o.scheduleId, "prog_demo"))!.causes.some((x) => /the engine was told these shifts were not allowed/.test(x)), "if the engine was told no and scheduled it anyway, it says that is an engine fault");
   const pub = await publish(o.scheduleId, "prog_demo", true);
-  ok(!pub.ok && /cannot be published/.test(pub.error), "publishing is refused even with the tick");
+  ok(!pub.ok && /Publish anyway/.test(pub.error), "publishing with only the tick is refused: it needs Publish anyway");
   await set("s_dm", [victim.participant!.roleId], true);
 
   // the check before every run: a compile slip that lets someone onto a shift their grid forbids stops the run

@@ -45,6 +45,7 @@ class Shift:
     hist: bool = False
     ref: str = ""            # id of the shift template this came from (for per-person eligibility)
     cap: int = 0             # most people it may have (the maximum headcount); places above `need` are optional
+    ext: bool = False        # worked in another group (hist=True too): fixed, counts only toward the safety limits
 
     def __post_init__(self):
         self.cap = max(self.cap, self.need)
@@ -247,6 +248,22 @@ class Problem:
                 Shift(("H", h["resident"], i), h.get("name", "prior block"), h["day"] - prev, s,
                       s + to_min(h["hours"]), h["category"], hist=True))
 
+        # ---- external: shifts the same people work in other groups of the system (12 Dec 2026) ----
+        # Already published there, so fixed. They count toward one shift a day, rest between shifts, days in a row,
+        # hours in 7 days and a day off in 7 (the limits that protect the person), never toward this group's own
+        # contract counts, goals or patterns. Kept apart from history: P.ext, not P.hist.
+        self.ext = {r.id: [] for r in self.residents}
+        for i, e in enumerate(cfg.get("external", [])):
+            if e["resident"] not in self.ext:
+                continue
+            s = e["day"] * DAY + to_min(e["start"])
+            prev = bool(e.get("counts_as_previous_day", False))
+            self.ext[e["resident"]].append(
+                Shift(("X", e["resident"], i), e.get("name", "shift in another group"), e["day"] - prev, s,
+                      s + to_min(e["hours"]), "_external", site=e.get("group", "another group"), hist=True, ext=True))
+        for v in self.ext.values():
+            v.sort(key=lambda x: x.start)
+
     # ---- helpers ---------------------------------------------------------------
     @classmethod
     def load(cls, path):
@@ -431,6 +448,13 @@ class Problem:
         if any(a.policy == "blocked" and self.attends(r, a) and s.start < a.block_to and a.block_from < s.end
                for a in self.academic):
             return "academic time"
+        for e in self.ext.get(r.id, ()):            # their shifts in another group: that day, and the rest around them
+            if e.day == s.day or (s.start < e.end and e.start < s.end):
+                return f"works {e.name} in {e.site}"
+            if s.end <= e.start < s.end + self.rest_after(s, r):
+                return f"needs rest before {e.name} in {e.site}"
+            if e.end <= s.start < e.end + self.rest_after(e, r):
+                return f"needs rest after {e.name} in {e.site}"
         return None
 
     def balance_share(self):

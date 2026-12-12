@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import { db } from "./db";
 import { instOf as inSystemOf } from "./scope";
 import { compileInterval } from "./compile";
+import { otherGroupShifts, type OtherGroupShift } from "./cross-group";
 import { addDays } from "./util";
 import { categoryKeys, invert, siteKeys } from "./engine-keys";
 
@@ -97,8 +98,10 @@ export const COMPILER_VERSION = "2026-11-18b";
  *  They go to the engine with this run's inputs but are not part of the stored inputs, so they never make a schedule look out of date. */
 export type RunFix = { pins?: { resident: string; forbid?: { day: number; ref?: string }[]; require?: { day: number; ref: string; name?: string }[] }[]; focus?: string[] };
 
+/** others: account for the shifts these people already have in other groups' published schedules (true), or not
+ *  (false); left out when nobody in the interval is in another group. Stored with the run either way. */
 export async function startRun(intervalId: string, userId: string | null, budget: Budget | { seconds: number; polish: number },
-  from?: { scheduleId: string; label: string; kind?: "optimized" | "AI fix" }, fix?: RunFix): Promise<StartResult> {
+  from?: { scheduleId: string; label: string; kind?: "optimized" | "AI fix" }, fix?: RunFix, others?: boolean): Promise<StartResult> {
   const b = typeof budget === "string" ? BUDGETS[budget] ?? BUDGETS.standard : budget;
   const dirE = engineDir();
   if (!existsSync(join(dirE, "run.py")))
@@ -110,6 +113,15 @@ export async function startRun(intervalId: string, userId: string | null, budget
   const cfg = c.config as Any;
   if (!cfg.residents.length) return { ok: false, error: "Nobody is assigned to this interval yet. Add assignments first." };
   if (!cfg.shift_templates.length) return { ok: false, error: "There are no shifts to fill. Add shifts first." };
+  // shifts in other groups: looked up now, so the run uses what is published at this moment. Not part of the fingerprint
+  // (a change in another group never makes this group's schedule look out of date), but stored with the run's inputs,
+  // so the review page, hand edits, uploads and swaps check against the same shifts.
+  let external: OtherGroupShift[] = [], otherInfo: object | undefined;
+  if (others !== undefined) {
+    const o = await otherGroupShifts(intervalId);
+    if (others) external = o.external;
+    otherInfo = { used: others, groups: o.groups.map((g) => ({ name: g.name, shifts: g.shifts, people: g.people })) };
+  }
 
   // "Run 4" follows the highest run number still listed, so two schedules never share a name
   const labels = await db.schedule.findMany({ where: { intervalId }, select: { label: true } });
@@ -127,7 +139,8 @@ export async function startRun(intervalId: string, userId: string | null, budget
       if (busy >= maxRuns()) throw new Busy(busy);
       return tx.schedule.create({
         data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (${from.kind === "AI fix" ? "AI fix of" : "optimized from"} ${from.label})` : `Run ${n + 1}`, createdById: userId,
-          inputSnapshot: { ...cfg, _compiler: COMPILER_VERSION }, inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
+          inputSnapshot: { ...cfg, ...(external.length ? { external } : {}), ...(otherInfo ? { _other_groups: otherInfo } : {}), _compiler: COMPILER_VERSION },
+          inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
       });
     });
   } catch (e) {
@@ -150,6 +163,7 @@ export async function startRun(intervalId: string, userId: string | null, budget
       }
       if (fix.focus?.length) runCfg.goal_order = [...fix.focus.filter((g) => (runCfg.goal_order ?? []).includes(g)), ...(runCfg.goal_order ?? []).filter((g: string) => !fix.focus!.includes(g))];
     }
+    if (external.length) runCfg = { ...runCfg, external };
     writeFileSync(join(dir, "config.json"), JSON.stringify(runCfg));
     const extra: string[] = [];
     if (from) {          // the schedule to start from: each person's clinical shifts, as day + name + clock times

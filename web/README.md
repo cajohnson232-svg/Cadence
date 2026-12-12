@@ -251,6 +251,28 @@ switch for requests, and "Download engine input", which is the JSON the Python e
 * Every run is kept as its own schedule until discarded. Generating, cancelling, publishing, unpublishing and
   discarding are written to the audit log.
 
+**People in more than one group** (12 Dec 2026). A person is in several groups of one system when each group has a
+participant with the same email address (case does not matter); add them to each group as usual. When a group generates
+a schedule, Cadence looks for the people in that interval who already have shifts in another group's **published**
+schedule during those dates or the week before. If there are any, the Generate panel names them, the groups and how many
+shifts, and asks **"Should this schedule account for those shifts?"**: a required choice.
+
+* **Yes, account for them**: those shifts go to the engine as fixed shifts (`external` in the engine input). Nobody is
+  put on a day they work in the other group, on a shift that overlaps one there, or too close before or after one to rest
+  (the same rest rule as this group's own shifts). They count toward days worked in a row, hours in 7 days and a day off
+  in 7, and backup keeps clear of them too. They never count as this group's shifts: not toward contract numbers, nights,
+  balance or any goal. Where the other group's shifts alone already pass a limit, nothing more may be added there, but it
+  is not counted as broken here.
+* **No, ignore them**: scheduled as if those shifts were not there.
+
+The choice and the shifts used are kept with the run's inputs: the review page says which was chosen, the audit log
+records it, the hand editor, uploads and the rule check use the same shifts, and Optimize and AI fixes of that run make the
+same choice (with what is published at that moment). Swaps on such a schedule are checked against what the other group
+has published now. The other group's shifts are not part of this group's inputs, so a change there never makes this
+group's schedule look out of date. Not used, and said so on the panel: another group's unpublished drafts, and groups in
+another time zone. (`src/lib/cross-group.ts`; engine: `Problem.ext`, `static_block_reason`, the safety rows in
+`model.py`, `check_resident` in `validator.py`.)
+
 **Calendar view** (added 18 Nov 2026). The review page's **Calendar** tab shows the schedule as a month-style grid:
 one box per date (whole weeks, Monday to Sunday), listing every shift that day in start order with the resident on it
 (first initial and last name; hover for full names and times). Shifts with more than one person list everyone; a
@@ -507,6 +529,8 @@ Everything signs in through the real sign-in form.
     node e2e/import.cjs           # 22 checks: importing people from a workbook and from pasted rows (no sign-ins, no notifications)
     node e2e/backup-rules.cjs     # 14 checks: the backup rules added 10 Dec 2026, read from Cade's own words, set by hand, saved, compiled
     node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
+    npm run db:reset && node e2e/other-groups.cjs     # 9 checks: the Generate panel asks about people in another group, the choice is required, the review page and audit log say what was chosen (about 2 minutes)
+    npm run db:reset && npx tsx tests/other-groups-check.ts  # 24 checks: matching by email, published only, other time zones, accounted for vs ignored (two engine runs), rest around the other group's shifts, the hand-edit check (about 2 minutes)
     node e2e/access-levels.cjs    # 21 checks: Participant, Group Administrator and System Administrator on Sign-in & access (who may give which, guards, non-member system administrators, notifications)
     node e2e/mobile.cjs           # 67 checks: phones (iPhone, Android), tablet and desktop frames, the drawer and tabs, cards, 16px fields, no sideways scrolling on any page, home-screen setup
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)

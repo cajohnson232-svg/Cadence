@@ -11,6 +11,7 @@ import { groupPeople, notify, sendSoon } from "@/lib/notify";
 import { friendlyDbError, ownedBy, ownerOf, parseForm, toData, type Field, type FormState, type Row } from "@/lib/crud";
 import { dow, DOW, fmtRange, parseYmd, toMinutes } from "@/lib/util";
 import { BUDGETS, cancelRun, startRun, type Budget } from "@/lib/engine";
+import { otherGroupShifts, sameOtherGroups } from "@/lib/cross-group";
 import { publish, publishChecks, unpublish } from "@/lib/schedules";
 import { instOf } from "@/lib/scope";
 
@@ -348,10 +349,16 @@ export async function generateSchedule(intervalId: string, fd: FormData) {
   const hub = `/intervals/${intervalId}`;
   if (!(await db.interval.findFirst({ where: { id: intervalId, programId: s.programId } }))) back("/intervals", "error", "That interval does not exist.");
   const key = str(fd, "budget");
-  const r = await startRun(intervalId, s.userId, (key in BUDGETS ? key : "standard") as Budget);
+  // someone here also works in another group that has published these dates: the administrator must say whether to account for it
+  const o = await otherGroupShifts(intervalId);
+  const choice = str(fd, "others");
+  if (o.external.length && choice !== "include" && choice !== "ignore")
+    return go(hub, { tab: "schedule", error: "Some people in this interval already have shifts in another group. Choose whether to account for them, then generate." });
+  const others = o.external.length ? choice === "include" : undefined;
+  const r = await startRun(intervalId, s.userId, (key in BUDGETS ? key : "standard") as Budget, undefined, undefined, others);
   revalidatePath("/", "layout");
   if (!r.ok) return go(hub, { tab: "schedule", error: r.error });
-  await audit(s, r.scheduleId, "generate", { budget: key || "standard" });
+  await audit(s, r.scheduleId, "generate", { budget: key || "standard", ...(others !== undefined ? { otherGroups: others ? "accounted for" : "ignored" } : {}) });
   go(hub, { tab: "schedule" });
 }
 
@@ -414,7 +421,8 @@ export async function optimizeSchedule(sid: string, fd: FormData) {
   if (c.sch.runStatus !== "DONE" || c.violations.length) return back(here, "error", "Only a finished schedule that breaks no hard rule can be optimized.");
   if (c.stale) return back(here, "error", "The inputs have changed since this schedule was made. Generate a new schedule instead.");
   const key = str(fd, "budget");
-  const r = await startRun(c.sch.intervalId, s.userId, (key in BUDGETS ? key : "standard") as Budget, { scheduleId: sid, label: (c.sch.label ?? "the schedule").replace(/ \(optimized from .*\)$/, "") });
+  const r = await startRun(c.sch.intervalId, s.userId, (key in BUDGETS ? key : "standard") as Budget, { scheduleId: sid, label: (c.sch.label ?? "the schedule").replace(/ \(optimized from .*\)$/, "") },
+    undefined, sameOtherGroups(c.sch.inputSnapshot));
   revalidatePath("/", "layout");
   if (!r.ok) return back(here, "error", r.error);
   await audit(s, r.scheduleId, "optimize", { from: sid, budget: key || "standard" });

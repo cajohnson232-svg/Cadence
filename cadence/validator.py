@@ -17,6 +17,11 @@ def worked(P: Problem, r: Resident, assignment):
     return sorted(P.hist[r.id] + [P.slots[k] for k in assignment.get(r.id, ())], key=lambda s: s.start)
 
 
+def worked_all(P: Problem, r: Resident, assignment):
+    """worked() plus the person's shifts in other groups (fixed; for backup, which must keep clear of all of them)."""
+    return sorted(worked(P, r, assignment) + P.ext.get(r.id, []), key=lambda s: s.start)
+
+
 def longest_break(duty, lo, hi):
     """Longest stretch in [lo, hi) not covered by any (start, end) in duty (sorted by start)."""
     best, cursor = 0, lo
@@ -43,7 +48,10 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     """Hard-rule violations for one resident, given every shift they work
     (previous-block shifts included). Returns plain-English strings."""
     V, R = [], P.R(r)
-    shifts = sorted(shifts, key=lambda s: s.start)
+    shifts = sorted([s for s in shifts if not s.ext], key=lambda s: s.start)
+    ext = P.ext.get(r.id, [])
+    # with their shifts in other groups: for one shift a day, rest, days in a row, 7-day hours and a day off in 7
+    every = sorted(shifts + ext, key=lambda s: s.start)
     cur = [s for s in shifts if not s.hist]
     sessions = [a for a in P.academic if a.day not in r.vacation and r.id not in a.excused
                 and (a.pgy is None or r.pgy in a.pgy or r.id in a.also)]
@@ -80,12 +88,15 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                     break
         if any(a.policy == "blocked" and s.start < a.block_to and a.block_from < s.end for a in sessions):
             V.append(f"{tag}: overlaps protected academic time")
+        for e in ext:
+            if s.start < e.end and e.start < s.end:
+                V.append(f"{tag}: overlaps {e.name} in {e.site}")
 
     # One shift per day. A shift counts toward the day it belongs to (s.day), so back-to-back
     # nights are one per day even when one starts just after midnight and the next starts late
     # that same evening.
     per_day = {}
-    for s in shifts:
+    for s in every:
         per_day.setdefault(s.day, []).append(s)
     for d, group in per_day.items():
         if len(group) > 1 and any(not s.hist for s in group):
@@ -108,8 +119,8 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
             if d is not None:
                 run.append(d)
     # rest after a shift >= (ratio x) its own length
-    for a, b in zip(shifts, shifts[1:]):
-        if b.hist or a.day == b.day:
+    for a, b in zip(every, every[1:]):
+        if (b.hist and not b.ext) or (a.hist and b.hist) or a.day == b.day:
             continue
         need = max(-(-a.dur * R.rest_ratio // 1), R.min_rest_minutes)
         if b.start - a.end < need:
@@ -117,32 +128,32 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
 
     # clinical time in ANY rolling 7x24h window. Where the previous block's shifts alone already pass the
     # limit, nothing in this block can undo that: the window may not get any more, but is not counted broken.
-    past = [s for s in shifts if s.hist]
+    past = [s for s in every if s.hist]
     worst = (0, 0, 0)
-    for t in sorted({s.start for s in shifts} | {s.end - WEEK for s in shifts}):
-        if t + WEEK <= 0 or t < -R.history_days * DAY:
+    for t in sorted({s.start for s in every} | {s.end - WEEK for s in every}):
+        if t + WEEK <= 0 or t < -R.history_days * DAY or t >= P.n_days * DAY:
             continue
-        mins = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in shifts)
+        mins = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in every)
         limit = max(R.max_week_minutes, sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in past))
         if mins - limit > worst[0] - worst[2]:
             worst = (mins, t, limit)
     if worst[0] > worst[2]:
-        extra = f"; {worst[2] / 60:g}h already worked before this interval" if worst[2] > R.max_week_minutes else ""
+        extra = f"; {worst[2] / 60:g}h already fixed (before this interval or in other groups)" if worst[2] > R.max_week_minutes else ""
         V.append(f"{worst[0] / 60:g}h in the 7 days from {P.label(worst[1] // DAY)} {clock(worst[1])} "
                  f"(limit {R.max_week_minutes / 60:g}h{extra})")
 
     # one continuous 24h free of all duty (shifts + academic time) in every 7 days
     # (a resident working a shift across an "excused" session does not attend it)
     attended = [(a.start, a.end) for a in sessions
-                if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in shifts)]
-    duty = sorted([(s.start, s.end) for s in shifts] + attended)
+                if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in every)]
+    duty = sorted([(s.start, s.end) for s in every] + attended)
     # the same with nothing worked in this block: a week that the previous block's shifts (and academic
     # time) already leave without a 24h break cannot be fixed now, so it is not counted against this block
     base = sorted([(s.start, s.end) for s in past] + [(a.start, a.end) for a in sessions if a.policy == "blocked"
                   or not any(s.start < a.block_to and a.block_from < s.end for s in past)])
     for d in range(-(R.history_days - 1), P.n_days - 6):
         best = longest_break(duty, d * DAY, d * DAY + WEEK)
-        if best < DAY and not (d < 0 and longest_break(base, d * DAY, d * DAY + WEEK) < DAY):
+        if best < DAY and not ((d < 0 or ext) and longest_break(base, d * DAY, d * DAY + WEEK) < DAY):
             V.append(f"no 24h free of duty in the 7 days from {P.label(d)} (longest break {best / 60:g}h)")
 
     # nights

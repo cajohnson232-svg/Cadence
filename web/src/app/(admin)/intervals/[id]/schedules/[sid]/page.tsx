@@ -156,6 +156,15 @@ export default async function ScheduleReview({ params, searchParams }: { params:
         </details>
       )}
       {sch.status === "PUBLISHED" && <Notice tone="green">Published {fmtWhen(sch.publishedAt, tz)}. Participants see these shifts on their own page and in their calendar link.</Notice>}
+      {snap?._other_groups && (snap._other_groups.groups ?? []).length > 0 && (
+        <Notice tone={snap._other_groups.used ? "blue" : "amber"}>
+          <span data-testid="other-groups-used">
+            {snap._other_groups.used
+              ? <>Made around {(snap.external ?? []).length} shift{(snap.external ?? []).length === 1 ? "" : "s"} these people already had in {(snap._other_groups.groups as Any[]).map((g) => `${g.name} (${g.people} ${g.people === 1 ? "person" : "people"})`).join(" and ")}: nobody is on a day they work there or too close to rest, and those shifts counted toward days in a row, hours in 7 days and a day off in 7.</>
+              : <>Made without looking at the shifts some of these people have in {(snap._other_groups.groups as Any[]).map((g) => g.name).join(" and ")} (chosen when it was generated). Check those people by hand.</>}
+          </span>
+        </Notice>
+      )}
       {checks.stale && (
         <Notice tone="amber">
           <span data-testid="stale-notice">The inputs for {iv.name} have changed since this schedule was generated (for example a request was approved, or a rule or shift was edited). This schedule does not reflect those changes.</span>{" "}

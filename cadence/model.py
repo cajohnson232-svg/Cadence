@@ -93,11 +93,18 @@ class Block:
                 self.lb[x[s.key]] = 1
         for h in hist:
             x[h.key] = self._var(1, 1, True)          # previous block: already worked
-        fixed = {x[h.key] for h in hist}
+        ext = P.ext[r.id]                             # shifts in another group: fixed, for the safety limits only
+        for e in ext:
+            x[e.key] = self._var(1, 1, True)
+        fixed = {x[h.key] for h in hist + ext}
         mine = slots + hist
         byday = defaultdict(list)
         for s in mine:
             byday[s.day].append(s)
+        mine_all = mine + ext                         # with the other groups' shifts (same days are blocked statically)
+        byday_all = defaultdict(list)
+        for s in mine_all:
+            byday_all[s.day].append(s)
         X = lambda s: x[s.key]                                                    # noqa: E731
         work = lambda d: [(X(s), 1) for s in byday.get(d, ())]                    # noqa: E731
         night = lambda d: [(X(s), 1) for s in byday.get(d, ()) if P.is_night(s)]  # noqa: E731
@@ -120,10 +127,13 @@ class Block:
             for d in acad:
                 rows = [([(X(s), -1)], 0) for s in byday.get(d, ())] + [(night(d - 1), 1)]
                 worked[d] = [(self._aux("min", 0, 1, rows), 1)]
+            work_all = lambda d: [(X(s), 1) for s in byday_all.get(d, ())]          # noqa: E731
             for w in range(-H, n - L):
                 window = range(w, w + L + 1)
-                if w + L >= 0 and all(byday.get(e) or e in worked for e in window):
-                    self._row([t for e in window for t in (worked[e] if e in worked else work(e))], hi=L)
+                if w + L >= 0 and all(byday_all.get(e) or e in worked for e in window):
+                    terms = [t for e in window for t in (worked[e] if e in worked else work_all(e))]
+                    # what is already fixed (the previous block, other groups) may pass L by itself: then nothing more
+                    self._row(terms, hi=max(L, sum(c for v, c in terms if v in fixed)))
 
         # rest after a shift >= its own length (carries across the block boundary)
         for a in mine:
@@ -139,14 +149,14 @@ class Block:
         C = {-H - 1: None}
         for d in days:
             prev = [(C[d - 1], -1)] if C[d - 1] is not None else []
-            C[d] = self._aux("eq", 0, (H + n) * DAY, [(prev + [(X(s), -s.dur) for s in byday.get(d, ())], 0)])
-        for t in sorted({s.start for s in mine} | {s.end - WEEK for s in mine}):
+            C[d] = self._aux("eq", 0, (H + n) * DAY, [(prev + [(X(s), -s.dur) for s in byday_all.get(d, ())], 0)])
+        for t in sorted({s.start for s in mine_all} | {s.end - WEEK for s in mine_all}):
             if t + WEEK <= 0 or t < -H * DAY or t >= n * DAY:
                 continue
             d0, d1 = t // DAY - 1, min((t + WEEK) // DAY, n - 1)
             full, part, worst = [], [], 0
             for e in range(max(d0, -H), d1 + 1):
-                ov = [(s, max(0, min(s.end, t + WEEK) - max(s.start, t))) for s in byday.get(e, ())]
+                ov = [(s, max(0, min(s.end, t + WEEK) - max(s.start, t))) for s in byday_all.get(e, ())]
                 worst += max((o for _, o in ov), default=0)
                 if all(o == s.dur for s, o in ov):
                     full.append(e)
@@ -167,9 +177,9 @@ class Block:
                 terms = terms + [(C[best[-1]], 1)] + ([(C[best[0] - 1], -1)] if C[best[0] - 1] is not None else [])
                 for run in runs:
                     if run is not best:
-                        terms += [(X(s), s.dur) for e in run for s in byday.get(e, ())]
-            # the previous block's shifts alone may already pass the limit: then nothing more may go in
-            past = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in hist)
+                        terms += [(X(s), s.dur) for e in run for s in byday_all.get(e, ())]
+            # the previous block's shifts (and other groups') alone may already pass the limit: then nothing more
+            past = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in hist + ext)
             self._row(terms, hi=max(R.max_week_minutes, past))
 
         # one continuous 24h free of all duty (shifts + academic time) in every 7 days.
@@ -179,9 +189,9 @@ class Block:
         att = [a for a in P.academic if P.attends(r, a)]
         blocked = [(a.start, a.end) for a in att if a.policy == "blocked"]
         # "excused" sessions: attended (so not free) unless the resident works a shift across them
-        excused = [(a, [(X(s), -1) for s in mine if s.start < a.block_to and a.block_from < s.end])
+        excused = [(a, [(X(s), -1) for s in mine_all if s.start < a.block_to and a.block_from < s.end])
                    for a in att if a.policy != "blocked"]
-        cands = sorted({s.end for s in mine} | {a.end for a in att} | {d * DAY for d in days})
+        cands = sorted({s.end for s in mine_all} | {a.end for a in att} | {d * DAY for d in days})
         free = {}
         for c in cands:
             if c < -H * DAY or c + DAY > n * DAY:
@@ -190,7 +200,7 @@ class Block:
                 continue
             rows = []
             for d in range(c // DAY - 2, c // DAY + 3):
-                hit = [(X(s), 1) for s in byday.get(d, ()) if s.start < c + DAY and s.end > c]
+                hit = [(X(s), 1) for s in byday_all.get(d, ()) if s.start < c + DAY and s.end > c]
                 if hit:
                     rows.append((hit, 1))
             for a, working in excused:
@@ -199,13 +209,14 @@ class Block:
             free[c] = self._aux("max", 0, 1, rows)
         # a week the previous block already left without a 24h break (with nothing worked in this block)
         # cannot be fixed now, so it puts no row on this block
-        fixed = sorted([(s.start, s.end) for s in hist] + [
+        # (the same for a week the other groups' shifts already leave without one)
+        fixed_duty = sorted([(s.start, s.end) for s in hist + ext] + [
             (a.start, a.end) for a in att
-            if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in hist)])
+            if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in hist + ext)])
         for d in range(-(H - 1), n - 6):
-            if d < 0:
+            if d < 0 or ext:
                 lo_, hi_, cur_, gap_ = d * DAY, d * DAY + WEEK, d * DAY, 0
-                for a, b in fixed:
+                for a, b in fixed_duty:
                     if b > lo_ and a < hi_:
                         gap_, cur_ = max(gap_, a - cur_), max(cur_, b)
                 if max(gap_, hi_ - cur_) < DAY:

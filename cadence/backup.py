@@ -170,7 +170,7 @@ def assign(P: Problem, assignment, seconds=30.0):
     if not L:
         return None
     R = P.residents
-    work = {r.id: validator.worked(P, r, assignment) for r in R}
+    work = {r.id: validator.worked_all(P, r, assignment) for r in R}
     cands, why = [], {}                   # cands: (line, resident, day) ; why[(line, day)] = {reason: [names]}
     for l in L:
         for d in range(P.n_days):
@@ -309,7 +309,7 @@ def check(P: Problem, assignment, result):
         r = P.by_id.get(rid)
         if r is None:
             V.append(f"unknown resident {rid} on backup"); continue
-        shifts = validator.worked(P, r, assignment)
+        shifts = validator.worked_all(P, r, assignment)
         for d, a, b, l in items:
             tag = f"{r.name}: {l.name} {P.label(d)}"
             if l.eligible is not None and rid not in l.eligible:

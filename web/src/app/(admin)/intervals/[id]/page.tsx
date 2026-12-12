@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { compileInterval, type Compiled } from "@/lib/compile";
+import { otherGroupShifts, type OtherGroups } from "@/lib/cross-group";
 import { allowance, requestDays } from "@/lib/domain";
 import { cancelSchedule, discardSchedule, generateSchedule, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
 import { BUDGETS, runProgress, settleInterval } from "@/lib/engine";
@@ -353,6 +354,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
   const need = shiftsToFill(c.config, iv.startDate), people = (c.config.residents as Any[]).length;
   const prevPublished = await db.schedule.findFirst({ where: { status: "PUBLISHED", interval: { programId: iv.programId, endDate: { lt: iv.startDate } } }, select: { id: true } });
   const tz = program.timezone;
+  const og = active ? null : await otherGroupShifts(id);
   return (
     <>
       {active ? (
@@ -387,8 +389,15 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
                   {Object.entries(BUDGETS).map(([k, b]) => <option key={k} value={k}>{b.label} ({b.hint})</option>)}
                 </Select>
               </label>
+              {og && og.external.length > 0 && <OtherGroupsChoice og={og} people={people} />}
               <Button>Generate schedule</Button>
               <p className="basis-full text-xs text-muted">Every hard rule holds whichever you choose. More time improves the lower-priority goals, such as days off kept together and requests off.</p>
+              {og && (og.drafts.length > 0 || og.otherZone.length > 0) && (
+                <p className="basis-full text-xs text-muted" data-testid="other-groups-notes">
+                  {og.drafts.length > 0 && <>{og.drafts.join(", ")} {og.drafts.length === 1 ? "has" : "have"} a draft for these dates with some of these people that is not published yet, so it cannot be accounted for. </>}
+                  {og.otherZone.length > 0 && <>{og.otherZone.join(", ")} {og.otherZone.length === 1 ? "is" : "are"} in another time zone, so {og.otherZone.length === 1 ? "its" : "their"} shifts are not looked at.</>}
+                </p>
+              )}
             </form>
           )}
         </Card>
@@ -512,5 +521,32 @@ async function PriorShifts({ c, id }: { c: C; id: string }) {
       </details>
       {rows.length > 0 && <form action={clearPriorShifts.bind(null, id)} className="mt-3"><button className="text-xs text-red-700 hover:underline">Remove all entered shifts</button></form>}
     </Card>
+  );
+}
+
+/** Someone in this interval already has published shifts in another group for these dates: ask whether to account for them. */
+function OtherGroupsChoice({ og, people }: { og: OtherGroups; people: number }) {
+  const names = og.groups.map((g) => g.name);
+  const one = names.length === 1;
+  const list = (n: number) => og.people.slice(0, n).map((p) => `${p.name} (${p.groups.map((g) => one ? `${g.shifts} shift${g.shifts === 1 ? "" : "s"}` : `${g.shifts} in ${g.name}`).join(", ")})`).join("; ");
+  return (
+    <fieldset className="basis-full rounded-md border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-950" data-testid="other-groups">
+      <legend className="px-1 font-medium">{og.people.length === 1 ? "Someone here also works" : `${og.people.length} people here also work`} in {names.join(" and ")}</legend>
+      <p>
+        {og.people.length} of the {people} people in this interval already {og.people.length === 1 ? "has" : "have"} {og.external.length} published
+        shift{og.external.length === 1 ? "" : "s"} in {names.join(" and ")} during these dates or the week before: {list(6)}{og.people.length > 6 ? `; and ${og.people.length - 6} more` : ""}.
+      </p>
+      {og.people.length > 6 && <details className="mt-1"><summary className="cursor-pointer text-xs underline">Everyone</summary><p className="mt-1 text-xs">{list(og.people.length)}</p></details>}
+      <p className="mt-2 font-medium">Should this schedule account for those shifts?</p>
+      <label className="mt-1 flex items-start gap-2">
+        <input type="radio" name="others" value="include" required className="mt-1" data-testid="others-include" />
+        <span><b>Yes, account for them.</b> Nobody is put on a day they work there, or too close to those shifts to rest, and those shifts
+          count toward days worked in a row, hours in 7 days and a day off in 7. They do not count as shifts in this group.</span>
+      </label>
+      <label className="mt-1 flex items-start gap-2">
+        <input type="radio" name="others" value="ignore" className="mt-1" data-testid="others-ignore" />
+        <span><b>No, ignore them.</b> Schedule as if those shifts were not there.</span>
+      </label>
+    </fieldset>
   );
 }
