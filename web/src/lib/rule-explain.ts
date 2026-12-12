@@ -4,6 +4,21 @@
 export type Explained = { rule: string; asks: string };
 
 const RULES: [RegExp, Explained | ((m: RegExpMatchArray) => Explained)][] = [
+  // backup (on call): the backup checker's messages, first, because some share words with the clinical ones
+  [/: not eligible$/, { rule: "Backup: who can take it", asks: "Only the roles the backup shift allows may be on backup." }],
+  [/: on vacation or a mandatory day off/, { rule: "Backup: not on a day off", asks: "Nobody is on backup on vacation or a required day off." }],
+  [/: overlaps or is too close to the .+ shift on/, { rule: "Backup: not on a working day", asks: "Nobody is on backup on a day they work a shift, or too close to one to rest if called in." }],
+  [/: the day after the .+ night shift/, { rule: "Backup: not the day after a night", asks: "The backup shift's rules forbid backup the day after a night shift." }],
+  [/: the day before the .+ night shift/, { rule: "Backup: not the day before a night", asks: "The backup shift's rules forbid backup the day before a night shift." }],
+  [/: the day before the .+ shift \(/, { rule: "Backup: not the day before chosen shifts", asks: "The backup shift's rules forbid backup the day before a shift of this type." }],
+  [/: the day after the .+ shift \(/, { rule: "Backup: not the day after chosen shifts", asks: "The backup shift's rules forbid backup the day after a shift of this type." }],
+  [/: next to vacation/, { rule: "Backup: not next to vacation", asks: "No backup the day before vacation starts or the day after it ends." }],
+  [/if called in, \d+ days in a row/, { rule: "Backup: days in a row if called in", asks: "Being called in must not make more days worked in a row than the person's limit." }],
+  [/two backups on one day/, { rule: "Backup: one a day", asks: "A person can be on only one backup line a day." }],
+  [/ days \(maximum \d+\)/, { rule: "Backup: most per person", asks: "No more backup days per person than the backup shift allows." }],
+  [/closer than \d+ days apart/, { rule: "Backup: days between", asks: "Backup days for one person must be at least the set number of days apart." }],
+  [/backup takes away the 24h free/, { rule: "Backup: 24 hours off in 7", asks: "Backup may not take away the only 24 hours free of duty in a 7-day stretch." }],
+  [/people, only \d+ needed/, { rule: "Backup: one person a day", asks: "Each backup line has one person a day." }],
   [/two shifts on/, { rule: "One shift a day", asks: "A person can work only one shift that belongs to a given day." }],
   [/rest after the/, { rule: "Rest after a shift (ACGME)", asks: "Time off after a shift must be at least as long as the shift (and at least the program's minimum hours off)." }],
   [/h in the 7 days/, { rule: "Max clinical hours in any 7 days (ACGME)", asks: "No more than the limit of scheduled clinical hours in any rolling 7-day period." }],
@@ -23,9 +38,6 @@ const RULES: [RegExp, Explained | ((m: RegExpMatchArray) => Explained)][] = [
   [/at most \d+ allowed/, { rule: "Max headcount", asks: "No more people on a shift than its maximum headcount." }],
   [/breaks '(.+?)' \(a hard rule for them\)/, (m) => ({ rule: `${m[1]} (hard for this person)`, asks: "A goal that a rule makes hard for this person: it may not be missed at all." })],
   [/breaks '(.+?)'/, (m) => ({ rule: m[1], asks: "A hard rule set for this person (or their role or institution)." })],
-  [/not eligible$/, { rule: "Backup eligibility", asks: "Only eligible roles may be on backup." }],
-  [/on vacation or a mandatory day off/, { rule: "Backup on a day off", asks: "Nobody is on backup on vacation or a required day off." }],
-  [/working a shift|rest around a shift|the day after a night|the day before a night|next to vacation/, { rule: "Backup rules", asks: "Backup may not be given on a day the person works, or where the backup shift's own rules forbid it." }],
 ];
 
 export function explainIssue(text: string): Explained {

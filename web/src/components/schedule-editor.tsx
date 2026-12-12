@@ -5,7 +5,9 @@
 // onto the open-shifts row to leave it open. On a touch screen or keyboard: click a shift, then click where it goes.
 // After every move the engine's independent checker runs on the whole schedule; if the move breaks a hard rule a
 // warning names the rule (and the AI explains it, when it is switched on). Saving makes a new draft; the schedule this
-// started from never changes.
+// started from never changes. Backup (on-call) days move the same way (since 12 Dec 2026): to another person that day
+// (onto someone else's backup that day: the two swap), onto the open row to leave the day uncovered, or along a row to
+// another day of the same backup line (onto someone's backup day: the two trade days); the backup rules are checked too.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -88,10 +90,49 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
     void runCheck(next, move, before, beforeCheck);
   };
 
+  const lines = useMemo(() => [...new Set(rows.filter((r) => r.backup).map((r) => r.name))], [rows]);
+  const buCode = (r: EditRow) => (lines.length > 1 ? codes[r.name] ?? "BU" : "BU");
+  const bdesc = (r: EditRow) => `${lines.length > 1 ? r.name : "backup"} on ${days[r.day]?.label} ${days[r.day]?.date}`;
+
+  /** Move a backup (on-call) day. Same day: to another person (swapping with their backup that day, if any) or to the
+   *  open row. Another day of the same backup line: an open day is taken (this one is left open); someone else's day is
+   *  traded with them. */
+  const moveBackup = (r: EditRow, to: string | null, day: number) => {
+    const from = r.participantId, who = (id: string | null) => (id ? name.get(id) : "Nobody");
+    if (day === r.day) {
+      if (to === from) return;
+      if (to === null) return apply(rows.map((x) => (x.key === r.key ? { ...x, participantId: null } : x)), `${who(from)} taken off ${bdesc(r)}: it is now open`);
+      const theirs = backupOf(to, day).find((x) => x.key !== r.key);
+      if (theirs) {
+        const next = rows.map((x) => (x.key === r.key ? { ...x, participantId: to } : x.key === theirs.key ? { ...x, participantId: from } : x));
+        return apply(next, from ? `Swapped ${who(from)}'s ${bdesc(r)} with ${who(to)}'s ${bdesc(theirs)}` : `${who(to)} given the open ${bdesc(r)}; their ${bdesc(theirs)} is now open`);
+      }
+      return apply(rows.map((x) => (x.key === r.key ? { ...x, participantId: to } : x)), from ? `${bdesc(r)} moved from ${who(from)} to ${who(to)}` : `${who(to)} given the open ${bdesc(r)}`);
+    }
+    if (to === null) return setNotice({ tone: "amber", text: "To leave a backup day open, drop it on the open row of its own day." });
+    if (!from) return setNotice({ tone: "amber", text: "An open backup day can only be given to someone on its own day." });
+    const place = rows.find((x) => x.backup && x.day === day && x.name === r.name && (x.shiftId ?? "") === (r.shiftId ?? ""));
+    if (!place) return setNotice({ tone: "amber", text: `${r.name} does not run on ${days[day].label} ${days[day].date}.` });
+    if (place.participantId === null) {
+      if (backupOf(to, day).length) return setNotice({ tone: "amber", text: `${who(to)} is already on backup on ${days[day].label} ${days[day].date}. Move that first.` });
+      const next = rows.map((x) => (x.key === place.key ? { ...x, participantId: to } : x.key === r.key ? { ...x, participantId: null } : x));
+      return apply(next, `${bdesc(r)} moved to ${days[day].label} ${days[day].date} for ${who(to)}; ${days[r.day].label} ${days[r.day].date} is now open`);
+    }
+    if (to === from || to === place.participantId) {          // trade backup days with whoever has that day
+      const other = place.participantId;
+      if (other === from) return;
+      const next = rows.map((x) => (x.key === place.key ? { ...x, participantId: from } : x.key === r.key ? { ...x, participantId: other } : x));
+      return apply(next, `${who(from)} and ${who(other)} traded backup: ${who(from)} now on ${days[day].label} ${days[day].date}, ${who(other)} on ${days[r.day].label} ${days[r.day].date}`
+        + (lines.length > 1 ? ` (${r.name})` : ""));
+    }
+    setNotice({ tone: "amber", text: `${who(place.participantId)} is on ${bdesc(place)}. To trade, drop it on ${who(place.participantId)}'s backup day or along ${who(from)}'s own row.` });
+  };
+
   /** Move the shift `key` to person `to` (null = leave it open) on day `day`. */
   const move = (key: string, to: string | null, day: number) => {
     const r = rows.find((x) => x.key === key);
-    if (!r || r.backup) return;
+    if (!r) return;
+    if (r.backup) return moveBackup(r, to, day);
     const from = r.participantId;
     if (day === r.day) {
       if (to === from) return;
@@ -145,6 +186,16 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
   });
   const chip = (r: EditRow, small = false) => {
     const c = colors[r.categoryId] ?? { color: "#64748b", night: false };
+    if (r.backup) return (
+      <button key={r.key} type="button" draggable data-key={r.key} data-testid="backup-chip"
+        onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.key); e.dataTransfer.effectAllowed = "move"; }}
+        onClick={(e) => { e.stopPropagation(); setSelected(selected === r.key ? null : r.key); }}
+        title={`${r.name} (backup, on call)\n${days[r.day]?.label} ${days[r.day]?.date} ${hm(r.start)}–${hm(r.end)}${r.participantId ? `\n${name.get(r.participantId)}` : "\nOpen"}\nDrag it, or click it and then click where it goes.`}
+        className={cn("block w-full cursor-grab rounded px-0.5 text-[10px] font-semibold leading-4 active:cursor-grabbing", small && "my-px",
+          selected === r.key && "ring-2 ring-brand ring-offset-1", r.participantId ? "bg-violet-100 text-violet-800" : "border border-dashed border-violet-400 bg-white text-violet-700")}>
+        {buCode(r)}
+      </button>
+    );
     return (
       <button key={r.key} type="button" draggable data-key={r.key} data-testid="chip"
         onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.key); e.dataTransfer.effectAllowed = "move"; }}
@@ -160,6 +211,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
 
   const issues = issuesOf(result);
   const openCount = rows.filter((r) => !r.participantId && !r.backup).length;
+  const openBackup = rows.filter((r) => !r.participantId && r.backup).length;
   const th = "border-b border-line px-0.5 py-1 text-center text-[11px] font-medium leading-tight";
   let lastRole = "";
   return (
@@ -169,6 +221,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
           {checking ? "Checking every rule…" : issues.length ? `${issues.length} hard rule${issues.length === 1 ? "" : "s"} broken` : "No hard rule broken"}
         </span>
         <span className={cn("text-sm", openCount ? "text-red-700" : "text-muted")}>{openCount} open</span>
+        {lines.length > 0 && <span className={cn("text-sm", openBackup ? "text-violet-700" : "text-muted")} data-testid="open-backup">{openBackup} backup day{openBackup === 1 ? "" : "s"} open</span>}
         {result.short.length > 0 && <span className="text-sm text-amber-700">{result.short.length} below contract minimum</span>}
         <span className="text-sm text-muted">· {changes.length} change{changes.length === 1 ? "" : "s"}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -181,7 +234,8 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
       {notice && <div role="status" className={cn("rounded-md px-3 py-2 text-sm", notice.tone === "red" ? "bg-red-50 text-red-700" : notice.tone === "amber" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
       <p className="text-xs text-muted">
         Drag a shift onto another person on the same day to give it to them (onto someone&apos;s shift: the two swap), onto the red <b>Open</b> row to leave it open, or to another day where that shift has an open place.
-        Or click a shift, then click where it goes. Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
+        {lines.length > 0 && <> Backup days (<span className="rounded bg-violet-100 px-1 font-semibold text-violet-800">BU</span>) move the same way; drag one along a row or onto someone&apos;s backup on another day to trade backup days.</>}
+        {" "}Or click a shift, then click where it goes. Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
       </p>
 
       <div className="overflow-x-auto rounded-lg border border-line bg-white" onClick={() => setSelected(null)}>
@@ -200,6 +254,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
               {days.map((_, i) => (
                 <td key={i} data-day={i} {...drop(null, i)} className={cn("border-b border-l border-line px-0.5 py-0.5 align-top", selected && "cursor-pointer hover:bg-red-100")}>
                   {shiftOf(null, i).filter((r) => !r.backup).map((r) => chip(r, true))}
+                  {(at.get(`open|${i}|b`) ?? []).map((r) => chip(r, true))}
                 </td>
               ))}
             </tr>
@@ -219,13 +274,14 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
                   </td>
                   {days.map((d, i) => {
                     const here = shiftOf(p.id, i), bu = backupOf(p.id, i);
-                    const tag = !here.length && (p.vacation.includes(i) ? "VAC" : p.off.includes(i) ? "off" : p.req.includes(i) ? "req" : bu.length ? "BU" : "");
+                    const tag = !here.length && !bu.length && (p.vacation.includes(i) ? "VAC" : p.off.includes(i) ? "off" : p.req.includes(i) ? "req" : "");
                     return (
                       <td key={i} data-day={i} {...drop(p.id, i)}
                         className={cn("h-7 border-b border-l border-line px-0.5 py-0.5 text-center align-middle", d.weekend && "bg-slate-50", selected && "cursor-pointer hover:bg-brand-soft",
                           tag === "VAC" && "bg-slate-200", here.length && p.req.includes(i) && "outline outline-2 -outline-offset-2 outline-red-500")}>
                         {here.map((r) => chip(r))}
-                        {tag && <span className={cn("text-[10px]", tag === "BU" ? "font-semibold text-violet-700" : "text-slate-500")} title={tag === "BU" ? "On backup (on call): not moved by the editor" : undefined}>{tag}</span>}
+                        {bu.map((r) => chip(r, here.length > 0))}
+                        {tag && <span className="text-[10px] text-slate-500">{tag}</span>}
                       </td>
                     );
                   })}

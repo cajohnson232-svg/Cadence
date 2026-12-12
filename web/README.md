@@ -345,7 +345,11 @@ to leave it open, or to another day where that shift has an open place; or click
 every move the engine's own independent checker (`check.py`, on the inputs the schedule was built from, about half a
 second) checks the whole schedule; a move that breaks a hard rule brings up a warning naming the rule and what it asks
 for, with Undo. With an AI key, Claude adds a short explanation and a way out; whether a rule is broken is always the
-checker's answer, never the AI's. Backup days are shown and checked but not moved. **Save as a new draft** stores the
+checker's answer, never the AI's. **Backup days move too** (since 12 Dec 2026), shown as purple BU chips (the line's code
+when there is more than one backup line): drag one to another person that day (onto someone's backup that day: the two
+swap), onto the open row to leave the day uncovered, from the open row to someone, or along a row (or onto another
+person's backup day) to another day of the same line, where an open day is taken and someone's day is traded with them.
+The backup rules are checked after every move, and the warning names the backup rule broken. **Save as a new draft** stores the
 result as "Run 2 (edited)" with the changes listed, the original untouched; publish or download it from there. A draft
 that breaks a hard rule can be saved but not published.
 
@@ -570,6 +574,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 21 checks: publish, a resident finds and sends a swap, a chief makes it (independent check after), backup days, cover declined, a stale swap refused (about 3 minutes)
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
+    npm run db:reset && node e2e/editor-backup.cjs    # 17 checks: moving backup days by hand (to someone, to open, back, trading days, the backup rules checked, saved in the new draft) (about 2 minutes)
     npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 
     # a new hosted site, from first visit to start over (61 checks, about 2 minutes). Needs an EMPTY database:
