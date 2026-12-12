@@ -29,11 +29,12 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok(await p.getByTestId("systems").getByText("Demo EM Residency").first().isVisible(), "the console lists the demo system");
 
   // add a customer whose first administrator runs the whole system
-  await p.getByLabel("System name").fill("St. Luke's EM");
-  await p.getByRole("textbox", { name: "First group" }).fill("St. Luke's Adult");
-  await p.getByLabel("Administrator's name").fill("Sam System");
-  await p.getByLabel("Their email").fill("sam.sys@example.org");
-  await p.getByRole("button", { name: "Add customer" }).click();
+  const addCustomer = p.locator("form").filter({ has: p.getByRole("button", { name: "Add customer" }) });
+  await addCustomer.getByLabel("System name").fill("St. Luke's EM");
+  await addCustomer.getByRole("textbox", { name: "First group" }).fill("St. Luke's Adult");
+  await addCustomer.getByLabel("Administrator's name").fill("Sam System");
+  await addCustomer.getByLabel("Their email").fill("sam.sys@example.org");
+  await addCustomer.getByRole("button", { name: "Add customer" }).click();
   await p.getByTestId("reveal").waitFor();
   const samTemp = (await p.getByTestId("temp-password").innerText()).trim();
   ok(/^[a-z]+-[a-z]+-\d{4}$/.test(samTemp), `the new administrator's temporary password is shown once (${samTemp})`);

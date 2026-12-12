@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { requireCompanyAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { addCompanyAdmin, createSystem, removeCompanyAdmin, switchGroup } from "@/app/org-actions";
+import { addCompanyAdmin, createSystem, launchResidency, removeCompanyAdmin, switchGroup } from "@/app/org-actions";
 import { setDemoHandled } from "@/app/demo-actions";
 import { planName } from "@/lib/demo";
 import { ConsoleShell, TimezoneSelect } from "@/components/console-shell";
@@ -43,8 +43,49 @@ export default async function Company({ searchParams }: { searchParams: Promise<
           <h1 className="text-xl font-semibold tracking-tight">Customers</h1>
           <p className="mt-1 text-sm text-muted">{systems.length} system{systems.length === 1 ? "" : "s"}. Open any group to see it as its administrator would; you are view-only there until you turn on Edit.</p>
         </div>
-        <form className="flex gap-2"><Input name="q" defaultValue={q} placeholder="Find a system or group" className="w-full sm:w-64" /><Button variant="outline">Find</Button></form>
+        <div className="flex flex-wrap items-center gap-2">
+          <form className="flex gap-2"><Input name="q" defaultValue={q} placeholder="Find a system or group" className="w-full sm:w-64" /><Button variant="outline">Find</Button></form>
+          <a href="?launch=1#launch" className="inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white hover:bg-brand-dark md:h-9" data-testid="launch-button">Launch new residency program</a>
+        </div>
       </div>
+
+      <details id="launch" className="group mt-4 rounded-lg border border-line bg-white open:shadow-sm" data-testid="launch-card" open={sp.launch === "1" || undefined}>
+        <summary className="cursor-pointer list-none px-5 py-4 text-base font-semibold marker:hidden">
+          Launch new residency program <span className="ml-1 text-sm font-normal text-muted group-open:hidden">(open the form)</span>
+        </summary>
+        <div className="border-t border-line px-5 pb-5 pt-4">
+          <p className="text-sm text-muted">
+            Makes a system named for the program, with three groups ready to build: <b>Attendings/Fellows</b> (roles Fellow and Attending),
+            <b> APP&apos;s</b> (no roles), and <b>Residents</b> (roles PGY-1, PGY-2, PGY-3, PGY-4 and Chief Resident, and the ACGME Rules Bundle).
+            No institutions or shifts yet.
+          </p>
+          <details className="mt-2 text-sm" data-testid="acgme-bundle">
+            <summary className="cursor-pointer text-brand">The ACGME Rules Bundle: 6 hard rules for the Residents group</summary>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted">
+              <li>No more than 60 scheduled clinical hours in any rolling 7-day period</li>
+              <li>At least one continuous 24 hours free of shifts and academic time in every 7 days</li>
+              <li>Time off after a shift is at least 1 x the length of that shift</li>
+              <li>No more than 8 night shifts in the interval</li>
+              <li>No more than 2 separate runs of night shifts in the interval</li>
+              <li>No more than 6 days worked in a row; an academic day called Conference counts as a day worked, unless the person worked a night shift the night before</li>
+            </ul>
+            <p className="mt-1 text-xs text-muted">Whole program, hard, ongoing, published. They can be changed afterwards like any rule.</p>
+          </details>
+          <form action={launchResidency} className="mt-4 grid gap-3 md:grid-cols-2">
+            <div><Label htmlFor="programName">Residency program name</Label><Input id="programName" name="programName" required maxLength={80} placeholder="Memorial Hermann EM" /></div>
+            <div><Label>Time zone</Label><TimezoneSelect zones={TIMEZONES} /></div>
+            <p className="text-xs text-muted md:col-span-2" data-testid="launch-preview">The groups will be named “<i>name</i> - Attendings/Fellows”, “<i>name</i> - APP&apos;s” and “<i>name</i> - Residents”.</p>
+            <div><Label htmlFor="launchAdminName">First administrator&apos;s name (optional)</Label><Input id="launchAdminName" name="adminName" /></div>
+            <div><Label htmlFor="launchAdminEmail">Their email</Label><Input id="launchAdminEmail" name="adminEmail" type="email" /></div>
+            <fieldset className="text-sm md:col-span-2">
+              <legend className="mb-1 text-[13px] font-medium">Their access level</legend>
+              <label className="mr-4"><input type="radio" name="level" value="system" defaultChecked /> System Administrator (all three groups)</label>
+              <label><input type="radio" name="level" value="group" /> Group Administrator (the Residents group only)</label>
+            </fieldset>
+            <div className="md:col-span-2"><Button>Launch program</Button></div>
+          </form>
+        </div>
+      </details>
 
       <Card className="mt-4 overflow-x-auto">
         <table className="rtable w-full" data-testid="systems">

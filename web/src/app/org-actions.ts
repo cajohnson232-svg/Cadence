@@ -123,6 +123,66 @@ export async function createSystem(fd: FormData) {
   await finish(w, `${systemName} is set up with its first group, ${groupName}.`, systemName);
 }
 
+/** The three groups a new residency program starts with (12 Dec 2026), and the roles each starts with (level: higher
+ *  is more senior). Nothing else: no institutions, shifts, categories or rules. */
+const RESIDENCY_GROUPS: { suffix: string; roles: string[] }[] = [
+  { suffix: "Attendings/Fellows", roles: ["Fellow", "Attending"] },
+  { suffix: "APP's", roles: [] },
+  { suffix: "Residents", roles: ["PGY-1", "PGY-2", "PGY-3", "PGY-4", "Chief Resident"] },
+];
+
+/** The ACGME Rules Bundle: the six hard rules of UTHealth's residents group, as published there on 12 Dec 2026. Added to
+ *  a new residency program's Residents group, published, as standard (system) rules, each noted "ACGME Rules Bundle". */
+const ACGME_BUNDLE: { template: string; params: object }[] = [
+  { template: "max_hours_rolling_week", params: { hours: 60 } },                        // 60 clinical hours in any 7 days
+  { template: "one_day_off_in_seven", params: {} },                                     // 24 hours free in every 7 days
+  { template: "rest_equal_to_shift_length", params: { ratio: 1 } },                     // time off at least 1 x the shift
+  { template: "max_nights_per_interval", params: { n: 8 } },                            // 8 night shifts per interval
+  { template: "max_night_runs", params: { n: 2 } },                                     // 2 runs of nights per interval
+  { template: "max_days_in_a_row", params: { n: 6, count_academic: ["Conference"] } },  // 6 days in a row; Conference counts
+];
+
+/** Launch a new residency program: a system named for it, its three groups with their roles, and, if one is given,
+ *  its first administrator (System Administrator of all three, or Group Administrator of the residents). */
+export async function launchResidency(fd: FormData) {
+  const acc = await requireCompanyAdmin();
+  const name = text(fd, "programName").replace(/\s+/g, " "), tz = text(fd, "timezone") || "America/Chicago";
+  const level = text(fd, "level") === "group" ? "group" : "system";
+  if (!name) await back("error", "Enter the residency program's name.");
+  if (name.length > 80) await back("error", "Keep the program's name under 80 characters.");
+  if (!TIMEZONES.includes(tz)) await back("error", "Choose a time zone from the list.");
+  if (await db.system.findFirst({ where: { name: { equals: name, mode: "insensitive" }, archivedAt: null } })) await back("error", `There is already a system called ${name}.`);
+  const adminName = text(fd, "adminName"), adminEmail = text(fd, "adminEmail");
+  const who = adminName || adminEmail ? await personFor(adminName, adminEmail) : null;
+  if (who && !who.ok) return back("error", who.error);
+  const groups = await db.$transaction(async (tx) => {
+    const sys = await tx.system.create({ data: { name, shortCode: await shortCode(tx, name) } });
+    const made: { id: string; name: string; roles: number }[] = [];
+    for (const g of RESIDENCY_GROUPS) {
+      const gname = `${name} - ${g.suffix}`;
+      const p = await tx.program.create({ data: { systemId: sys.id, name: gname, shortCode: await shortCode(tx, gname), timezone: tz } });
+      if (g.roles.length) await tx.role.createMany({ data: g.roles.map((r, i) => ({ programId: p.id, name: r, level: i + 1 })) });
+      if (g.suffix === "Residents") await tx.rule.createMany({ data: ACGME_BUNDLE.map((r) => ({ programId: p.id, scope: "PROGRAM" as const, template: r.template, params: r.params,
+        level: "HARD" as const, source: "SYSTEM" as const, status: "PUBLISHED" as const, publishedAt: new Date(), publishedById: acc.userId, createdById: acc.userId, notes: "ACGME Rules Bundle" })) });
+      made.push({ id: p.id, name: gname, roles: g.roles.length });
+    }
+    const residents = made[2];
+    if (who?.ok) {
+      if (level === "system") await tx.systemAdmin.create({ data: { systemId: sys.id, userId: who.userId } });
+      else await tx.membership.create({ data: { programId: residents.id, userId: who.userId, access: "ADMIN" } });
+    }
+    await tx.auditLog.create({ data: { programId: residents.id, userId: acc.userId, entity: "System", entityId: sys.id, action: "launch-residency",
+      changes: { name, groups: made.map((m) => m.name), admin: who?.ok ? who.userId : null, level: who?.ok ? level : null } } });
+    return made;
+  });
+  const lead = `${name} is launched with three groups: ${groups.map((g) => g.name).join(", ")}. The Residents group has the ACGME Rules Bundle (6 hard rules).`;
+  if (!who?.ok) { revalidatePath("/", "layout"); return back("notice", `${lead} Add its administrator from Manage.`); }
+  const w = await tell(who.userId, who.fresh, { programId: groups[2].id, title: `You administer ${name} in Cadence`,
+    body: level === "system" ? `${acc.userName} made you a System Administrator of ${name}: its attendings and fellows, APPs and residents.` : `${acc.userName} made you a Group Administrator of ${groups[2].name}.`,
+    groupName: name, byName: acc.userName, link: level === "system" ? "/system" : "/intervals" });
+  await finish(w, lead, name);
+}
+
 export async function addCompanyAdmin(fd: FormData) {
   const acc = await requireCompanyAdmin();
   const who = await personFor(text(fd, "name"), text(fd, "email"));

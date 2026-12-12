@@ -426,6 +426,19 @@ institution used by several groups is copied for each).
   (system, first group, empty, and its first administrator); company
   administrators; whether email is set up; **demo requests** from the landing page (reply from your own email, then
   **Mark handled**); recent support work.
+* **Launch new residency program** (12 Dec 2026; the button at the top of the Company console). One form: the program's
+  name, time zone, and optionally its first administrator (System Administrator of all three groups, or Group Administrator
+  of the Residents group). It makes a system with that name and three groups: "*name* - Attendings/Fellows" (roles Fellow
+  and Attending), "*name* - APP's" (no roles) and "*name* - Residents" (roles PGY-1, PGY-2, PGY-3, PGY-4 and Chief
+  Resident, in that order of seniority). The Residents group also gets the **ACGME Rules Bundle**: the six hard rules of
+  UTHealth's residents group, published, whole program, ongoing, marked "ACGME Rules Bundle" in the Rules list: at most 60
+  clinical hours in any 7 days; 24 hours free in every 7 days; time off after a shift at least as long as the shift; at most 8
+  night shifts and 2 runs of nights per interval; at most 6 days worked in a row, with an academic day called Conference
+  counting as a day worked unless the person worked a night shift the night before (until the group has an academic day
+  with that name, the compiled rules say so and it has no effect). They can be changed afterwards like any rule. Nothing
+  else: no institutions, shift categories or shifts. A name already
+  used by another system is refused. A new administrator gets a temporary password; an existing one is told. Recorded in
+  the audit log (`launch-residency`). `launchResidency` in `src/app/org-actions.ts`.
 * **Cadence support.** A company administrator can open any group. They see it as its administrator would, under a
   yellow bar, **view-only**: a change is refused with a message, and the database refuses any write such a request tries
   anyway (`src/lib/db.ts`). Searching for swaps still works. **Turn on Edit** (two hours, red bar) allows changes; every
@@ -531,6 +544,7 @@ Everything signs in through the real sign-in form.
     node e2e/publish-anyway.cjs   # 15 checks: the hard stop and Publish anyway for a schedule that breaks hard rules
     npm run db:reset && node e2e/other-groups.cjs     # 9 checks: the Generate panel asks about people in another group, the choice is required, the review page and audit log say what was chosen (about 2 minutes)
     npm run db:reset && npx tsx tests/other-groups-check.ts  # 24 checks: matching by email, published only, other time zones, accounted for vs ignored (two engine runs), rest around the other group's shifts, the hand-edit check (about 2 minutes)
+    npm run db:reset && node e2e/launch.cjs   # 25 checks: Launch new residency program (three groups, their roles, the ACGME Rules Bundle, time zone, first administrator at either level or none, a name already taken, audit log)
     node e2e/access-levels.cjs    # 21 checks: Participant, Group Administrator and System Administrator on Sign-in & access (who may give which, guards, non-member system administrators, notifications)
     node e2e/mobile.cjs           # 67 checks: phones (iPhone, Android), tablet and desktop frames, the drawer and tabs, cards, 16px fields, no sideways scrolling on any page, home-screen setup
     node e2e/calendar.cjs         # 46 checks: the Calendar page (group and system, month and interval, every filter, highlights, residents, phone)
