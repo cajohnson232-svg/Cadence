@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
-import { checkRows, editorRows, sanitize, toShiftData, type CheckResult, type EditRow } from "@/lib/schedule-edit";
+import { checkRows, editorRows, editorSlots, sanitize, toShiftData, type CheckResult, type EditRow } from "@/lib/schedule-edit";
 import { explainMove } from "@/lib/schedule-ai";
 import { readUpload } from "@/lib/schedule-upload";
 import { addDays, fmtShort } from "@/lib/util";
@@ -48,7 +48,7 @@ export async function saveEdit(sid: string, rows: EditRow[], changes: string[]):
   if (!sch) return { error: "That schedule cannot be edited." };
   const { rows: original, start } = await editorRows(sid);
   const people = new Set((await db.participant.findMany({ where: { programId: s.programId }, select: { id: true } })).map((p) => p.id));
-  const clean = sanitize(original, rows, people);
+  const clean = sanitize(original, rows, people, await editorSlots(sch.report, original, sch.inputSnapshot));
   if (typeof clean === "string") return { error: clean };
   let checked;
   try { checked = await checkRows(sch.inputSnapshot, clean, true); } catch (e) { return { error: `The rule check could not run: ${(e as Error).message}` }; }

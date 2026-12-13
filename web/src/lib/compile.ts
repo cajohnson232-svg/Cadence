@@ -213,10 +213,11 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   const templates = [...Object.values(tmpl), ...dated];
 
   // ---------------- participants: who is here, for how many shifts, and when they are off ----------------
-  const [asg, adj, off] = await Promise.all([
+  const [asg, adj, off, onOff] = await Promise.all([
     db.assignment.findMany({ where: { programId: pid, startDate: { lte: end }, endDate: { gte: start } }, include: { institutions: true }, orderBy: { id: "asc" } }),
     db.shiftAdjustment.findMany({ where: { intervalId } }),
     db.timeOff.findMany({ where: { programId: pid, startDate: { lte: end }, endDate: { gte: start } }, orderBy: [{ startDate: "asc" }, { id: "asc" }] }),
+    db.shiftOnOff.findMany({ where: { intervalId, date: { gte: start, lte: end } }, include: { shift: { select: { name: true } } }, orderBy: [{ date: "asc" }, { id: "asc" }] }),
   ]);
   const pending = off.filter((t) => t.status === "PENDING").length;
   if (pending) warn.push(`${pending} time-off request(s) are still pending and are NOT included.`);
@@ -333,9 +334,26 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       const days = eachDay(t.startDate, t.endDate).filter(inside).map(idx);
       const kind = ({ VACATION: "Vacation", REQUEST_OFF: "Request off", FIRST_DAY_OFF: "First day off", LAST_DAY_OFF: "Last day off", REQUIRED_OFF: "Required time off" } as Any)[t.kind];
       const window = t.startMinute != null && t.endMinute != null ? `, ${hhmm(t.startMinute)}-${hhmm(t.endMinute)}` : "";
+      const span = t.kind === "REQUIRED_OFF" && t.continuous && t.startMinute != null && t.endMinute != null;
       const entry = { origin: kind, id: t.id, template: "unavailable", scope: "PARTICIPANT", appliesTo: res.name, from: ymd(t.startDate), to: ymd(t.endDate),
-        text: `Off ${ymd(t.startDate)} to ${ymd(t.endDate)}${window}` + (t.reason ? ` (${t.reason})` : "") };
+        text: (span ? `Off from ${ymd(t.startDate)} ${hhmm(t.startMinute!)} to ${ymd(t.endDate)} ${hhmm(t.endMinute!)}` : `Off ${ymd(t.startDate)} to ${ymd(t.endDate)}${window}`) + (t.reason ? ` (${t.reason})` : "") };
       if (t.status !== "APPROVED") { compiled.push({ ...entry, level: "-", engine: `not included (${t.status.toLowerCase()})` }); continue; }
+      if (span) {        // one span from a start date and time to an end date and time: a window on its first day, whole days between, a window on its last
+        const a = idx(t.startDate) * 1440 + t.startMinute!, b = idx(t.endDate) * 1440 + t.endMinute!;
+        const lo = Math.max(a, -1440), hi = Math.min(b, n * 1440);
+        const label = t.reason || "required time off";
+        if (hi > lo) {
+          const d0 = Math.floor(lo / 1440), d1 = Math.floor((hi - 1) / 1440);
+          if (d0 === d1) res.unavailable.push({ label, from_day: d0, to_day: d0, start: hhmm(lo - d0 * 1440), hours: (hi - lo) / 60 });
+          else {
+            res.unavailable.push({ label, from_day: d0, to_day: d0, start: hhmm(lo - d0 * 1440), hours: (d0 * 1440 + 1440 - lo) / 60 });
+            if (d1 - 1 >= d0 + 1) res.unavailable.push({ label, from_day: d0 + 1, to_day: d1 - 1, start: "00:00", hours: 24 });
+            res.unavailable.push({ label, from_day: d1, to_day: d1, start: "00:00", hours: (hi - d1 * 1440) / 60 });
+          }
+        }
+        compiled.push({ ...entry, level: "HARD", engine: "enforced" });
+        continue;
+      }
       if (t.kind === "VACATION") { res.vacation.push(...days); compiled.push({ ...entry, level: "HARD", engine: "enforced" }); }
       else if (t.kind === "REQUIRED_OFF" && window) {        // a time window on each of those days
         const hours = (((t.endMinute! - t.startMinute!) % 1440) + 1440) % 1440 / 60 || 24;
@@ -361,6 +379,18 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       res.unavailable.push(u);
     }
     res.vacation = [...new Set<number>(res.vacation)].sort((a, b) => a - b);
+    // ---- specific shifts on or off on given days (assignment page) ----
+    for (const o of onOff.filter((x) => x.participantId === p.id)) {
+      const day = idx(o.date), why = o.reason ? ` (${o.reason})` : "";
+      const entry = { origin: "Specific shifts on/off", id: o.id, scope: "PARTICIPANT", appliesTo: res.name, from: ymd(o.date), to: ymd(o.date), level: "HARD", engine: "enforced" };
+      if (o.works) {
+        (res.require ??= []).push({ day, ref: o.shiftId, name: o.shift.name, label: "set to work it that day: specific shifts on/off" });
+        compiled.push({ ...entry, template: "require_shift", text: `Must work ${o.shift.name} on ${ymd(o.date)}${why}` });
+      } else {
+        (res.forbid ??= []).push({ day, ref: o.shiftId, label: `set not to work ${o.shift.name} that day (specific shifts on/off)` });
+        compiled.push({ ...entry, template: "unavailable", text: `Cannot work ${o.shift.name} on ${ymd(o.date)}${why}` });
+      }
+    }
     residents.push(res);
   }
 

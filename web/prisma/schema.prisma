@@ -97,6 +97,7 @@ model Program {
   notifications       Notification[]
   supportLog          SupportLog[]
   systemAdminGroups   SystemAdminGroup[]
+  shiftOnOff          ShiftOnOff[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -269,6 +270,7 @@ model Participant {
   @@unique([programId, email])
   @@index([programId, lastName])
   swapRequests       SwapRequest[]
+  shiftOnOff         ShiftOnOff[]
 }
 
 // Day / Evening / Swing / Night ... defined by the program, in clockwise rotation order.
@@ -320,6 +322,7 @@ model Shift {
   scheduledShifts ScheduledShift[]
 
   @@unique([institutionId, name])
+  shiftOnOff      ShiftOnOff[]
 }
 
 // One row per shift x role: the eligibility checkbox and the headcount required from that role.
@@ -368,6 +371,7 @@ model Interval {
 
   @@unique([programId, name])
   @@index([programId, startDate])
+  shiftOnOff       ShiftOnOff[]
 }
 
 // Block-schedule assignment: a participant's "contract" for a date range.
@@ -578,6 +582,7 @@ model TimeOff {
   allowanceOverride Boolean       @default(false) // an admin accepted it over the allowance
   startMinute       Int? // REQUIRED_OFF only: a time window on each day (null = the whole day)
   endMinute         Int? //   may pass midnight
+  continuous        Boolean       @default(false) // REQUIRED_OFF since 12 Dec 2026: one span, startDate+startMinute to endDate+endMinute
   createdById       String?
   createdAt         DateTime      @default(now())
 
@@ -925,4 +930,27 @@ model DemoRequest {
 
   @@index([createdAt])
   @@index([email, createdAt])
+}
+
+// Specific shifts on or off for one person on one day (12 Dec 2026): set on their assignment page, under required time
+// off. works = true: they must work this shift that day; false: they cannot. Enforced by the engine and the rule check.
+model ShiftOnOff {
+  id            String   @id @default(cuid())
+  programId     String
+  participantId String
+  intervalId    String
+  date          DateTime @db.Date
+  shiftId       String
+  works         Boolean
+  reason        String?
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  program     Program     @relation(fields: [programId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  interval    Interval    @relation(fields: [intervalId], references: [id], onDelete: Cascade)
+  shift       Shift       @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, date, shiftId])
+  @@index([intervalId])
 }

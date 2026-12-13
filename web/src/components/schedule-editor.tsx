@@ -8,10 +8,14 @@
 // started from never changes. Backup (on-call) days move the same way (since 12 Dec 2026): to another person that day
 // (onto someone else's backup that day: the two swap), onto the open row to leave the day uncovered, or along a row to
 // another day of the same backup line (onto someone's backup day: the two trade days); the backup rules are checked too.
+// Double-click a shift (or an empty day) in a person's row to change it to any other shift that runs that day: an open
+// place is taken, a shift with room above its minimum gets one more person, and the place left behind stays open only
+// if that shift needs it.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CheckResult, EditRow } from "@/lib/schedule-edit";
+import { placeOf, type EditSlot } from "@/lib/edit-place";
 import { explainIssue } from "@/lib/rule-explain";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/util";
@@ -26,8 +30,8 @@ const hm = (m: number) => `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60
 const issuesOf = (c: CheckResult) => [...c.violations, ...c.backup, ...c.over.map((o) => ({ resident: null, text: o.text }))];
 const keyOf = (i: { resident: string | null; text: string }) => `${i.resident ?? ""}|${i.text}`;
 
-export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, colors, codes, sites, check, explain, save }: {
-  sid: string; label: string; reviewHref: string; days: Day[]; people: Person[]; initialRows: EditRow[]; initialCheck: CheckResult;
+export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, slots = [], colors, codes, sites, check, explain, save }: {
+  sid: string; label: string; reviewHref: string; days: Day[]; people: Person[]; initialRows: EditRow[]; initialCheck: CheckResult; slots?: EditSlot[];
   colors: Record<string, { color: string; night: boolean }>; codes: Record<string, string>; sites: Record<string, string>;
   check: (sid: string, rows: EditRow[]) => Promise<CheckResult | { error: string }>;
   explain: (sid: string, move: string, issues: Issue[]) => Promise<{ text: string; by: string } | null>;
@@ -43,6 +47,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
   const [notice, setNotice] = useState<{ tone: "red" | "amber" | "green"; text: string } | null>(null);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [saving, setSaving] = useState(false);
+  const [picker, setPicker] = useState<{ pid: string; day: number } | null>(null);
   const seq = useRef(0);
   const name = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people]);
   const n = days.length;
@@ -128,6 +133,97 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
     setNotice({ tone: "amber", text: `${who(place.participantId)} is on ${bdesc(place)}. To trade, drop it on ${who(place.participantId)}'s backup day or along ${who(from)}'s own row.` });
   };
 
+  // ---- double-click: change a person's shift that day to another one ----
+  const slotsOn = useMemo(() => {
+    const m = new Map<number, EditSlot[]>();
+    for (const x of slots) m.set(x.day, [...(m.get(x.day) ?? []), x]);
+    for (const v of m.values()) v.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+    return m;
+  }, [slots]);
+  const needOf = (r: EditRow) => slots.find((x) => placeOf(x) === placeOf(r))?.need ?? Infinity;
+  const filled = (k: string, list = rows) => list.filter((x) => !x.backup && x.participantId && placeOf(x) === k).length;
+  /** Rows after taking `r`'s person off it: left open if that shift still needs the place, otherwise the place goes. */
+  const vacate = (list: EditRow[], r: EditRow) => (filled(placeOf(r), list) - 1 >= needOf(r) ? list.filter((x) => x.key !== r.key) : list.map((x) => (x.key === r.key ? { ...x, participantId: null } : x)));
+  const options = (pid: string, day: number) => (slotsOn.get(day) ?? []).map((t) => {
+    const k = placeOf(t), open = rows.filter((x) => !x.backup && !x.participantId && placeOf(x) === k).length, f = filled(k);
+    const mine = rows.some((x) => !x.backup && x.participantId === pid && placeOf(x) === k);
+    const on = rows.filter((x) => !x.backup && x.participantId && x.participantId !== pid && placeOf(x) === k);
+    return { t, k, mine, open, on, room: !open && f < t.max, full: !open && f >= t.max };
+  });
+  /** Take `target` (someone else's place on a full shift): with a shift of their own that day the two swap; without
+   *  one, the other person comes off it. */
+  const swapWith = (pid: string, day: number, targetKey: string) => {
+    setPicker(null);
+    const target = rows.find((x) => x.key === targetKey), cur = shiftOf(pid, day)[0];
+    if (!target?.participantId) return;
+    const other = target.participantId, when = `${days[day].label} ${days[day].date}`;
+    const next = rows.map((x) => (x.key === target.key ? { ...x, participantId: pid } : cur && x.key === cur.key ? { ...x, participantId: other } : x));
+    apply(next, cur ? `Swapped ${name.get(pid)}'s ${cur.name} (${codes[cur.name] ?? cur.name}) with ${name.get(other)}'s ${target.name} (${codes[target.name] ?? target.name}) on ${when}`
+      : `${name.get(pid)} given ${target.name} (${codes[target.name] ?? target.name}) on ${when}; ${name.get(other)} taken off it`);
+  };
+  const changeTo = (pid: string, day: number, choice: string) => {
+    setPicker(null);
+    const cur = shiftOf(pid, day)[0], who = name.get(pid);
+    const when = `${days[day].label} ${days[day].date}`;
+    if (choice === "off") {
+      if (!cur) return;
+      const next = vacate(rows, cur);
+      return apply(next, `${who} taken off ${desc(cur)}` + (next.some((x) => x.key === cur.key) ? ": it is now open" : " (not needed, so the place is removed)"));
+    }
+    const o = options(pid, day).find((x) => x.k === choice);
+    if (!o || o.mine) return;
+    if (o.full) return setNotice({ tone: "amber", text: `${o.t.name} on ${when} is full (${o.t.max}). To trade with someone on it, drag your shift onto theirs.` });
+    let next = rows;
+    const openRow = rows.find((x) => !x.backup && !x.participantId && placeOf(x) === o.k);
+    if (openRow) next = rows.map((x) => (x.key === openRow.key ? { ...x, participantId: pid } : x));
+    else next = [...rows, { key: `new:${o.k}:${pid}:${Date.now()}`, participantId: pid, shiftId: o.t.shiftId, specialStaffingShiftId: o.t.specialStaffingShiftId, name: o.t.name,
+      day, start: o.t.start, end: o.t.end, categoryId: o.t.categoryId, institutionId: o.t.institutionId, backup: false }];
+    if (cur) next = vacate(next, cur);
+    const left = cur ? (next.some((x) => x.key === cur.key) ? `; ${cur.name} (${codes[cur.name] ?? cur.name}) is now open` : `; ${cur.name} (${codes[cur.name] ?? cur.name}) did not need the place, so it is removed`) : "";
+    apply(next, cur ? `${who} changed from ${cur.name} (${codes[cur.name] ?? cur.name}) to ${o.t.name} (${codes[o.t.name] ?? o.t.name}) on ${when}${left}` : `${who} given ${o.t.name} (${codes[o.t.name] ?? o.t.name}) on ${when}${openRow ? "" : " (an extra place: it had room)"}`);
+  };
+  const pickerFor = (pid: string, day: number) => {
+    const opts = options(pid, day), cur = shiftOf(pid, day)[0];
+    const hasSites = new Set(opts.map((o) => o.t.institutionId)).size > 1;
+    return (
+      <div className="absolute left-0 top-full z-30 mt-0.5 w-72 rounded-md border border-line bg-white p-1 text-left shadow-lg" data-testid="shift-picker"
+        onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        <div className="px-2 py-1 text-[11px] font-medium text-muted">{name.get(pid)} · {days[day].label} {days[day].date}: change to</div>
+        <ul className="max-h-72 overflow-y-auto" role="listbox" aria-label="Change to shift">
+          {opts.map((o, i) => (
+            <li key={o.k}>
+              <button type="button" role="option" aria-selected={o.mine} disabled={o.full && !o.mine} autoFocus={o.mine || (!cur && i === 0)} data-testid="shift-option" data-shift={o.t.name} data-full={o.full && !o.mine ? "1" : undefined}
+                onClick={() => changeTo(pid, day, o.k)}
+                className={cn("flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] hover:bg-brand-soft focus:bg-brand-soft focus:outline-none disabled:cursor-not-allowed disabled:opacity-45", o.mine && "font-semibold")}>
+                <span className="w-9 shrink-0 rounded px-1 text-center text-[10.5px] font-semibold" style={{ background: tint((colors[o.t.categoryId] ?? { color: "#64748b" }).color, 25) }}>{codes[o.t.name] ?? "?"}</span>
+                <span className="min-w-0 flex-1 truncate">{o.t.name} <span className="text-muted">{hm(o.t.start)}–{hm(o.t.end)}{hasSites ? ` · ${sites[o.t.institutionId] ?? ""}` : ""}</span></span>
+                <span className={cn("shrink-0 text-[11px]", o.open ? "text-red-700" : "text-muted")}>{o.mine ? "current" : o.open ? `${o.open} open` : o.room ? "has room" : "full"}</span>
+              </button>
+              {o.full && !o.mine && o.on.length > 0 && (
+                <div className="flex flex-wrap gap-1 pb-1 pl-12 pr-2">
+                  {o.on.map((x) => (
+                    <button key={x.key} type="button" data-testid="shift-swap" data-shift={o.t.name} onClick={() => swapWith(pid, day, x.key)}
+                      className="rounded border border-line px-1.5 py-0.5 text-[11px] text-brand hover:bg-brand-soft focus:bg-brand-soft focus:outline-none">
+                      {cur ? "Swap with" : "Replace"} {people.find((q) => q.id === x.participantId)?.short ?? name.get(x.participantId!)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+          {cur && (
+            <li className="mt-0.5 border-t border-line pt-0.5">
+              <button type="button" data-testid="shift-option-off" onClick={() => changeTo(pid, day, "off")}
+                className="w-full rounded px-2 py-1 text-left text-[13px] text-red-700 hover:bg-red-50 focus:bg-red-50 focus:outline-none">Off this day (take them off {codes[cur.name] ?? cur.name})</button>
+            </li>
+          )}
+        </ul>
+        {!opts.length && <p className="px-2 py-1 text-xs text-muted">No shifts run this day.</p>}
+        <div className="flex justify-end px-1 pt-1"><button type="button" className="text-xs text-muted hover:underline" onClick={() => setPicker(null)}>Close</button></div>
+      </div>
+    );
+  };
+
   /** Move the shift `key` to person `to` (null = leave it open) on day `day`. */
   const move = (key: string, to: string | null, day: number) => {
     const r = rows.find((x) => x.key === key);
@@ -165,7 +261,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
   const reset = () => { seq.current++; setRows(initialRows); setResult(initialCheck); setChanges([]); setHistory([]); setChecking(false); setWarning(null); };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setSelected(null); setWarning(null); }
+      if (e.key === "Escape") { setSelected(null); setWarning(null); setPicker(null); }
       if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); }
     };
     window.addEventListener("keydown", k);
@@ -200,7 +296,8 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
       <button key={r.key} type="button" draggable data-key={r.key} data-testid="chip"
         onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.key); e.dataTransfer.effectAllowed = "move"; }}
         onClick={(e) => { e.stopPropagation(); setSelected(selected === r.key ? null : r.key); }}
-        title={`${r.name} · ${sites[r.institutionId] ?? ""}\n${days[r.day]?.label} ${days[r.day]?.date} ${hm(r.start)}–${hm(r.end)}${r.participantId ? `\n${name.get(r.participantId)}` : "\nOpen"}\nDrag it, or click it and then click where it goes.`}
+        onDoubleClick={(e) => { e.stopPropagation(); setSelected(null); if (r.participantId && slots.length) setPicker({ pid: r.participantId, day: r.day }); }}
+        title={`${r.name} · ${sites[r.institutionId] ?? ""}\n${days[r.day]?.label} ${days[r.day]?.date} ${hm(r.start)}–${hm(r.end)}${r.participantId ? `\n${name.get(r.participantId)}` : "\nOpen"}\nDrag it, or click it and then click where it goes.${r.participantId && slots.length ? "\nDouble-click to change it to another shift that day." : ""}`}
         className={cn("block w-full cursor-grab rounded px-0.5 text-[10.5px] font-semibold leading-4 active:cursor-grabbing", small && "my-px",
           selected === r.key && "ring-2 ring-brand ring-offset-1", !r.participantId && "border border-dashed border-red-400 text-red-700")}
         style={{ background: r.participantId ? tint(c.color, c.night ? 32 : 20) : "#fff1f2" }}>
@@ -235,10 +332,10 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
       <p className="text-xs text-muted">
         Drag a shift onto another person on the same day to give it to them (onto someone&apos;s shift: the two swap), onto the red <b>Open</b> row to leave it open, or to another day where that shift has an open place.
         {lines.length > 0 && <> Backup days (<span className="rounded bg-violet-100 px-1 font-semibold text-violet-800">BU</span>) move the same way; drag one along a row or onto someone&apos;s backup on another day to trade backup days.</>}
-        {" "}Or click a shift, then click where it goes. Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
+        {" "}Or click a shift, then click where it goes.{slots.length > 0 && <> <b>Double-click</b> a shift (or an empty day) in someone&apos;s row to change it to any other shift that runs that day.</>} Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
       </p>
 
-      <div className="overflow-x-auto rounded-lg border border-line bg-white" onClick={() => setSelected(null)}>
+      <div className="overflow-x-auto rounded-lg border border-line bg-white" onClick={() => { setSelected(null); setPicker(null); }}>
         <table className="border-collapse text-sm" data-testid="editor-grid">
           <thead>
             <tr>
@@ -276,12 +373,13 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
                     const here = shiftOf(p.id, i), bu = backupOf(p.id, i);
                     const tag = !here.length && !bu.length && (p.vacation.includes(i) ? "VAC" : p.off.includes(i) ? "off" : p.req.includes(i) ? "req" : "");
                     return (
-                      <td key={i} data-day={i} {...drop(p.id, i)}
-                        className={cn("h-7 border-b border-l border-line px-0.5 py-0.5 text-center align-middle", d.weekend && "bg-slate-50", selected && "cursor-pointer hover:bg-brand-soft",
+                      <td key={i} data-day={i} {...drop(p.id, i)} onDoubleClick={() => { if (slots.length && !here.length) setPicker({ pid: p.id, day: i }); }}
+                        className={cn("relative h-7 border-b border-l border-line px-0.5 py-0.5 text-center align-middle", d.weekend && "bg-slate-50", selected && "cursor-pointer hover:bg-brand-soft",
                           tag === "VAC" && "bg-slate-200", here.length && p.req.includes(i) && "outline outline-2 -outline-offset-2 outline-red-500")}>
                         {here.map((r) => chip(r))}
                         {bu.map((r) => chip(r, here.length > 0))}
                         {tag && <span className="text-[10px] text-slate-500">{tag}</span>}
+                        {picker && picker.pid === p.id && picker.day === i && pickerFor(p.id, i)}
                       </td>
                     );
                   })}

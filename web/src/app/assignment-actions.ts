@@ -100,20 +100,75 @@ export async function deleteAdjustment(pid: string, iv: string, id: string) {
 }
 
 /** Required time off: whole days, or the same time window on each of those days. Always enforced. */
+/** Required time off (12 Dec 2026): one span, from a start date and time to an end date and time. The schedule never puts
+ *  them on a shift that overlaps it, whatever the request allowance. The reason is optional. */
 export async function addRequiredOff(pid: string, iv: string, fd: FormData) {
   const { s, a, interval } = await scope(pid, iv);
   const from = date(str(fd, "from")), until = date(str(fd, "until") || str(fd, "from"));
-  if (!from || !until) back(pid, iv, "error", "Enter the date (or dates) off.", "time-off");
-  if (until! < from!) back(pid, iv, "error", "The last day is before the first.", "time-off");
-  if (!overlaps(from!, until!, interval.startDate, interval.endDate)) back(pid, iv, "error", `The dates must fall inside ${interval.name}.`, "time-off");
-  const wholeDay = fd.get("wholeDay") === "on";
-  const startMinute = wholeDay ? null : minutes(str(fd, "startTime")), endMinute = wholeDay ? null : minutes(str(fd, "endTime"));
-  if (!wholeDay && (startMinute == null || endMinute == null || startMinute === endMinute)) back(pid, iv, "error", "Enter a start and end time, or tick \"whole day\".", "time-off");
+  const startMinute = minutes(str(fd, "startTime") || "00:00"), endMinute = minutes(str(fd, "endTime") || "23:59");
+  if (!from || !until) back(pid, iv, "error", "Enter the date it starts (and the date it ends, if later).", "time-off");
+  if (startMinute == null || endMinute == null) back(pid, iv, "error", "Enter the time it starts and the time it ends.", "time-off");
+  if (until!.getTime() + endMinute! * 60000 <= from!.getTime() + startMinute! * 60000) back(pid, iv, "error", "It ends before it starts.", "time-off");
+  if (!overlaps(from!, until!, interval.startDate, interval.endDate)) back(pid, iv, "error", `The time off must fall at least partly inside ${interval.name}.`, "time-off");
   await db.timeOff.create({ data: {
     programId: s.programId, participantId: pid, intervalId: iv, assignmentId: a?.id ?? null, kind: "REQUIRED_OFF", startDate: from!, endDate: until!,
-    startMinute, endMinute, mandatory: true, status: "APPROVED", reason: str(fd, "reason").slice(0, 500) || null, createdById: s.userId,
+    startMinute, endMinute, continuous: true, mandatory: true, status: "APPROVED", reason: str(fd, "reason").slice(0, 500) || null, createdById: s.userId,
   } });
-  done(pid, iv, "Required time off added. The schedule will never put them on a shift then.", "time-off");
+  done(pid, iv, "Required time off added. The schedule will never put them on a shift that overlaps it.", "time-off");
+}
+
+/** Specific shifts on or off on one day (12 Dec 2026): for each shift chosen, they must work it that day, or cannot.
+ *  Refused when it cannot be met: a shift that does not run that day, one they are not eligible for, more than one shift
+ *  to work on a day, or a shift to work on vacation or during required time off. */
+export async function addShiftOnOff(pid: string, iv: string, fd: FormData) {
+  const { s, a, interval } = await scope(pid, iv);
+  if (!a) back(pid, iv, "error", "Assign this person to the interval first.", "shift-on-off");
+  const day = date(str(fd, "date"));
+  if (!day || day < interval.startDate || day > interval.endDate) back(pid, iv, "error", `Choose a day inside ${interval.name}.`, "shift-on-off");
+  if (day! < a!.startDate || day! > a!.endDate) back(pid, iv, "error", "They are not assigned on that day.", "shift-on-off");
+  const on = fd.getAll("on").map(String), off = fd.getAll("off").map(String).filter((x) => !on.includes(x));
+  if (!on.length && !off.length) back(pid, iv, "error", "Choose at least one shift to work or not work that day.", "shift-on-off");
+  const p = await db.participant.findUniqueOrThrow({ where: { id: pid } });
+  const [shifts, roleRows, inst, existing, offs] = await Promise.all([
+    db.shift.findMany({ where: { id: { in: [...on, ...off] }, programId: s.programId, archivedAt: null } }),
+    db.shiftRole.findMany({ where: { roleId: p.roleId } }),
+    db.assignmentInstitution.findMany({ where: { assignmentId: a!.id } }),
+    db.shiftOnOff.findMany({ where: { participantId: pid, date: day!, works: true }, include: { shift: true } }),
+    db.timeOff.findMany({ where: { participantId: pid, status: "APPROVED", startDate: { lte: day! }, endDate: { gte: day! }, kind: { in: ["VACATION", "REQUIRED_OFF"] } } }),
+  ]);
+  if (shifts.length !== new Set([...on, ...off]).size) back(pid, iv, "error", "One of those shifts is not a shift of this group.", "shift-on-off");
+  const wd = (day!.getUTCDay() + 6) % 7, label = day!.toISOString().slice(0, 10);
+  const byId = new Map(shifts.map((x) => [x.id, x]));
+  for (const id of [...on, ...off]) if (!byId.get(id)!.daysOfWeek.includes(wd)) back(pid, iv, "error", `${byId.get(id)!.name} does not run on ${label}.`, "shift-on-off");
+  if (on.length > 1) back(pid, iv, "error", "Someone can work only one shift a day: choose one shift to work.", "shift-on-off");
+  if (on.length) {
+    const x = byId.get(on[0])!;
+    const elig = roleRows.find((r) => r.shiftId === x.id)?.eligible ?? true;
+    if (!elig) back(pid, iv, "error", `Their role cannot work ${x.name} (the shift's role grid).`, "shift-on-off");
+    if (!inst.some((i) => i.institutionId === x.institutionId)) back(pid, iv, "error", `They are not assigned to ${x.name}'s institution this interval.`, "shift-on-off");
+    const other = existing.find((e) => e.shiftId !== x.id);
+    if (other) back(pid, iv, "error", `They are already set to work ${other.shift.name} that day. Remove that first.`, "shift-on-off");
+    const t0 = day!.getTime() + ((x.countsAsPreviousDay ? 1440 : 0) + x.startMinute) * 60000, t1 = t0 + x.durationMinutes * 60000;   // an after-midnight shift belongs to the evening before
+    for (const t of offs) {
+      if (t.kind === "VACATION") back(pid, iv, "error", `They are on vacation on ${label}.`, "shift-on-off");
+      const span = t.continuous && t.startMinute != null && t.endMinute != null
+        ? [t.startDate.getTime() + t.startMinute * 60000, t.endDate.getTime() + t.endMinute * 60000] : [t.startDate.getTime(), t.endDate.getTime() + 86400000];
+      if (t0 < span[1] && span[0] < t1) back(pid, iv, "error", `${x.name} on ${label} overlaps their required time off.`, "shift-on-off");
+    }
+  }
+  const reason = str(fd, "reason").slice(0, 500) || null;
+  await db.$transaction([...on.map((id) => [id, true] as const), ...off.map((id) => [id, false] as const)].map(([shiftId, works]) =>
+    db.shiftOnOff.upsert({ where: { participantId_date_shiftId: { participantId: pid, date: day!, shiftId } },
+      create: { programId: s.programId, participantId: pid, intervalId: iv, date: day!, shiftId, works, reason, createdById: s.userId },
+      update: { works, reason, intervalId: iv } })));
+  const words = [on.length ? `must work ${byId.get(on[0])!.name}` : "", off.length ? `cannot work ${off.map((id) => byId.get(id)!.name).join(", ")}` : ""].filter(Boolean).join("; ");
+  done(pid, iv, `Saved for ${label}: ${words}.`, "shift-on-off");
+}
+
+export async function deleteShiftOnOff(pid: string, iv: string, id: string) {
+  await scope(pid, iv);
+  await db.shiftOnOff.deleteMany({ where: { id, participantId: pid } });
+  done(pid, iv, "Removed.", "shift-on-off");
 }
 
 export async function deleteTimeOff(pid: string, iv: string, id: string) {

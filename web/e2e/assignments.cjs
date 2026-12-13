@@ -109,14 +109,33 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await flash(p.getByRole("button", { name: "Remove adjustment -1" }));
   ok((await p.getByTestId("adjustment-list").locator("tr").count()) === 2, "an adjustment can be removed");
 
-  // ── required time off ──────────────────────────────────────────────────
-  await p.locator("#off-from").fill("2027-01-22"); await p.locator('input[name="wholeDay"]').uncheck();
+  // ── required time off: one span, from a start date and time to an end date and time ──
+  await p.locator("#off-from").fill("2027-01-22"); await p.locator("#off-start").fill("12:00"); await p.locator("#off-until").fill("2027-01-22"); await p.locator("#off-end").fill("08:00");
   msg = await flash(p.getByRole("button", { name: "Add", exact: true }));
-  ok(isError() && /start and end time/.test(msg), "time off that is not a whole day needs a start and end time");
-  await p.locator("#off-from").fill("2027-01-22"); await p.locator('input[name="wholeDay"]').uncheck();
-  await p.locator("#off-start").fill("08:00"); await p.locator("#off-end").fill("12:00"); await p.locator("#off-reason").fill("Court date");
+  ok(isError() && /ends before it starts/.test(msg), "time off that ends before it starts is refused");
+  await p.locator("#off-from").fill("2027-01-22"); await p.locator("#off-start").fill("08:00"); await p.locator("#off-end").fill("12:00"); await p.locator("#off-reason").fill("Court date");
   await flash(p.getByRole("button", { name: "Add", exact: true }));
-  ok(/Jan 22[\s\S]*08:00[\s\S]*12:00[\s\S]*Court date/.test(await p.getByTestId("required-off-list").innerText()), "required time off with a time window saves");
+  ok(/Fri Jan 22, 08:00 → Fri Jan 22, 12:00[\s\S]*Court date/.test(await p.getByTestId("required-off-list").innerText()), "required time off on one day, 08:00 to 12:00, saves (Ends left empty = the same day)");
+  await go(BR);
+  await p.locator("#off-from").fill("2027-01-26"); await p.locator("#off-start").fill("18:00"); await p.locator("#off-until").fill("2027-01-28"); await p.locator("#off-end").fill("07:00");
+  await flash(p.getByRole("button", { name: "Add", exact: true }));
+  ok(/Tue Jan 26, 18:00 → Thu Jan 28, 07:00/.test(await p.getByTestId("required-off-list").innerText()), "required time off across several days, from a start time to an end time, saves");
+
+  // ── specific shifts on/off ──
+  const soo = p.getByTestId("shift-on-off-form");
+  await soo.locator("#soo-date").fill("2027-01-18");
+  const sooRows = soo.locator("tbody tr");
+  ok(await sooRows.count() >= 2, `choosing a day lists the shifts that run that day (${await sooRows.count()})`);
+  const s1 = await sooRows.nth(0).getAttribute("data-shift"), s2 = await sooRows.nth(1).getAttribute("data-shift");
+  await sooRows.nth(0).getByRole("radio", { name: /must work/ }).check();
+  await sooRows.nth(1).getByRole("radio", { name: /must work/ }).check();
+  ok(await soo.getByRole("button", { name: "Save for this day" }).isDisabled() && /only one shift a day/.test(await soo.innerText()), "two shifts to work on one day cannot be saved");
+  await sooRows.nth(1).getByRole("radio", { name: /cannot work/ }).check();
+  await soo.locator("#soo-reason").fill("Teaching shift");
+  msg = await flash(soo.getByRole("button", { name: "Save for this day" }));
+  const sooList = await p.getByTestId("shift-on-off-list").innerText();
+  const flat = sooList.replace(/\s+/g, " ");
+  ok(flat.includes(`Must work ${s1}`) && flat.includes(`Cannot work ${s2}`) && flat.includes("Teaching shift"), `saved: must work ${s1} and cannot work ${s2} on Mon 1/18 ("${msg.slice(0, 80)}")`);
 
   // ── no nights and notes ────────────────────────────────────────────────
   await p.locator('input[name="noNights"]').check(); await p.locator("#notes").fill("No nights during religious observance; agreed with the program director.");
@@ -124,23 +143,15 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go(BR);
   ok((await p.locator('input[name="noNights"]').isChecked()) && /religious observance/.test(await p.locator("#notes").inputValue()), "no nights and the notes are saved");
 
-  // ── personal academic day ──────────────────────────────────────────────
-  await p.locator("#pa-name").fill("QI project"); await p.locator("#pa-day").selectOption({ label: "Tue" }); await p.locator("#pa-start").fill("13:00"); await p.locator("#pa-hours").fill("3");
-  await p.locator("#pa-skip").fill("19 Jan");
-  msg = await flash(p.getByRole("button", { name: "Add personal academic day" }));
-  ok(isError() && /YYYY-MM-DD/.test(msg), "dates it does not happen must be written as dates");
-  await p.locator("#pa-name").fill("QI project"); await p.locator("#pa-day").selectOption({ label: "Tue" }); await p.locator("#pa-start").fill("13:00"); await p.locator("#pa-hours").fill("3");
-  await p.locator("#pa-skip").fill("2027-01-19");
-  ok((await p.getByLabel("If a shift overlaps this session, the individual cannot work it").isChecked()), "the overlap question is a yes/no box, ticked by default");
-  await flash(p.getByRole("button", { name: "Add personal academic day" }));
-  ok(/QI project[\s\S]*Tue/.test(await p.getByTestId("personal-academic-list").innerText()), "a personal academic day saves");
+  // ── personal academic days: no longer added here (Required time off does the same) ──
+  ok(!(await p.locator("#pa-name").count()) && !(await p.getByTestId("personal-academic-list").count()), "no personal academic day section when there are none");
   await shot("assignment-participant");
 
   const r7 = await rules("iv_7");
   ok(/Brooks[\s\S]*Split between institutions: 70% MHH, 30% LBJ/.test(r7) || /Split between institutions: 70% MHH, 30% LBJ/.test(r7), "compiled rules: Brooks's 70/30 split");
   ok(/14-16 shifts at [^\n]*\(adjusted -2: Vacation week; Covering a colleague's leave\)/.test(r7), "compiled rules: the adjusted shift count (14-16) with both reasons");
-  ok(/No night shifts/.test(r7) && /Off 2027-01-22 to 2027-01-22, 08:00-12:00 \(Court date\)/.test(r7), "compiled rules: no nights and the 08:00-12:00 time off");
-  ok(/QI project: 3 session\(s\) in the interval; overlapping shifts are blocked/.test(r7), "compiled rules: the personal academic day (4 Tuesdays less the one that does not happen)");
+  ok(/No night shifts/.test(r7) && /Off from 2027-01-22 08:00 to 2027-01-22 12:00 \(Court date\)/.test(r7) && /Off from 2027-01-26 18:00 to 2027-01-28 07:00/.test(r7), "compiled rules: no nights and both spans of time off");
+  ok(r7.includes(`Must work ${s1} on 2027-01-18 (Teaching shift)`) && r7.includes(`Cannot work ${s2} on 2027-01-18 (Teaching shift)`), "compiled rules: the shift to work and the shift not to work on 2027-01-18");
 
   // ── program academic day: a date it does not happen ────────────────────
   await go("/academic-days/ac_conf");
@@ -234,6 +245,8 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go("/intervals/iv_6?tab=schedule");
   const pc = p.getByTestId("prior-card");
   ok(await pc.isVisible(), "with no published schedule before it, the interval asks how the previous one ended");
+  ok(!(await pc.evaluate((d) => d.open)) && /nothing entered/.test(await p.getByTestId("prior-summary").innerText()), "the section starts folded, saying nothing is entered yet");
+  await pc.locator(":scope > summary").click();
   await pc.locator('select[name="participantId"]').selectOption({ label: "Nguyen, Morgan" }); await pc.locator('input[name="date"]').fill("2026-12-06");
   await pc.locator('select[name="shiftId"]').selectOption("s_nt");
   await flash(pc.getByRole("button", { name: "Add", exact: true }));

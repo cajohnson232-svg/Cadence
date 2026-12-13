@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { checkRows, editorRows, type CheckResult } from "@/lib/schedule-edit";
+import { checkRows, editorRows, editorSlots, type CheckResult } from "@/lib/schedule-edit";
 import { categoryColors, shortCodes } from "@/lib/schedule-view";
 import { checkEdit, explainEdit, saveEdit } from "@/app/schedule-edit-actions";
 import { ScheduleEditor } from "@/components/schedule-editor";
@@ -26,8 +26,8 @@ export default async function EditSchedule({ params }: { params: Promise<{ id: s
     editorRows(sid), db.shiftCategory.findMany({ where: { programId: s.programId } }),
     db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }), db.institution.findMany({ where: { ...instOf(s.programId) } }),
   ]);
-  let check: CheckResult;
-  try { check = await checkRows(snap, rows); } catch (e) {
+  let check: CheckResult & { report?: Any };
+  try { check = await checkRows(snap, rows, !(sch.report as Any)?.slots?.length); } catch (e) {
     return <Notice tone="red">The rule check could not run on this server: {(e as Error).message}. <Link href={review} className="underline">Back</Link></Notice>;
   }
   const n = dayDiff(iv.startDate, iv.endDate) + 1;
@@ -45,14 +45,16 @@ export default async function EditSchedule({ params }: { params: Promise<{ id: s
   });
   const color = categoryColors(cats);
   const colors = Object.fromEntries(cats.map((c) => [c.id, { color: color.get(c.id) ?? "#64748b", night: c.isNight }]));
-  const codes = Object.fromEntries(shortCodes(rows.map((r) => r.name)));
+  const slots = await editorSlots((sch.report as Any)?.slots?.length ? sch.report : check.report, rows);
+  delete check.report;
+  const codes = Object.fromEntries(shortCodes([...rows.map((r) => r.name), ...slots.map((x) => x.name)]));
   return (
     <>
       <div className="mb-3">
         <Link href={review} className="text-sm text-brand hover:underline">← {iv.name} · {sch.label ?? "Schedule"}</Link>
         <h1 className="mt-1 text-xl font-semibold tracking-tight">Edit {sch.label ?? "schedule"} by hand</h1>
       </div>
-      <ScheduleEditor sid={sid} label={sch.label ?? "this schedule"} reviewHref={review} days={days} people={people} initialRows={rows} initialCheck={check}
+      <ScheduleEditor sid={sid} label={sch.label ?? "this schedule"} reviewHref={review} days={days} people={people} initialRows={rows} initialCheck={check} slots={slots}
         colors={colors} codes={codes} sites={Object.fromEntries(insts.map((i) => [i.id, i.shortCode]))} check={checkEdit} explain={explainEdit} save={saveEdit} />
     </>
   );

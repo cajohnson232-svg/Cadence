@@ -68,8 +68,9 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
             V.append(f"{tag}: scheduled on vacation")
         if s.cal in r.mandatory_off:
             V.append(f"{tag}: scheduled on a mandatory day off")
-        if any(f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref) for f in r.forbid):
-            V.append(f"{tag}: asked to keep this person off it")
+        pin = next((f for f in r.forbid if f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref)), None)
+        if pin:
+            V.append(f"{tag}: {pin.get('label') or 'asked to keep this person off it'}")
         if r.chief_days and any(s.start < b and a < s.end for a, b in P.chief_windows):
             V.append(f"{tag}: overlaps chief time")
         for u in r.unavailable:                      # personal "cannot work" rules, checked from scratch
@@ -167,7 +168,8 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
 
     for q in r.require:                              # a fix asked for: this exact shift must be worked
         if not any(s.day == q["day"] and s.ref == q["ref"] for s in cur):
-            V.append(f"not on the {q.get('name') or 'required'} shift on {P.label(q['day'])} that was asked for")
+            V.append(f"not on the {q.get('name') or 'required'} shift on {P.label(q['day'])} "
+                     + (f"({q['label']})" if q.get("label") else "that was asked for"))
     # goals made hard for this person, and their hard personal rules: re-counted from scratch
     hard_goals = [g for g in GOAL_KINDS if P.goal_mode(r, g) == "hard"]
     if hard_goals:

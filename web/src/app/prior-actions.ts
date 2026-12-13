@@ -9,7 +9,7 @@ import { importPrior } from "@/lib/prior-import";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const back = (iv: string, kind: "notice" | "error", text: string): never =>
-  redirect(`/intervals/${iv}?tab=schedule&${kind}=${encodeURIComponent(text)}#prior`);
+  redirect(`/intervals/${iv}?tab=schedule&open=prior&${kind}=${encodeURIComponent(text)}#prior`);
 
 async function scope(intervalId: string) {
   const s = await requireAdmin();

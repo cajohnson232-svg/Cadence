@@ -439,7 +439,8 @@ class Problem:
         if s.cal in r.mandatory_off:
             return "mandatory request off"
         if self.pinned_off(r, s):
-            return "asked to keep off this shift"
+            f = next(f for f in r.forbid if f["day"] == s.day and (not f.get("ref") or f["ref"] == s.ref))
+            return f.get("label") or "asked to keep off this shift"
         if r.chief_days and any(s.start < b and a < s.end for a, b in self.chief_windows):
             return "chief time"
         for u in r.unavailable:

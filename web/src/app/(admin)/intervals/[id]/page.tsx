@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { compileInterval, type Compiled } from "@/lib/compile";
 import { otherGroupShifts, type OtherGroups } from "@/lib/cross-group";
+import { offWhen } from "@/lib/time-off-words";
 import { allowance, requestDays } from "@/lib/domain";
 import { cancelSchedule, discardSchedule, generateSchedule, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
 import { BUDGETS, runProgress, settleInterval } from "@/lib/engine";
@@ -82,7 +83,7 @@ export default async function IntervalHub({ params, searchParams }: { params: Pr
       {tab === "requests" && <Requests c={c} id={id} programId={s.programId} />}
       {tab === "adjustments" && <Adjustments c={c} id={id} />}
       {tab === "rules" && <Rules c={c} id={id} engine={sp.engine} enforced={enforced} />}
-      {tab === "schedule" && <ScheduleTab c={c} id={id} enforced={enforced} />}
+      {tab === "schedule" && <ScheduleTab c={c} id={id} enforced={enforced} openPrior={sp.open === "prior"} />}
     </>
   );
 }
@@ -218,7 +219,7 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
               return (
                 <tr key={p.id}>
                   <td className={td}><span className="font-medium">{person(p)}</span><div className="text-xs text-muted">{p.role.name}</div>
-                    {must.length > 0 && <Link href={`/assignments/${p.id}?interval=${id}#time-off`} className="text-xs text-brand hover:underline">Required time off: {must.map((t) => fmtRange(t.startDate, t.endDate)).join(", ")}</Link>}</td>
+                    {must.length > 0 && <Link href={`/assignments/${p.id}?interval=${id}#time-off`} className="text-xs text-brand hover:underline">Required time off: {must.map((t) => offWhen(t)).join("; ")}</Link>}</td>
                   <td className={td}>
                     {vac.length ? vac.map((t) => (
                       <div key={t.id} className="flex items-center gap-1.5">
@@ -338,7 +339,7 @@ function Rules({ c, id, engine, enforced }: { c: C; id: string; engine?: string;
 }
 
 // ───────────────────────────── Schedule: generate, follow the run, list the results ─────────────────────────────
-async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: number }) {
+async function ScheduleTab({ c, id, enforced, openPrior }: { c: C; id: string; enforced: number; openPrior: boolean }) {
   const iv = c.interval, here = `/intervals/${id}`;
   const [program, schedules, openRows] = await Promise.all([
     db.program.findUniqueOrThrow({ where: { id: iv.programId } }),
@@ -403,7 +404,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
         </Card>
       )}
 
-      {!prevPublished && <PriorShifts c={c} id={id} />}
+      {!prevPublished && <PriorShifts c={c} id={id} open={openPrior} />}
 
       {schedules.some((x) => x.runStatus === "DONE") && (
         <details className="mb-5 rounded-lg border border-line bg-white px-4 py-3 text-sm" id="upload" data-testid="upload-schedule">
@@ -463,7 +464,7 @@ async function ScheduleTab({ c, id, enforced }: { c: C; id: string; enforced: nu
 }
 
 // ───────────────────────────── How the previous interval ended (when it is not published here) ─────────────────────────────
-async function PriorShifts({ c, id }: { c: C; id: string }) {
+async function PriorShifts({ c, id, open }: { c: C; id: string; open: boolean }) {
   const iv = c.interval, from = addDays(iv.startDate, -7), to = addDays(iv.startDate, -1);
   const [rows, people, shifts, cats] = await Promise.all([
     db.priorShift.findMany({ where: { intervalId: id }, include: { participant: true }, orderBy: [{ date: "asc" }, { startMinute: "asc" }] }),
@@ -473,9 +474,13 @@ async function PriorShifts({ c, id }: { c: C; id: string }) {
   ]);
   const sel = "h-9 rounded-md border border-line bg-white px-2 text-sm";
   return (
-    <Card className="mb-5 p-4" id="prior" data-testid="prior-card">
-      <h2 className="text-base font-semibold">How the previous interval ended</h2>
-      <p className="mt-1 max-w-3xl text-sm text-muted">
+    <details className="group mb-5 rounded-lg border border-line bg-white p-4" id="prior" data-testid="prior-card" open={open || undefined}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className="text-muted transition-transform group-open:rotate-90">▸</span>
+        <h2 className="text-base font-semibold">How the previous interval ended</h2>
+        <span className="text-sm text-muted" data-testid="prior-summary">· {rows.length ? `${rows.length} shift${rows.length === 1 ? "" : "s"} entered for the 7 days before ${fmtShort(iv.startDate)}` : `nothing entered for the 7 days before ${fmtShort(iv.startDate)}`}</span>
+      </summary>
+      <p className="mt-2 max-w-3xl text-sm text-muted">
         No schedule for the interval before {iv.name} is published here, so the engine does not know who worked what in the 7 days before {fmtShort(iv.startDate)}.
         Enter those shifts so rest after a night and the weekly hours limit carry across the boundary. Anything not entered is treated as a day off.
       </p>
@@ -520,7 +525,7 @@ async function PriorShifts({ c, id }: { c: C; id: string }) {
         </form>
       </details>
       {rows.length > 0 && <form action={clearPriorShifts.bind(null, id)} className="mt-3"><button className="text-xs text-red-700 hover:underline">Remove all entered shifts</button></form>}
-    </Card>
+    </details>
   );
 }
 

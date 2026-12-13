@@ -15,6 +15,9 @@ export type EditRow = {
   key: string; participantId: string | null; shiftId: string | null; specialStaffingShiftId: string | null; name: string;
   day: number; start: number; end: number; categoryId: string; institutionId: string; backup: boolean;
 };
+import { placeOf, type EditSlot } from "./edit-place";
+export { placeOf, type EditSlot };
+
 export type CheckIssue = { resident: string | null; name?: string; text: string };
 export type CheckResult = {
   violations: CheckIssue[]; backup: CheckIssue[]; over: { text: string }[]; short: CheckIssue[];
@@ -37,6 +40,34 @@ export async function editorRows(sid: string): Promise<{ rows: EditRow[]; start:
       categoryId: r.categoryId, institutionId: r.institutionId, backup: r.backup,
     })),
   };
+}
+
+/** Every clinical shift on every day of a schedule, from its stored report (the engine lists each one with its headcount
+ *  limits), with the category and institution each place is stored with. Empty for an old report without that list. */
+export async function editorSlots(report: Any, rows: EditRow[], snapshot?: Any): Promise<EditSlot[]> {
+  let list = (report?.slots ?? []) as Any[];
+  // an engine run's stored report leaves the list out: the rule check's full report has it, from the same inputs
+  if (!list.length && snapshot) list = ((await checkRows(snapshot, rows, true)).report?.slots ?? []) as Any[];
+  if (!list.length) return [];
+  const known = new Map(rows.filter((r) => !r.backup).map((r) => [placeOf(r), r]));
+  const refs = [...new Set(list.map((x) => x.ref).filter((x: unknown): x is string => typeof x === "string"))];
+  const lines = [...new Set(list.map((x) => x.special_ref).filter(Boolean))] as string[];
+  const [shifts, special] = await Promise.all([
+    db.shift.findMany({ where: { id: { in: refs } }, select: { id: true, categoryId: true, institutionId: true } }),
+    lines.length ? db.specialStaffingShift.findMany({ where: { id: { in: lines } }, select: { id: true, categoryId: true, shift: { select: { categoryId: true } }, day: { select: { institutionId: true } } } }) : [],
+  ]);
+  const sh = new Map(shifts.map((x) => [x.id, x])), sp = new Map(special.map((x) => [x.id, x]));
+  const out: EditSlot[] = [];
+  for (const x of list) {
+    const shiftId = typeof x.ref === "string" && sh.has(x.ref) ? x.ref : null, line = x.special_ref ? sp.get(x.special_ref) : undefined;
+    const base = { shiftId, specialStaffingShiftId: line ? line.id : null, name: x.name as string, day: x.day as number, start: x.start as number, end: x.end as number };
+    const row = known.get(placeOf(base));
+    const categoryId = row?.categoryId ?? line?.categoryId ?? line?.shift?.categoryId ?? (shiftId ? sh.get(shiftId)!.categoryId : null);
+    const institutionId = row?.institutionId ?? line?.day.institutionId ?? (shiftId ? sh.get(shiftId)!.institutionId : null);
+    if (!categoryId || !institutionId) continue;
+    out.push({ ...base, categoryId, institutionId, need: x.need ?? 0, max: Math.max(x.max ?? 0, x.need ?? 0, 1) });
+  }
+  return out;
 }
 
 /** Run the engine's independent checker on a schedule given as rows. `report` also returns the full stored report. */
@@ -73,14 +104,24 @@ export function toShiftData(scheduleId: string, start: Date, rows: EditRow[]) {
   }));
 }
 
-/** Keep only rows that are places of the original schedule (same shift, day and times), whoever is on them. A move can
- *  hand a place to someone else or leave it open, and an extra person can be added to a shift that has room. */
-export function sanitize(original: EditRow[], edited: EditRow[], people: Set<string>): EditRow[] | string {
+/** Keep only rows that are places of the schedule (same shift, day and times), whoever is on them: the original's, and
+ *  any other shift its inputs define that day (`slots`), up to that shift's maximum. A move can hand a place to someone
+ *  else or leave it open, an extra person can be added to a shift that has room, and an unneeded open place can go. */
+export function sanitize(original: EditRow[], edited: EditRow[], people: Set<string>, slots: EditSlot[] = []): EditRow[] | string {
   const place = (r: EditRow) => [r.backup, r.shiftId ?? "", r.specialStaffingShiftId ?? "", r.name, r.day, r.start, r.end, r.categoryId, r.institutionId].join("|");
-  const known = new Set(original.map(place));
+  const known = new Set([...original.map(place), ...slots.map((x) => place({ ...x, key: "", participantId: null, backup: false }))]);
+  const cap = new Map(slots.map((x) => [placeOf(x), x.max]));
+  const count = new Map<string, number>();
   for (const r of edited) {
     if (!known.has(place(r))) return `"${r.name}" on day ${r.day + 1} is not a shift of this schedule.`;
     if (r.participantId && !people.has(r.participantId)) return "One of the people is not in this program.";
+    if (!r.backup && r.participantId) count.set(placeOf(r), (count.get(placeOf(r)) ?? 0) + 1);
+  }
+  const before = new Map<string, number>();
+  for (const r of original) if (!r.backup && r.participantId) before.set(placeOf(r), (before.get(placeOf(r)) ?? 0) + 1);
+  for (const [k, c] of count) {
+    const max = Math.max(cap.get(k) ?? 0, before.get(k) ?? 0);
+    if (max && c > max) return `More people on "${k.split("|")[2]}" on day ${Number(k.split("|")[3]) + 1} than it can take (${max}).`;
   }
   return edited.map((r) => ({ ...r }));
 }

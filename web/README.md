@@ -129,10 +129,19 @@ interval picker; below it, for that interval:
   schedule aims for it and counts it as met within one shift either way (a soft goal, third in priority). Optional
   "only from / only until" dates per institution (for example two weeks at each); without dates, either one at any time.
 * **Adjustments** (moved here from Time Off & Preferences): extra shifts or a reduction, reason optional.
-* **Required time off**: dates, or a time window on those dates, always enforced. For last-minute changes.
+* **Required time off** (since 12 Dec 2026): one span, from a start date and time to an end date and time, with an
+  optional reason. Always enforced: no shift that overlaps it, even by a minute (the engine gets a window for the first
+  day, whole days between and a window for the last day). Entries made before then keep their meaning: whole days stay
+  day-based (a night shift the evening before is still allowed); single-day time windows were converted to spans by
+  migration `0013` (one passing midnight ends the next day).
+  * **Specific shifts on/off**: choose a day, then for any shift that runs that day whether they must work it or cannot
+    (at most one to work per day). Refused when it cannot be met: a shift that does not run that day, one their role or
+    institutions do not allow, or one on vacation or during their required time off. Sent to the engine as its
+    "require" and "forbid" settings; the rule check names them ("set not to work Day GP that day (specific shifts
+    on/off)"). Stored in `ShiftOnOff`.
 * **No nights** (always enforced) and **notes** for the record. Notes are shown with the compiled rules.
-* **Personal academic days**: like the program's academic days, for this person only, with dates it does not happen
-  and the yes/no "If a shift overlaps this session, the individual cannot work it".
+* **Personal academic days** are no longer added (Required time off does the same). Ones made before 12 Dec 2026 still
+  apply and are listed under "Earlier personal academic days", where they can be removed.
 
 **Academic days** now have "Dates it does not happen" (holidays and so on), and the overlap question is the same
 yes/no: yes means a shift that overlaps cannot be worked (a hard rule).
@@ -164,7 +173,8 @@ turns them into lines you can edit (a shift that does not run, a changed time or
 save. **Replace**: tick the shifts that run that day, inactive ones included, with an optional time, length or
 headcount for that day only.
 
-**How the previous interval ended.** When nothing is published for the interval before, the Schedule tab asks for the
+**How the previous interval ended.** (A section that folds, since 12 Dec 2026; its heading says how many shifts are
+entered, and it opens again after adding or uploading.) When nothing is published for the interval before, the Schedule tab asks for the
 shifts worked in the 7 days before it: one at a time, or pasted ("name, date, shift name", commas or tabs). The
 engine uses them for rest after nights and the weekly hours limit across the boundary. Shifts of people not in the
 interval are ignored, with a warning. They can also be uploaded as a spreadsheet (.xlsx or .csv, up to 5 MB;
@@ -345,7 +355,13 @@ to leave it open, or to another day where that shift has an open place; or click
 every move the engine's own independent checker (`check.py`, on the inputs the schedule was built from, about half a
 second) checks the whole schedule; a move that breaks a hard rule brings up a warning naming the rule and what it asks
 for, with Undo. With an AI key, Claude adds a short explanation and a way out; whether a rule is broken is always the
-checker's answer, never the AI's. **Backup days move too** (since 12 Dec 2026), shown as purple BU chips (the line's code
+checker's answer, never the AI's. **Double-click** a shift (or an empty day) in someone's row to change it to any other
+shift that runs that day (12 Dec 2026): a list of that day's shifts, each marked open, "has room" (above its minimum, up
+to its maximum) or full, with **Swap with** (or, on an empty day, **Replace**) buttons for the people on a full shift, and
+**Off this day**. An open place is taken; a shift with room gets one more person; the place left behind stays open only if
+that shift needs it (below its minimum), otherwise it is removed. The list comes from the schedule's own inputs (the
+engine's slots, or the rule check's report for runs that did not keep them), so it includes optional places nobody was
+put on. **Backup days move too** (since 12 Dec 2026), shown as purple BU chips (the line's code
 when there is more than one backup line): drag one to another person that day (onto someone's backup that day: the two
 swap), onto the open row to leave the day uncovered, from the open row to someone, or along a row (or onto another
 person's backup day) to another day of the same line, where an open day is taken and someone's day is traded with them.
@@ -574,6 +590,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 21 checks: publish, a resident finds and sends a swap, a chief makes it (independent check after), backup days, cover declined, a stale swap refused (about 3 minutes)
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
+    npm run db:reset && node e2e/editor-change.cjs    # 17 checks: double-click to change a shift (open, has room, swap, off, an empty day), saved within each shift's maximum (about 2 minutes)
+    npm run db:reset && npx tsx tests/time-off-check.ts  # 16 checks: required time off as a span and specific shifts on/off: engine input, a real run, the rule check's words, migration 0013
     npm run db:reset && node e2e/editor-backup.cjs    # 17 checks: moving backup days by hand (to someone, to open, back, trading days, the backup rules checked, saved in the new draft) (about 2 minutes)
     npm run db:reset && node e2e/editor.cjs           # 19 checks: editing by hand (warnings, undo, save as a draft) and the schedule conversation through to a fix run (about 3 minutes)
 

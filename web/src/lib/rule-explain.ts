@@ -33,6 +33,8 @@ const RULES: [RegExp, Explained | ((m: RegExpMatchArray) => Explained)][] = [
   [/mandatory day off/, { rule: "Day not available", asks: "Nobody works on a required day off, an approved mandatory request off, or a day outside their assignment." }],
   [/chief time/, { rule: "Chief days", asks: "Chiefs are not scheduled in their chief time." }],
   [/academic time/, { rule: "Protected academic time", asks: "A shift may not overlap academic time that blocks shifts." }],
+  [/specific shifts on\/off\)$/, { rule: "Specific shifts on/off", asks: "This person is set not to work this shift on this day (their assignment page)." }],
+  [/\(set to work it that day: specific shifts on\/off\)/, { rule: "Specific shifts on/off", asks: "This person is set to work this shift on this day (their assignment page)." }],
   [/asked to keep this person off/, { rule: "A fix you asked for", asks: "You asked for this person to be kept off this shift." }],
   [/that was asked for/, { rule: "A fix you asked for", asks: "You asked for this person to be on this shift." }],
   [/at most \d+ allowed/, { rule: "Max headcount", asks: "No more people on a shift than its maximum headcount." }],

@@ -4,10 +4,12 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
-  addAdjustment, addPersonalAcademic, addRequiredOff, assignToInterval, deleteAdjustment, deletePersonalAcademic, deleteTimeOff,
+  addAdjustment, addRequiredOff, addShiftOnOff, assignToInterval, deleteAdjustment, deletePersonalAcademic, deleteShiftOnOff, deleteTimeOff,
   removeFromInterval, saveInstitutions, savePreferences,
 } from "@/app/assignment-actions";
 import { InstitutionsForm } from "@/components/institutions-form";
+import { ShiftOnOffForm } from "@/components/shift-on-off-form";
+import { offWhen } from "@/lib/time-off-words";
 import { Flash } from "@/components/entity-pages";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
@@ -66,13 +68,14 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
     </>
   );
 
-  const [insts, adjustments, offs, personal, shifts, roleRows] = await Promise.all([
+  const [insts, adjustments, offs, personal, shifts, roleRows, onOff] = await Promise.all([
     db.institution.findMany({ where: { ...instOf(s.programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.shiftAdjustment.findMany({ where: { participantId: pid, intervalId: iv.id }, orderBy: { createdAt: "asc" } }),
     db.timeOff.findMany({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, orderBy: { startDate: "asc" } }),
     db.academicDay.findMany({ where: { participantId: pid, archivedAt: null, OR: [{ startDate: null }, { startDate: { lte: iv.endDate } }], AND: [{ OR: [{ endDate: null }, { endDate: { gte: iv.startDate } }] }] }, include: { occurrences: true }, orderBy: { dayOfWeek: "asc" } }),
     db.shift.findMany({ where: { programId: s.programId, active: true, archivedAt: null }, include: { institution: true, category: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }),
     db.shiftRole.findMany({ where: { roleId: p.roleId } }),
+    db.shiftOnOff.findMany({ where: { participantId: pid, intervalId: iv.id }, include: { shift: { include: { institution: true } } }, orderBy: [{ date: "asc" }, { works: "desc" }] }),
   ]);
   const at = new Map(a.institutions.map((i) => [i.institutionId, i]));
   const delta = adjustments.reduce((t, x) => t + x.delta, 0);
@@ -129,33 +132,50 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
 
         <h2 className="pt-2 text-lg font-semibold tracking-tight">Time off and preferences</h2>
 
-        <Section id="time-off" title="Required time off" hint="Dates, or times on those dates, when they must not be scheduled. Always enforced, whatever the request allowance. For last-minute changes.">
+        <Section id="time-off" title="Required time off" hint="When they must not be scheduled: from a start date and time to an end date and time. Always enforced, whatever the request allowance. For last-minute changes.">
           {required.length > 0 && (
             <table className="mb-3 w-full" data-testid="required-off-list"><tbody className="divide-y divide-line">
               {required.map((t) => (
                 <tr key={t.id}>
-                  <td className={td}>{fmtRange(t.startDate, t.endDate)}</td>
-                  <td className={td}>{t.startMinute != null && t.endMinute != null ? `${hhmm(t.startMinute)}–${hhmm(t.endMinute)}${t.startDate < t.endDate ? " each day" : ""}` : "Whole day"}</td>
+                  <td className={td}>{offWhen(t)}</td>
                   <td className={td}>{t.reason ?? ""}</td>
                   <td className={cn(td, "text-right")}><Remove action={deleteTimeOff.bind(null, pid, iv.id, t.id)} label={`Remove time off ${ymd(t.startDate)}`} /></td>
                 </tr>
               ))}
             </tbody></table>
           )}
-          <form action={addRequiredOff.bind(null, pid, iv.id)} className="grid items-end gap-3 sm:grid-cols-[auto_auto_auto_auto_auto_1fr_auto]">
-            <div><Label htmlFor="off-from">From</Label><Input id="off-from" name="from" type="date" min={ymd(iv.startDate)} max={ymd(iv.endDate)} required className="w-40" /></div>
-            <div><Label htmlFor="off-until">Until (optional)</Label><Input id="off-until" name="until" type="date" min={ymd(iv.startDate)} max={ymd(iv.endDate)} className="w-40" /></div>
-            <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" name="wholeDay" defaultChecked className="size-4" />Whole day</label>
-            <div><Label htmlFor="off-start">or from</Label><Input id="off-start" name="startTime" type="time" className="w-28" /></div>
-            <div><Label htmlFor="off-end">to</Label><Input id="off-end" name="endTime" type="time" className="w-28" /></div>
+          <form action={addRequiredOff.bind(null, pid, iv.id)} className="grid items-end gap-3 sm:grid-cols-[auto_auto_auto_auto_1fr_auto]" data-testid="required-off-form">
+            <div><Label htmlFor="off-from">Starts</Label><Input id="off-from" name="from" type="date" min={ymd(iv.startDate)} max={ymd(iv.endDate)} required className="w-40" /></div>
+            <div><Label htmlFor="off-start">at</Label><Input id="off-start" name="startTime" type="time" defaultValue="00:00" required className="w-36" /></div>
+            <div><Label htmlFor="off-until">Ends</Label><Input id="off-until" name="until" type="date" min={ymd(iv.startDate)} className="w-40" /></div>
+            <div><Label htmlFor="off-end">at</Label><Input id="off-end" name="endTime" type="time" defaultValue="23:59" required className="w-36" /></div>
             <div><Label htmlFor="off-reason">Reason (optional)</Label><Input id="off-reason" name="reason" /></div>
             <Button size="sm" variant="outline">Add</Button>
           </form>
-          <p className="mt-2 text-xs text-muted">For a time window, untick &quot;Whole day&quot; and enter the times; they apply on each date in the range.</p>
+          <p className="mt-2 text-xs text-muted">Leave &quot;Ends&quot; empty for the same day. Any shift that overlaps the time off, even by a minute, is never given to them.</p>
           {others.length > 0 && (
             <p className="mt-3 text-sm text-muted" data-testid="other-time-off">Also this interval: {others.map((t) => `${t.kind === "VACATION" ? "vacation" : "request off"} ${fmtRange(t.startDate, t.endDate)}${t.status !== "APPROVED" ? ` (${t.status.toLowerCase()})` : ""}`).join("; ")}.{" "}
               <Link href={`/intervals/${iv.id}?tab=requests`} className="text-brand hover:underline">Requests &amp; vacations</Link></p>
           )}
+
+          <div className="mt-5 border-t border-line pt-4" id="shift-on-off">
+            <h3 className="text-sm font-semibold">Specific shifts on/off</h3>
+            <p className="mb-3 text-xs text-muted">Choose a day, then the shifts they must work or cannot work that day. Always enforced. One shift to work per day.</p>
+            {onOff.length > 0 && (
+              <table className="mb-3 w-full" data-testid="shift-on-off-list"><tbody className="divide-y divide-line">
+                {onOff.map((o) => (
+                  <tr key={o.id}>
+                    <td className={cn(td, "whitespace-nowrap")}>{DOW[(o.date.getUTCDay() + 6) % 7]} {fmtDate(o.date)}</td>
+                    <td className={td}>{o.works ? <Badge tone="green">Must work</Badge> : <Badge tone="red">Cannot work</Badge>} {o.shift.name} <span className="text-xs text-muted">{shiftTimes(o.shift.startMinute, o.shift.durationMinutes)}</span></td>
+                    <td className={td}>{o.reason ?? ""}</td>
+                    <td className={cn(td, "text-right")}><Remove action={deleteShiftOnOff.bind(null, pid, iv.id, o.id)} label={`Remove ${o.works ? "must work" : "cannot work"} ${o.shift.name} on ${ymd(o.date)}`} /></td>
+                  </tr>
+                ))}
+              </tbody></table>
+            )}
+            <ShiftOnOffForm action={addShiftOnOff.bind(null, pid, iv.id)} min={ymd(iv.startDate)} max={ymd(iv.endDate)} multiSite={new Set(clinical.map((x) => x.institutionId)).size > 1}
+              shifts={clinical.map((x) => ({ id: x.id, name: x.name, times: shiftTimes(x.startMinute, x.durationMinutes), site: x.institution.shortCode, days: x.daysOfWeek }))} />
+          </div>
         </Section>
 
         <Section id="preferences" title="No nights, and notes">
@@ -168,9 +188,9 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
           </form>
         </Section>
 
-        <Section id="academic" title="Personal academic days" hint="Recurring protected time for this person only, set up like the program's academic days.">
-          {personal.length > 0 && (
-            <table className="mb-3 w-full" data-testid="personal-academic-list">
+        {personal.length > 0 && (
+          <Section id="academic" title="Earlier personal academic days" hint="Set up before 12 Dec 2026. They still apply; new protected time goes under Required time off. Remove one when it is no longer needed.">
+            <table className="w-full" data-testid="personal-academic-list">
               <thead className="border-b border-line"><tr>{["Name", "When", "Dates", "If a shift overlaps", ""].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-line">
                 {personal.map((x) => (
@@ -184,23 +204,8 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
                 ))}
               </tbody>
             </table>
-          )}
-          <form action={addPersonalAcademic.bind(null, pid, iv.id)} className="space-y-3">
-            <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_auto_auto]">
-              <div><Label htmlFor="pa-name">Name</Label><Input id="pa-name" name="name" placeholder="Research meeting" required /></div>
-              <div><Label htmlFor="pa-day">Weekday</Label><Select id="pa-day" name="dayOfWeek" className="w-32">{DOW.map((d, i) => <option key={d} value={i}>{d}</option>)}</Select></div>
-              <div><Label htmlFor="pa-start">Starts</Label><Input id="pa-start" name="startTime" type="time" required className="w-28" /></div>
-              <div><Label htmlFor="pa-hours">Hours</Label><Input id="pa-hours" name="hours" type="number" min={0.25} max={24} step={0.25} required className="w-24" /></div>
-            </div>
-            <div className="grid items-end gap-3 sm:grid-cols-[auto_auto_1fr]">
-              <div><Label htmlFor="pa-from">From</Label><Input id="pa-from" name="from" type="date" defaultValue={ymd(iv.startDate)} className="w-40" /></div>
-              <div><Label htmlFor="pa-until">Until</Label><Input id="pa-until" name="until" type="date" defaultValue={ymd(iv.endDate)} className="w-40" /></div>
-              <div><Label htmlFor="pa-skip">Dates it does not happen (optional)</Label><Input id="pa-skip" name="skip" placeholder="2027-01-15, 2027-01-22" /></div>
-            </div>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="blocks" defaultChecked className="size-4" />If a shift overlaps this session, the individual cannot work it</label>
-            <Button size="sm" variant="outline">Add personal academic day</Button>
-          </form>
-        </Section>
+          </Section>
+        )}
       </div>
       <p className="mt-6 text-xs text-muted"><Link href={`/intervals/${iv.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>Go to {iv.name}</Link></p>
     </>
