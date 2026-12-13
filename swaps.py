@@ -2,12 +2,15 @@
 
     python swaps.py inputs.json --schedule schedule.json [--backup backup.json] --target target.json [--window 14]
                     [--depth 3] [--top 10] [--seconds 4] [--history history.json]
+    python swaps.py inputs.json --schedule schedule.json [--backup backup.json] --targets targets.json [--allow-hard] ...
     python swaps.py inputs.json --schedule schedule.json [--backup backup.json] --moves moves.json
 
 schedule.json and backup.json are as for check.py. target.json is the shift or backup day someone needs to be off:
 {resident, kind: "shift" | "backup", day, ref, name?, start?, end?}. history.json: {"<id>|<id>": swaps made before}.
+targets.json: a list of targets for the same person (off several shifts at once). --allow-hard keeps suggestions that
+break hard rules (listed with each, and ranked after the ones that do not).
 moves.json: [{item: {kind, day, ref, name?, start?, end?}, from, to}] (to null: nobody takes it).
-Prints JSON: the ranked suggestions (see cadence/swaps.py), or {ok, breaches} for --moves. It never changes anything.
+Prints JSON: the ranked suggestions (see cadence/swaps.py), or {ok, breaches, soft} for --moves. It never changes anything.
 The web app's swap screens call this.
 """
 import argparse
@@ -23,6 +26,8 @@ ap.add_argument("--schedule", required=True)
 ap.add_argument("--backup")
 ap.add_argument("--target")
 ap.add_argument("--moves")
+ap.add_argument("--targets")
+ap.add_argument("--allow-hard", action="store_true")
 ap.add_argument("--window", type=int, default=14)
 ap.add_argument("--depth", type=int, default=3)
 ap.add_argument("--top", type=int, default=10)
@@ -35,17 +40,7 @@ A, missing = schedio.match(P, json.load(open(a.schedule)))
 S = Swaps(P, A, json.load(open(a.backup)) if a.backup else [], json.load(open(a.history)) if a.history else {})
 
 
-def find(rid, x):
-    """The item rid holds that x describes."""
-    if x.get("kind") == "backup":
-        key = (str(x["ref"]), x["day"])
-        return S.backup_item(*key) if key in S.B.get(rid, []) else None
-    for k in S.A.get(rid, []):
-        s = P.slots[k]
-        if s.day == x["day"] and (not x.get("ref") or s.ref == str(x["ref"])) and (x.get("name") is None or s.name == x["name"]) \
-                and (x.get("start") is None or s.start == x["start"]):
-            return S.shift_item(k)
-    return None
+find = S.find_item
 
 
 if a.moves:
@@ -61,7 +56,21 @@ if a.moves:
         sys.exit(0)
     people = sorted({x for _, f, t in moves for x in (f, t) if x})
     new = S.adds_breach(people, moves)
-    print(json.dumps({"ok": not new, "breaches": new, "unmatched": missing}))
+    print(json.dumps({"ok": not new, "breaches": new, "soft": S.soft_words(S.soft_changes(people, moves)), "unmatched": missing}))
+    sys.exit(0)
+
+if a.targets:
+    ts = json.load(open(a.targets))
+    rid = ts[0]["resident"] if ts else None
+    if rid not in S.A:
+        print(json.dumps({"error": "That person is not in this schedule."})); sys.exit(0)
+    items = [find(rid, t) for t in ts]
+    if any(i is None for i in items):
+        print(json.dumps({"error": "One of those shifts is not theirs in this schedule."})); sys.exit(0)
+    out = S.suggest_many(rid, items, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard)
+    out["targets"] = [S.item_json(i) for i in items]
+    out["unmatched"] = missing
+    print(json.dumps(out))
     sys.exit(0)
 
 t = json.load(open(a.target))
@@ -70,7 +79,7 @@ if t["resident"] not in S.A:
 item = find(t["resident"], t)
 if item is None:
     print(json.dumps({"error": "That shift is not theirs in this schedule."})); sys.exit(0)
-out = S.suggest(t["resident"], item, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds)
+out = S.suggest(t["resident"], item, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard)
 out["target"] = S.item_json(item)
 out["unmatched"] = missing
 print(json.dumps(out))

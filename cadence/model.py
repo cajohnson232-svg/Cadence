@@ -415,6 +415,18 @@ class Block:
                                 if (a.hist and b.hist) or not win(max(a.day, b.day)) or not P.matches(then, b):
                                     continue
                                 limit([(X(a), 1), (X(b), 1)], 1, day=max(a.day, b.day))
+            elif k == "calendar_day_off":                # whole calendar days with no shift time and no academic session
+                acad = P.academic_duty_days(r)
+                off = {}                                 # day -> variable (1 = the whole day is free), or None: always free
+                for d in range(-H, n):                   # (a day with an academic session is never free: left out)
+                    if d in acad:
+                        continue
+                    lo_, hi_ = d * DAY, (d + 1) * DAY
+                    hit = [X(s) for e in range(d - 2, d + 1) for s in byday.get(e, ()) if s.start < hi_ and s.end > lo_]
+                    off[d] = self._aux("max", 0, 1, [([(v, 1)], 1) for v in hit]) if hit else None
+                for g in P.calendar_days_off(q):
+                    have = sum(1 for e in g if e in off and off[e] is None)
+                    at_least([(off[e], 1) for e in g if off.get(e) is not None], q["n"] - have, day=max(g[0], 0))
             elif k == "max_week_hours":                  # soft: hours over the limit in the 7 days from each midnight
                 cap = int(round(q["hours"] * 60))
                 for w in range(-6, n):

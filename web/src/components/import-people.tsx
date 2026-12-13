@@ -15,7 +15,15 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
   const rosters = read.rosters ?? [];
   const r = rosters[Math.min(pick, rosters.length - 1)];
   const already = new Set(r?.already ?? []);
-  const toAdd = r ? r.people.filter((p) => !already.has(p.email)) : [];
+  // graduation years: from the file's column, changed here per person, or one year for everyone without one
+  const [years, setYears] = useState<Record<string, string>>({});
+  const [allYear, setAllYear] = useState("");
+  const yearOf = (p: { email: string; graduationYear?: number | null }) => years[p.email] ?? (p.graduationYear ? String(p.graduationYear) : "");
+  const okYear = (v: string) => /^\d{4}$/.test(v) && +v >= 1990 && +v <= 2100;
+  const toAdd = r ? r.people.filter((p) => !already.has(p.email)).map((p) => {
+    const y = yearOf(p) || allYear;
+    return { ...p, graduationYear: okYear(y) ? Number(y) : null };
+  }) : [];
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -30,7 +38,7 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
           <textarea name="pasted" aria-label="Pasted rows" rows={6} className="mt-2 w-full rounded-md border border-line p-2 font-mono text-xs"
             placeholder={"Name\tEmail\tCell\nLin, Jordan\tjordan.lin@hospital.org\t713-555-0100"} />
         </details>
-        <p className="text-xs text-muted">It needs a header row with a name column (like &ldquo;Name&rdquo;, or &ldquo;First name&rdquo; and &ldquo;Last name&rdquo;) and an &ldquo;Email&rdquo; column. A phone column is used if there is one.</p>
+        <p className="text-xs text-muted">It needs a header row with a name column (like &ldquo;Name&rdquo;, or &ldquo;First name&rdquo; and &ldquo;Last name&rdquo;) and an &ldquo;Email&rdquo; column. Phone and graduation year columns are used if there are any.</p>
         <Button disabled={reading}>{reading ? "Reading…" : rosters.length ? "Read again" : "Read the list"}</Button>
         {read.error && <p className="text-sm text-red-700" role="alert">{read.error}</p>}
       </form>
@@ -60,12 +68,17 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
           )}
           <div className="max-h-[420px] overflow-auto rounded-md border border-line">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-surface text-left text-xs text-muted"><tr><th className="px-3 py-2">Row</th><th className="px-3 py-2">First name</th><th className="px-3 py-2">Last name</th><th className="px-3 py-2">Email</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2"></th></tr></thead>
+              <thead className="sticky top-0 bg-surface text-left text-xs text-muted"><tr><th className="px-3 py-2">Row</th><th className="px-3 py-2">First name</th><th className="px-3 py-2">Last name</th><th className="px-3 py-2">Email</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Graduation year <span className="font-normal">(recommended for data tracking)</span></th><th className="px-3 py-2"></th></tr></thead>
               <tbody className="divide-y divide-line">
                 {r.people.map((p) => (
                   <tr key={p.email} className={already.has(p.email) ? "text-muted" : ""}>
                     <td className="px-3 py-1.5 tabular-nums text-muted">{p.row}</td><td className="px-3 py-1.5">{p.firstName}</td><td className="px-3 py-1.5">{p.lastName}</td>
                     <td className="px-3 py-1.5">{p.email}</td><td className="px-3 py-1.5 tabular-nums">{p.phone ?? "—"}</td>
+                    <td className="px-3 py-1">
+                      <input aria-label={`Graduation year for ${p.firstName} ${p.lastName}`} data-testid="grad-year" inputMode="numeric" maxLength={4}
+                        value={yearOf(p)} placeholder={allYear || "—"} onChange={(e) => setYears({ ...years, [p.email]: e.target.value.replace(/\D/g, "") })}
+                        className={cn("h-7 w-20 rounded border px-1.5 text-sm tabular-nums", yearOf(p) && !okYear(yearOf(p)) ? "border-red-400" : "border-line")} />
+                    </td>
                     <td className="px-3 py-1.5 text-xs">{already.has(p.email) ? "Already in this group" : ""}</td>
                   </tr>
                 ))}
@@ -79,7 +92,7 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
         <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); startTransition(() => addAction(fd)); }} className="space-y-3 rounded-md border border-line bg-white p-4">
           <h2 className="text-base font-semibold">3. Add them to {group}</h2>
           <input type="hidden" name="people" value={JSON.stringify(toAdd)} />
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <div>
               <label htmlFor="imp-role" className="mb-1 block text-sm font-medium">Role</label>
               <select id="imp-role" name="roleId" value={role} onChange={(e) => setRole(e.target.value)} className="h-9 rounded-md border border-line bg-white px-2 text-sm">
@@ -87,6 +100,12 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
                 {roles.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 <option value="new">New role…</option>
               </select>
+            </div>
+            <div>
+              <label htmlFor="imp-grad" className="mb-1 block text-sm font-medium">Graduation year <span className="font-normal text-muted">(optional)</span></label>
+              <input id="imp-grad" inputMode="numeric" maxLength={4} placeholder="e.g. 2028" value={allYear} onChange={(e) => setAllYear(e.target.value.replace(/\D/g, ""))}
+                className={cn("h-9 w-28 rounded-md border px-2 text-sm tabular-nums", allYear && !okYear(allYear) ? "border-red-400" : "border-line")} />
+              <p className="mt-1 text-xs text-muted">Recommended for Data Tracking. Used for everyone above without a year of their own.</p>
             </div>
             {role === "new" && (
               <div>

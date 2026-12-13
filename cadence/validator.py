@@ -329,7 +329,18 @@ def personal_over_short(P: Problem, r: Resident, shifts, q):
                 max(0, q["min"] - len(worked)) if q.get("min") else 0)
     if k == "count":
         return _count(P, shifts, q)
+    if k == "calendar_day_off":
+        return 0, sum(max(0, q["n"] - sum(1 for e in g if e in free)) for g in P.calendar_days_off(q)
+                      for free in [_free_days(P, r, shifts)])
     return _over(P, r, shifts, q), 0
+
+
+def _free_days(P, r, shifts):
+    """Calendar days (history included) with no shift time and no academic session this person attends."""
+    busy = set(P.academic_duty_days(r))
+    for s in shifts:
+        busy.update(range(s.start // DAY, (s.end - 1) // DAY + 1))
+    return {d for d in range(-P.rules.history_days, P.n_days) if d not in busy}
 
 
 def _weekends_worked(P, shifts, q):
@@ -486,6 +497,14 @@ def personal_detail(P: Problem, r: Resident, shifts, q):
             if over or short:
                 on = [g for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts)]
                 out.append((max(min(on[0]), 0) if on else 0, f"{len(on)} of {len(groups)} {q.get('per')}s with one ({'over' if over else 'short'} by {over or short:g})"))
+        return out
+    if k == "calendar_day_off":
+        free = _free_days(P, r, shifts)
+        for g in P.calendar_days_off(q):
+            got = sum(1 for e in g if e in free)
+            if got < q["n"]:
+                first, last = max(g[0], 0), min(g[-1], P.n_days - 1)
+                out.append((first, f"{got} full calendar day{'' if got == 1 else 's'} off from {lab(g[0])} to {lab(last)}; at least {q['n']}"))
         return out
     if k == "sequence":
         fm, then = q.get("first") or {}, q.get("then") or {}

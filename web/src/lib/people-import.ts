@@ -3,7 +3,7 @@
 // it cannot use instead of guessing. Nothing here touches the database.
 import { text, type Cell } from "@/lib/prior-import";
 
-export type RosterPerson = { row: number; firstName: string; lastName: string; email: string; phone: string | null };
+export type RosterPerson = { row: number; firstName: string; lastName: string; email: string; phone: string | null; graduationYear?: number | null };
 export type RosterProblem = { row: number; what: string; reason: string };
 export type Roster = { sheet: string; columns: string[]; people: RosterPerson[]; problems: RosterProblem[] };
 
@@ -13,6 +13,7 @@ export const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
 const H = {
   email: /^e-?mail( address)?$|e-?mail/i,
   phone: /cell|phone|mobile|pager|tel\b/i,
+  grad: /grad(uation|uating|uates)?( year| yr| date)?$|^class( of)?$|^class year|completion year|^grad/i,
   first: /^first( name)?$|^given/i,
   last: /^last( name)?$|^surname|^family name/i,
   name: /name|faculty|attending|resident|physician|person|staff|provider|member/i,
@@ -25,6 +26,15 @@ export function tidyPhone(raw: string): string | null {
   let d = t.replace(/\D/g, "");
   if (d.length === 11 && d.startsWith("1")) d = d.slice(1);
   return d.length === 10 && !/[a-z]/i.test(t) ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : t;
+}
+
+/** A graduation year from "2028", "Class of 2028", "6/30/2028" or a spreadsheet date; null when there is none. */
+export function gradYear(raw: string): number | null {
+  const m = /\b(19[9]\d|20\d\d|2100)\b/.exec(raw ?? "");
+  if (m) return Number(m[1]);
+  const n = Number(raw);                                   // a spreadsheet date serial
+  if (Number.isFinite(n) && n > 32874 && n < 73051) return new Date(Date.UTC(1899, 11, 30) + n * 86400000).getUTCFullYear();
+  return null;
 }
 
 /** "Last, First Middle" or "First Middle Last". */
@@ -52,6 +62,7 @@ export function readRoster(sheet: string, rows: Cell[][]): Roster | null {
     const first = find(H.first, [email]), last = find(H.last, [email, first]);
     const phone = find(H.phone, [email, first, last]);
     const name = first >= 0 && last >= 0 ? -1 : find(H.name, [email, phone]);
+    const grad = find(H.grad, [email, first, last, phone, name]);
     if (name < 0 && (first < 0 || last < 0)) continue;
     const people: RosterPerson[] = [], problems: RosterProblem[] = [];
     const seen = new Map<string, number>();
@@ -69,10 +80,10 @@ export function readRoster(sheet: string, rows: Cell[][]): Roster | null {
       if (!EMAIL.test(e)) return void problems.push({ row, what, reason: `"${e}" is not an email address` });
       if (seen.has(e)) return void problems.push({ row, what, reason: `the same email is on row ${seen.get(e)}` });
       seen.set(e, row);
-      people.push({ row, ...nm, email: e, phone: tidyPhone(p) });
+      people.push({ row, ...nm, email: e, phone: tidyPhone(p), graduationYear: gradYear(cell(r, grad)) });
     });
     if (rows.length > h + 1 + MAX_ROWS) problems.push({ row: h + 2 + MAX_ROWS, what: "", reason: `only the first ${MAX_ROWS} rows are read` });
-    const columns = (name >= 0 ? [heads[name]] : [heads[first], heads[last]]).concat(heads[email], phone >= 0 ? [heads[phone]] : []);
+    const columns = (name >= 0 ? [heads[name]] : [heads[first], heads[last]]).concat(heads[email], phone >= 0 ? [heads[phone]] : [], grad >= 0 ? [heads[grad]] : []);
     return { sheet, columns, people, problems };
   }
   return null;

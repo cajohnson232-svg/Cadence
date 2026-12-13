@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { Badge, Card, Notice, PageHeader, td, th, type Tone } from "@/components/ui/misc";
 import { SwapRequestActions } from "@/components/swap-request-actions";
+import { loadSwapRequests, SwapRequestCard } from "@/components/swap-request-card";
 import { KIND_TEXT, transferText, type WordTransfer } from "@/lib/swap-words";
 import { addDays, fmtDate, shiftTimes } from "@/lib/util";
 
@@ -21,11 +22,12 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
   const [people, waiting, recent] = await Promise.all([
     db.participant.findMany({ where: { programId: s.programId, archivedAt: null }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
-    db.swapRequest.findMany({ where: { programId: s.programId, status: "REQUESTED" }, include: { schedule: { include: { interval: true } }, createdBy: true }, orderBy: { createdAt: "asc" } }),
+    loadSwapRequests({ programId: s.programId, status: "REQUESTED" }, { checkNow: true, take: 25 }),
     db.swapRequest.findMany({ where: { programId: s.programId, status: { not: "REQUESTED" } }, include: { decidedBy: true }, orderBy: { decidedAt: "desc" }, take: 30 }),
   ]);
   const names = new Map(people.map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
   const allNames = new Map((await db.participant.findMany({ where: { programId: s.programId } })).map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
+  const nameRec = Object.fromEntries(allNames);
   const rowOf = async (r: (typeof waiting)[number]) => {
     const t = r.target as Any;
     const row = await db.scheduledShift.findFirst({ where: { scheduleId: r.scheduleId, participantId: r.participantId, dutyDate: addDays(r.schedule.interval.startDate, t.day), name: t.name } });
@@ -41,31 +43,18 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="Swaps" description="Swaps on published schedules. Residents find swaps for their own shifts and send the one they want here; you make it on the published schedule (every hard rule is checked again at that moment) or decline it. You can also find a swap for anyone." />
+      <PageHeader title="Swaps" description="Swaps on published schedules. Participants send swaps from their Shift swaps tab; each goes to everyone in it and to you, and is made on the published schedule the moment you and all of them have accepted. Every hard rule and soft goal a swap breaks is listed; you can approve it anyway. You can also find and make a swap for anyone." />
       <Flash sp={sp} />
 
       <h2 className="mb-2 text-base font-semibold">Waiting ({waiting.length})</h2>
       {!waiting.length && <p className="mb-6 text-sm text-muted">No swap requests are waiting.</p>}
       <div className="mb-8 space-y-3" data-testid="swaps-waiting-list">
-        {waiting.map((r, i) => {
-          const t = r.target as Any, c = r.chosen as Any;
-          return (
-            <Card key={r.id} className="p-4" data-testid="swap-request">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <b>{allNames.get(r.participantId)}</b> needs to be off <b>{t.name}{t.kind === "backup" ? " (backup)" : ""}</b> on <b>{t.label}</b>
-                <span className="text-muted">({r.schedule.interval.name}; sent {fmtDate(r.createdAt)}{r.createdBy && r.createdById ? ` by ${r.createdBy.name}` : ""})</span>
-              </div>
-              {r.note && <p className="mt-1 text-sm">&ldquo;{r.note}&rdquo;</p>}
-              {c ? (
-                <div className="mt-2 text-sm">
-                  <Badge tone="blue">{KIND_TEXT[c.kind] ?? c.kind}</Badge> {(c.tags ?? []).map((x: string) => <Badge key={x} tone="gray" className="ml-1">{x}</Badge>)}
-                  <ul className="mt-1 list-disc pl-5">{words(c)}</ul>
-                </div>
-              ) : <p className="mt-2 text-sm text-muted">No swap chosen: they ask you to find cover.</p>}
-              <SwapRequestActions id={r.id} canMake={!!c} mode="admin" findHref={rows[i] ? `/swaps/find/${rows[i]}` : undefined} />
-            </Card>
-          );
-        })}
+        {waiting.map((r, i) => (
+          <SwapRequestCard key={r.id} r={r} names={nameRec} admin>
+            <SwapRequestActions id={r.id} canMake={!!r.chosen} mode="admin" breaksHard={r.breaches?.hard.length ?? 0} approved={!!r.approvedAt}
+              findHref={rows[i] ? `/swaps/find/${rows[i]}?request=${r.id}` : undefined} />
+          </SwapRequestCard>
+        ))}
       </div>
 
       <h2 className="mb-2 text-base font-semibold">Find a swap for someone</h2>

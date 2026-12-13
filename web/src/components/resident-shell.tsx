@@ -10,12 +10,15 @@ import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
 
 export async function ResidentShell({ s, sp, wide = false, children }: { s: Session; sp: Record<string, string | string[] | undefined>; wide?: boolean; children: React.ReactNode }) {
   const unread = await db.notification.count({ where: { userId: s.userId, readAt: null } });
+  // swaps waiting on this person's answer
+  const waiting = s.participantId ? await db.swapParty.count({ where: { participantId: s.participantId, decision: "PENDING", swapRequest: { status: "REQUESTED" } } }) : 0;
   return (
     <>
       <SupportBar s={s} />
       <MobileChrome brand="Cadence" group={s.programName} bellHref="/notifications" unread={unread}
         tabs={[
-          { href: "/me", label: "Schedule", icon: "home", match: ["/me/swap"], testid: "tab-me" },
+          { href: "/me", label: "Schedule", icon: "home", testid: "tab-me" },
+          { href: "/me/swaps", label: "Swaps", icon: "swaps", badge: waiting, testid: "tab-swaps" },
           { href: "/me/calendar", label: "Calendar", icon: "calendar", testid: "tab-calendar" },
           { href: "/notifications", label: "Alerts", icon: "bell", badge: unread, testid: "tab-alerts" },
           { href: "/account", label: "Account", icon: "account", testid: "tab-account" },
@@ -23,6 +26,7 @@ export async function ResidentShell({ s, sp, wide = false, children }: { s: Sess
         <div className="mb-4 px-2.5"><GroupMenu s={s} /></div>
         <div className="space-y-1 px-1 [&_a]:block [&_a]:rounded-md [&_a]:px-2.5 [&_a:hover]:bg-surface">
           <Link href="/me">My schedule</Link>
+          <Link href="/me/swaps">Shift swaps{waiting ? ` (${waiting})` : ""}</Link>
           <Link href="/me/calendar">Calendar</Link>
           <Link href="/notifications">Notifications{unread ? ` (${unread})` : ""}</Link>
           <Link href="/account">Your account</Link>
@@ -39,6 +43,7 @@ export async function ResidentShell({ s, sp, wide = false, children }: { s: Sess
           <div><div className="text-lg font-semibold tracking-tight text-brand-dark">Cadence</div><GroupMenu s={s} /></div>
           <nav className="flex flex-wrap items-center gap-4 text-sm" aria-label="Main">
             <Link href="/me" className="text-brand hover:underline">My schedule</Link>
+            <Link href="/me/swaps" className="text-brand hover:underline" data-testid="nav-swaps">Shift swaps{waiting ? <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs font-semibold text-amber-800">{waiting}</span> : null}</Link>
             <Link href="/me/calendar" className="text-brand hover:underline">Calendar</Link>
             {s.access !== "RESIDENT" && <Link href="/intervals" className="text-brand hover:underline">Admin screens</Link>}
             <span className="text-muted">{s.userName}</span>

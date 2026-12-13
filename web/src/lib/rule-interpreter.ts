@@ -41,6 +41,7 @@ const DAYS: [RegExp, number[], string][] = [
   [/\bmon(days?)?\b/, [0], "Mondays"], [/\btue(s|sdays?)?\b/, [1], "Tuesdays"], [/\bwed(nesdays?)?\b/, [2], "Wednesdays"], [/\bthu(r|rs|rsdays?)?\b/, [3], "Thursdays"],
   [/\bfri(days?)?\b/, [4], "Fridays"], [/\bsat(urdays?)?\b/, [5], "Saturdays"], [/\bsun(days?)?\b/, [6], "Sundays"],
 ];
+const WORDS: Record<string, number> = { a: 1, one: 1, two: 2, three: 3, six: 6, seven: 7, eight: 8, ten: 10, fourteen: 14 };
 const pad = (n: number) => String(n).padStart(2, "0");
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -79,7 +80,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
     const cats = ctx.categories.filter((c) => (c.isNight && /\b(overnights?|nights?)\b/.test(t)) || new RegExp(`\\b${esc(c.name.toLowerCase())}s?( shifts?)?\\b`).test(t));
     const wd = [...new Set(DAYS.filter(([re]) => re.test(t)).flatMap(([, d]) => d))].sort();
     const dates = dateRange(t, ctx.today);
-    const soft = /\b(prefer|prefers|try|ideally|if possible|when possible|avoid|would like|rather not|where possible|aim)\b/.test(t);
+    const soft = /\b(prefer|prefers|preferred|preference|preferably|try|ideally|if possible|when possible|avoid|would like|rather not|where possible|aim|goal)\b/.test(t);
     const num = (re: RegExp) => { const m = re.exec(t); return m ? Number(m[m.length - 1]) : null; };
     const cap = "(?:no more than|not more than|(?:work )?more than|max(?:imum)?(?: of)?|at most|up to|limit(?:ed)? to)\\s+";
 
@@ -92,6 +93,15 @@ export class MockRuleInterpreter implements RuleInterpreter {
     if (people.length >= 2 && (negWith || posWith)) {
       template = "work_with"; other = people[1].id; params = { participant_id: people[1].id, together: !negWith };
       why.push(`Read as: ${people[0].name} ${negWith ? "must not" : "must"} be on shift with ${people[1].name}.`);
+    } else if (/\b(?:full |whole |entire )?calendar days? off\b|\bfull days? off\b|\bmidnight to midnight\b/.test(t)) {
+      const word = (w: string | undefined, d: number) => (!w ? d : /^\d+$/.test(w) ? Number(w) : WORDS[w] ?? d);
+      const nOff = word(/\b(\d+|one|a|two|three)\s+(?:full |whole |entire )?(?:calendar )?days? off\b/.exec(t)?.[1], 1);
+      const span = word(/\b(?:every|each|any|per)\s+(?:rolling\s+)?(\d+|seven|six|eight|ten|fourteen)[- ]?(?:rolling\s+)?days?\b|\b(\d+|seven)[- ]day (?:rolling )?(?:period|window|span)/.exec(t)?.slice(1).find(Boolean), 7);
+      template = "calendar_day_off"; params = { n: Math.min(3, Math.max(1, nOff)), days: Math.min(14, Math.max(2, span)) };
+      why.push(`Read as at least ${params.n} full calendar day(s) off, midnight to midnight, in every ${params.days} days in a row. This kind of rule is always a goal (soft).`);
+    } else if ((n = num(new RegExp("(?:" + cap + "|only\\s+|just\\s+)(\\d+)\\s+(?:mon|tues?|wednes|thurs?|fri|satur|sun)(?:day)?s?\\s+(?:night|overnight)s?"))) !== null && wd.length) {
+      template = "count"; params = { match: { nights: true, weekdays: wd }, op: "max", n, unit: "shifts", per: "window" };
+      why.push(`Read as at most ${n} night shift(s) on ${DAYS.filter(([re]) => re.test(t)).map(([, , l]) => l).join(", ")} per interval (a night belongs to the day it starts).`);
     } else if ((n = num(/at least\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b[^.]{0,30}\b(?:off|between|rest)/)) !== null) {
       template = "min_hours_off_between_shifts"; params = { hours: n }; why.push(`Read "${n} hours" as the minimum time off between shifts.`);
     } else if ((n = num(new RegExp(cap + "(\\d+)\\s+(?:consecutive nights?|nights? in a row)"))) !== null) {
@@ -129,7 +139,7 @@ export class MockRuleInterpreter implements RuleInterpreter {
     else why.push(soft ? "Wording such as \"prefer\" or \"try\" suggests a soft rule." : "No softening words, so proposed as a hard rule.");
     void other;
     return {
-      template, params, scope, level, weight: level === "SOFT" ? (/\bstrongly|really|very\b/.test(t) ? 8 : 5) : null,
+      template, params, scope, level, weight: level === "SOFT" ? (/\b(strong|strongly|really|very|high priority|highly)\b/.test(t) ? 8 : 5) : null,
       targetIds: scope === "PARTICIPANT" ? named.map((p) => p.id) : scope === "ROLE" ? roleList.map((r) => r.id) : [],
       activeFrom: unmapped ? null : dates?.from ?? null, activeTo: unmapped ? null : dates?.to ?? null,
       notes: "", needsReview: unmapped, explanation: why,

@@ -50,7 +50,8 @@ export async function addPeople(_prev: AddState, fd: FormData): Promise<AddState
   for (const p of people) {
     const ok = p && typeof p.firstName === "string" && typeof p.lastName === "string" && typeof p.email === "string"
       && p.firstName.trim() && p.lastName.trim() && p.firstName.length <= 100 && p.lastName.length <= 100 && EMAIL.test(p.email)
-      && (p.phone == null || (typeof p.phone === "string" && p.phone.length <= 40));
+      && (p.phone == null || (typeof p.phone === "string" && p.phone.length <= 40))
+      && (p.graduationYear == null || (Number.isInteger(p.graduationYear) && p.graduationYear >= 1990 && p.graduationYear <= 2100));
     if (!ok) return no("Read the file again; part of the list was not understood.");
   }
 
@@ -74,7 +75,7 @@ export async function addPeople(_prev: AddState, fd: FormData): Promise<AddState
     role ??= await tx.role.findUniqueOrThrow({ where: { id: roleId } });
     const r = await tx.participant.createMany({
       data: add.map((p) => ({ programId: s.programId, roleId: role!.id, firstName: p.firstName.trim(), lastName: p.lastName.trim(),
-        email: p.email.toLowerCase(), phone: p.phone?.trim() || null, calendarToken: randomBytes(24).toString("base64url") })),
+        email: p.email.toLowerCase(), phone: p.phone?.trim() || null, graduationYear: p.graduationYear ?? null, calendarToken: randomBytes(24).toString("base64url") })),
       skipDuplicates: true,
     });
     await tx.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: role.id, action: "import",

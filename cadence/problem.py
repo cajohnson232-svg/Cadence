@@ -401,6 +401,21 @@ class Problem:
     def pinned_on(self, r, s: Shift) -> bool:
         return any(q["day"] == s.day and q["ref"] == s.ref for q in r.require)
 
+    def academic_duty_days(self, r: Resident) -> set:
+        """Calendar days (of the block, history included) touched by an academic session this person attends."""
+        out = set()
+        for a in self.academic:
+            if self.attends(r, a):
+                out.update(range(a.start // DAY, (a.end - 1) // DAY + 1))
+        return out
+
+    def calendar_days_off(self, q: dict) -> list:
+        """The windows of a calendar_day_off rule: each `days` days in a row that lie inside the block (history
+        included) and touch the block itself and the rule's active dates."""
+        L, H, n = q["days"], self.rules.history_days, self.n_days
+        return [list(range(w, w + L)) for w in range(-H, n - L + 1)
+                if w + L - 1 >= 0 and any(in_window(q, e) for e in range(max(w, 0), w + L))]
+
     def attends(self, r: Resident, a: Academic) -> bool:
         if r.id in a.excused or a.day in r.vacation:
             return False
@@ -496,6 +511,8 @@ PERSONAL_KINDS = {
     "unavailable": None,                # soft "cannot work": the same matching as Resident.unavailable
     "count": None,                      # at most / at least n matching shifts (or hours, or periods), see Problem.count_groups
     "sequence": None,                   # after (or before) a matching shift or an event, no matching shift within k days
+    "calendar_day_off": None,           # at least n whole calendar days (midnight to midnight) with no shift time and no
+                                        # academic session they attend, in every `days` days in a row
 }
 EVENTS = ("vacation", "academic", "time_off", "request_off")
 WEEKEND_DAYS = (5, 6)
@@ -534,6 +551,9 @@ def _prule(q: dict) -> dict:
         assert not (q.get("unit", "shifts").startswith("periods") and q.get("per", "window") in ("window", "rolling")), \
             "count: periods are counted per week, weekend or day"
         assert q.get("per") != "rolling" or int(q.get("days", 0)) >= 1, "count: a rolling span needs days"
+    if q["kind"] == "calendar_day_off":
+        q["n"], q["days"] = int(q.get("n", 1)), int(q.get("days", 7))
+        assert 1 <= q["n"] < q["days"], "calendar_day_off: n days off in every `days` days, with n < days"
     return q
 
 

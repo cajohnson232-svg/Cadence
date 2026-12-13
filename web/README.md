@@ -403,15 +403,53 @@ hours", "Leaves Kim 1 below their contract minimum", "Puts Lee on a day they ask
 4 seconds. It uses the program's inputs as they are now (vacation approved since publishing counts), or the inputs the
 schedule was built from if the schedule no longer fits the current ones.
 
-A **resident** chooses one and sends it to the group administrators with a note, or asks them to find cover; nothing changes until a
-administrator acts. Administrators see the number waiting next to **Swaps**. An **administrator** makes it (**Check the rules and
-make this swap**: every rule is checked again on the published schedule as it is at that moment, and a swap that has gone
-stale is refused, saying why), finds other options, or declines it with a note; or finds and makes a swap for anyone
-directly. A swap made changes the published schedule in place: everyone's page and calendar link show it at once, the
-schedule's report is worked out again and lists the swaps made, and it is written to the audit log. On their page,
-residents see their requests (waiting, made, declined with the note, withdrawn) and any swap that involves them. Nobody
-is emailed. (`../swaps.py`, `../cadence/swaps.py`, `src/lib/swaps.ts`, `src/app/swap-actions.ts`, `src/components/swap-finder.tsx`,
-`src/app/(admin)/swaps/`, `src/app/me/swap/`; migration `0008_swaps`.)
+**Shift swaps tab and everyone accepting (12 Dec 2026).** Participants have a **Shift swaps** tab (a bottom tab on phones,
+with the number waiting on them). It has three parts:
+* **Asked of you**: swaps others sent that involve them, each with what moves in words and a calendar grid of every
+  person's shifts before and after (what they give up struck through in red, what they take in green). Accept or decline,
+  with an optional note.
+* **Ask for a swap**: their published shifts on a calendar grid. Tap shifts, or tap a day to choose everything that day
+  (up to 4). The options come back ranked: **fewest broken hard rules first, then the least soft harm** (the soft goals
+  made worse for the people in it: built-in goals such as forward rotation and day/evening/night balance, soft personal
+  rules, two-person rules, requests off, contract minimums), **then the score** above. Options that break hard rules are
+  kept (listed after the clean ones) and each option lists every rule it breaks. For several shifts at once, each one's
+  best options are combined into packages checked as a whole; when none covers them all, each one's own options are shown
+  to send one at a time. Any option can be shown on a calendar grid. Choose one and send it (with a note), or ask the
+  administrators to find cover.
+* **Your requests**: waiting, made, declined (and by whom) or withdrawn, with who has accepted so far.
+
+A sent swap goes to the notifications of everyone else in it and of the group administrators. It is made on the
+published schedule **the moment the last of them accepts** (the administrator included), checked once more under the
+same lock as before. One person declining closes it. Someone in it without a Cadence sign-in cannot answer, so an
+administrator's approval stands in for theirs (shown as "no sign-in"). On **Swaps**, administrators see each waiting
+request with who has accepted, **every hard rule and soft goal it breaks** (checked again on the schedule as it is now),
+and the calendar grid; they **Approve** (or **Approve anyway** when it breaks hard rules), find other options, or decline.
+They can still find and make a swap for anyone directly (**Make anyway** for one that breaks a hard rule). A swap made
+with broken rules keeps them in the schedule's report. The Swaps count shows only requests still needing an
+administrator. A swap requested before 12 Dec has no other people to wait for and needs only an administrator.
+(`../swaps.py`, `../cadence/swaps.py`, `src/lib/swaps.ts`, `src/lib/swap-preview.ts`, `src/app/swap-actions.ts`,
+`src/components/swap-finder.tsx`, `swap-planner.tsx`, `swap-grid.tsx`, `swap-request-card.tsx`, `src/app/(admin)/swaps/`,
+`src/app/me/swaps/`; migrations `0008_swaps`, `0014_graduation_year_swap_parties`.)
+
+**Equity Dashboard and graduation year (12 Dec 2026).** Participants have an optional **graduation year** ("Recommended for
+Data Tracking") on their form, in the participants list, and in **Import people**: a graduation-year column in the file
+is read, each person's year can be typed in the preview, and one year can be given to everyone without one. The **Equity
+Dashboard** (Schedule menu, administrators) shows one person's shifts over their residency from published schedules
+(backup days left out): by **shift type** and by **shift at each institution** (each as a share of all their shifts, with
+the institution's total), each with the raw count, the date of every shift behind it, and the **mean, median and mode**
+across everyone with the same graduation year (as shares and as shift counts; the mode is the most common value, shares
+rounded to whole percents, "no mode" when no two people share one). Then the full work history. Counted through today, or
+including published shifts still to come. A system administrator can look across the whole system: one person in
+several groups (the same email) is one person, and institutions with the same short code count as one.
+(`src/lib/equity.ts`, `src/app/(admin)/equity/`.)
+
+**Two kinds of rule (12 Dec 2026).** The keyword reader (used when no AI key is set) now reads "maximum 2 Wednesday
+nights per interval" as the general count rule (night shifts belonging to a Wednesday, at most 2 in the interval), and
+"strong preference for one full calendar day off every rolling 7 days" as a new soft-only rule, **Full calendar days off**:
+at least N whole calendar days (midnight to midnight, no shift time, and no academic session they attend) in every D days
+in a row; the morning a night shift ends is not a day off. The ACGME 24-hours-free rule is unchanged beside it. Words such
+as "preference" and "strong" now mark a rule soft and weighty. (`../cadence/model.py`, `validator.py`, `problem.py`;
+`tests/test_calendar_day_off.py`.)
 
 **Asking the AI to fix or improve a schedule (1 Dec 2026).** A conversation box on every finished schedule. A request
 ("Kim needs Jan 15 off", "too many nights in a row for the PGY-1s") becomes a plan: people kept off days or shifts, people
@@ -551,7 +589,7 @@ with the device:
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
 
 ## Tests
 
@@ -588,7 +626,9 @@ Everything signs in through the real sign-in form.
     node e2e/audit.cjs                                 # 4 checks: tampered form choices refused, archived values kept, the not-found page
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
-    npm run db:reset && node e2e/swaps.cjs            # 21 checks: publish, a resident finds and sends a swap, a chief makes it (independent check after), backup days, cover declined, a stale swap refused (about 3 minutes)
+    npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once; one declines; backup days; cover declined; approve anyway (about 5 minutes)
+    npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
+    npm run db:reset && npx tsx tests/equity-check.ts  # 20 checks: mean/median/mode, counts and class figures by hand, the two new rules read and compiled
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
     npm run db:reset && node e2e/editor-change.cjs    # 17 checks: double-click to change a shift (open, has room, swap, off, an empty day), saved within each shift's maximum (about 2 minutes)
     npm run db:reset && npx tsx tests/time-off-check.ts  # 16 checks: required time off as a span and specific shifts on/off: engine input, a real run, the rule check's words, migration 0013
@@ -688,8 +728,7 @@ Not checked:
 * A screen for reading the audit log; exporting or deleting one person's data.
 * Linting: ESLint's TypeScript support does not yet work with TypeScript 7, which this project uses.
 * One kind of rule is still "stored only": per-role headcount. The review page says so.
-* Swaps: text-message notices, residents accepting a swap in the app before an administrator makes it, open-shift pickup, and swapping a shift for a
-  backup day (or the other way round).
+* Swaps: text-message notices, open-shift pickup, and swapping a shift for a backup day (or the other way round).
 * An AI-written explanation of a schedule (why something was or was not possible, using the admin's notes). The notes are
   stored and shown with the compiled rules, ready for it.
 * Backup and the clinical schedule are decided one after the other, not together, so a clinical schedule is never

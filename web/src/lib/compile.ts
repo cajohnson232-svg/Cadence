@@ -49,6 +49,7 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
   weekends_per_interval: (q) => ({ kind: "weekends", min: q.min ?? 0, max: q.max }), unavailable: () => ({ kind: "unavailable" }),
   count: (q) => ({ kind: "count", match: q.match ?? {}, op: q.op, n: q.n, unit: q.unit ?? "shifts", per: q.per ?? "window", ...(q.days ? { days: q.days } : {}) }),
   sequence: (q) => ({ kind: "sequence", first: q.first, then: q.then ?? {}, direction: q.direction ?? "after", within: q.within ?? 1 }),
+  calendar_day_off: (q) => ({ kind: "calendar_day_off", n: q.n ?? 1, days: q.days ?? 7 }),
 };
 export const PERSONAL_TEMPLATES = new Set(Object.keys(PERSONAL));
 // the general rules: each one is its own rule, so they add up instead of the most specific one winning
@@ -308,7 +309,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
     }
     for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
-    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval"])
+    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off"])
       for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
     for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
     for (const r of rulesFor(p, sites, GENERAL, true)) add(r, r.level === "HARD");

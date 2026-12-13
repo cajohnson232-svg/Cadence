@@ -9,6 +9,7 @@ import { db, type Tx } from "./db";
 import { compileInterval } from "./compile";
 import { otherGroupShifts, sameOtherGroups } from "./cross-group";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
+import { peopleIn, previewRows } from "./swap-preview";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -75,27 +76,46 @@ async function history(programId: string) {
   return h;
 }
 
+export type Ranked = Suggestion & { hard: string[]; soft: string[]; soft_total: number };
+
 /** Suggestions for taking the owner of a published row off it. */
-export async function suggestFor(rowId: string, opts: { seconds?: number } = {}) {
-  const row = await db.scheduledShift.findUniqueOrThrow({ where: { id: rowId }, include: { schedule: { include: { interval: true } } } });
+export async function suggestFor(rowId: string, opts: { seconds?: number; allowHard?: boolean } = {}) {
+  return suggestMany([rowId], opts);
+}
+
+/** Suggestions for taking one person off one or more of their published rows (all on one schedule): ranked with the
+ *  fewest broken hard rules first, then the least soft harm, then the score. With several rows, each suggestion is a
+ *  package covering all of them; `perTarget` has each row's own suggestions too. */
+export async function suggestMany(rowIds: string[], opts: { seconds?: number; allowHard?: boolean } = {}) {
+  const rows = await db.scheduledShift.findMany({ where: { id: { in: rowIds } }, include: { schedule: { include: { interval: true } } } });
+  if (!rows.length || rows.length !== new Set(rowIds).size) return { error: "One of those shifts was not found." };
+  const row = rows[0];
+  if (rows.some((r) => r.scheduleId !== row.scheduleId)) return { error: "Choose shifts from one schedule at a time." };
+  if (rows.some((r) => r.participantId !== row.participantId)) return { error: "Those shifts belong to different people." };
   if (row.schedule.status !== "PUBLISHED") return { error: "Swaps are made on a published schedule; this one is not published." };
   if (!row.participantId) return { error: "Nobody is on that shift." };
   const ctx = await swapContext(row.scheduleId);
-  const mine = ctx.rows.find((r) => r.key === rowId)!;
-  const label = new Date(ctx.start.getTime() + mine.day * 86400000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-  const target = { resident: row.participantId, ...targetOf(mine, label) };
-  const args = ["--seconds", String(opts.seconds ?? 4), "--top", "10"];
+  const dayLabel = (d: number) => new Date(ctx.start.getTime() + d * 86400000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const mine = rowIds.map((id) => ctx.rows.find((r) => r.key === id)!);
+  const targets = mine.map((m) => ({ resident: row.participantId!, ...targetOf(m, dayLabel(m.day)) }));
+  const args = ["--seconds", String(opts.seconds ?? (targets.length > 1 ? 8 : 5)), "--top", "15", ...(opts.allowHard ? ["--allow-hard"] : [])];
   const hist = await history(row.schedule.interval.programId);
-  let out = await runSwaps(ctx.config, ctx.rows, { target, history: hist }, args);
+  let out = await runSwaps(ctx.config, ctx.rows, { targets, history: hist }, args);
   let current = ctx.current;
-  if ((out.unmatched ?? 0) > 0 && ctx.snapshot) { out = await runSwaps(ctx.snapshot, ctx.rows, { target, history: hist }, args); current = false; }
+  if ((out.unmatched ?? 0) > 0 && ctx.snapshot) { out = await runSwaps(ctx.snapshot, ctx.rows, { targets, history: hist }, args); current = false; }
   if (out.error) return { error: /not in this schedule/.test(out.error)
     ? `Swaps cannot be worked out for this shift: this person is not among ${row.schedule.interval.name}'s assigned participants in the inputs the schedule is checked with (an imported schedule, say). A chief can still change it with Edit by hand.`
     : out.error as string };
-  const dayLabel = (d: number) => new Date(ctx.start.getTime() + d * 86400000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-  for (const sg of out.suggestions as Suggestion[]) for (const tr of sg.transfers) tr.item.label = dayLabel(tr.item.day);
-  return { target: { ...target, ...out.target, label } as SwapItem & { resident: string }, suggestions: out.suggestions as Suggestion[], complete: !!out.complete,
-    considered: out.considered as number, current, scheduleId: row.scheduleId, intervalId: row.schedule.intervalId };
+  const label = (list: Ranked[]) => { for (const sg of list) for (const tr of sg.transfers) tr.item.label = dayLabel(tr.item.day); return list; };
+  const T = targets.map((t, i) => ({ ...t, ...out.targets[i], label: dayLabel(t.day) })) as (SwapItem & { resident: string })[];
+  // the shifts of everyone the suggestions involve, around the days they touch, for showing each one on a calendar grid
+  const all = [...(out.suggestions as Ranked[]), ...((out.per_target ?? []) as Any[]).flatMap((p) => p.suggestions as Ranked[])];
+  const who = [...new Set([row.participantId, ...all.flatMap((sg) => peopleIn(sg.transfers))])];
+  const days = [...targets.map((t) => t.day), ...all.flatMap((sg) => sg.transfers.map((t) => t.item.day))];
+  const preview = previewRows(ctx.rows, who, days);
+  return { target: T[0], targets: T, suggestions: label(out.suggestions as Ranked[]), complete: !!out.complete, preview,
+    perTarget: (out.per_target ?? []).map((p: Any, i: number) => ({ target: T[i], suggestions: label(p.suggestions as Ranked[]) })) as { target: SwapItem; suggestions: Ranked[] }[],
+    considered: out.considered as number, current, scheduleId: row.scheduleId, intervalId: row.schedule.intervalId, start: ctx.start.toISOString() };
 }
 
 /** Check a swap again on the schedule as it is now. */
@@ -103,7 +123,7 @@ export async function checkTransfers(scheduleId: string, transfers: Transfer[]) 
   const ctx = await swapContext(scheduleId);
   let out = await runSwaps(ctx.config, ctx.rows, { moves: transfers.map((t) => ({ item: t.item, from: t.from, to: t.to })) }, []);
   if ((out.unmatched ?? 0) > 0 && ctx.snapshot) out = await runSwaps(ctx.snapshot, ctx.rows, { moves: transfers }, []);
-  return { ok: !!out.ok, breaches: (out.breaches ?? []) as string[], ctx };
+  return { ok: !!out.ok, breaches: (out.breaches ?? []) as string[], soft: (out.soft ?? []) as string[], ctx };
 }
 
 /** Which stored row a transfer moves: the giver's row for that item. */
@@ -123,13 +143,19 @@ export class SwapRefused extends Error {}
  *  nothing is saved. `also` runs in the same transaction (marking the request made, the audit log).
  *  Throws SwapRefused with a reason the chief can read. */
 export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { userId: string; note: string },
-  also: (tx: Tx) => Promise<void>) {
+  also: (tx: Tx) => Promise<void>, opts: { allowBreaches?: boolean; gate?: (tx: Tx) => Promise<boolean> } = {}) {
+  let made = true, broken: string[] = [];
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"cadence-swap:" + scheduleId}))`;
+    // a request made only once everyone has accepted: checked here, under the lock, so two last acceptances at the
+    // same moment cannot both make it, and neither can miss it
+    if (opts.gate && !(await opts.gate(tx))) { made = false; return; }
     const sch = await tx.schedule.findUnique({ where: { id: scheduleId }, select: { status: true } });
     if (sch?.status !== "PUBLISHED") throw new SwapRefused("That schedule is no longer published.");
     const { ok, breaches, ctx } = await checkTransfers(scheduleId, transfers);
-    if (!ok) throw new SwapRefused(`on the schedule as it is now, this swap would break ${breaches.length === 1 ? "a hard rule" : "hard rules"}: ${breaches.slice(0, 5).join("; ")}.`);
+    if (!ok && (!opts.allowBreaches || breaches.some((b) => / no longer has /.test(b))))
+      throw new SwapRefused(`on the schedule as it is now, this swap would break ${breaches.length === 1 ? "a hard rule" : "hard rules"}: ${breaches.slice(0, 5).join("; ")}.`);
+    broken = ok ? [] : breaches;
     const rows = ctx.rows.map((r) => ({ ...r }));
     const changes: { id: string; from: string; to: string | null }[] = [];
     for (const t of transfers) {
@@ -144,11 +170,12 @@ export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { 
     }
     const checked = await checkRows(ctx.current ? ctx.config : ctx.snapshot, rows, true).catch(() => null);
     const old = (ctx.sch.report ?? {}) as Any;
-    const report = { ...(checked?.report ?? old), swaps: [...(old.swaps ?? []), { at: new Date().toISOString(), by: by.userId, note: by.note, transfers }] };
+    const report = { ...(checked?.report ?? old), swaps: [...(old.swaps ?? []), { at: new Date().toISOString(), by: by.userId, note: by.note, transfers, ...(broken.length ? { approvedBreaking: broken } : {}) }] };
     const kept = await tx.schedule.updateMany({ where: { id: scheduleId, status: "PUBLISHED" }, data: { report } });
     if (kept.count !== 1) throw new SwapRefused("That schedule was unpublished a moment ago.");
     await also(tx);
   }, { maxWait: 30_000, timeout: 120_000 });
+  return { made, broken };
 }
 
 export { transferText } from "./swap-words";

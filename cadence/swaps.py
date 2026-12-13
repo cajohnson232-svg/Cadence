@@ -17,14 +17,28 @@ place keeps the same number of people.
 Suggestions are ranked 0-100 (the weights of the feature brief): how simple (30), how alike the shifts exchanged are
 (25), whether it moves people toward their contract range (20), requests off (15), and how often these people have
 swapped before (10). Each carries plain-English tags.
+
+Since 12 Dec 2026 a search can also keep suggestions that break rules (allow_hard): each suggestion lists the hard
+rules it would break and the soft goals it would make worse for the people in it, and the list is ordered by those
+first (fewest hard breaches, then fewest soft ones), and by the score after. A person can also ask to be off several
+shifts at once (suggest_many): the best suggestions for each are combined into packages, each checked as a whole.
 """
 from __future__ import annotations
 import time
 from collections import Counter, defaultdict
-from .problem import Problem, DAY
+from itertools import product
+from .problem import Problem, DAY, GOAL_KINDS
 from . import validator, backup
 
 WEIGHTS = {"simplicity": 30, "equivalence": 25, "balance": 20, "preferences": 15, "history": 10}
+# the built-in goals in words, for listing what a swap makes worse
+GOAL_WORDS = {
+    "contract shortfall": "shifts below their contract minimum", "backward rotations": "forward rotation (a backward rotation)",
+    "day/evening/night balance": "day / evening / night balance", "night runs too close": "days between runs of nights",
+    "nights into vacation": "no night shift heading into vacation", "night share over limit": "share of nights",
+    "isolated days off": "days off kept together (an isolated day off)", "extra / over-long night runs": "one run of nights (an extra or over-long run)",
+    "requests off missed": "requests off (a day they asked off)", "site split": "site share", "pod balance": "pod balance",
+}
 
 
 class Item:
@@ -52,6 +66,8 @@ class Swaps:
                 self.B[e["resident"]].append((str(e["ref"]), e["day"]))
         self.checks = 0
         self._base = {}
+        self.share = P.balance_share()
+        self._soft_base = {}
 
     # ---- items ------------------------------------------------------------------------------------------------------
     def shift_item(self, k):
@@ -122,6 +138,48 @@ class Swaps:
         new = after - self._base[key]
         return list(new.elements())
 
+    # ---- soft goals: what a swap makes worse for the people in it --------------------------------------------------
+    def _soft(self, rid, A):
+        """(built-in goal -> amount, soft personal rule label -> weighted amount) for one person."""
+        P, r = self.P, self.P.by_id[rid]
+        sh = validator.worked(P, r, A)
+        M = validator.soft_resident(P, r, sh, self.share)
+        own = {q["stage"] for q in r.prules if not q["hard"]}
+        built = {k: v for k, v in M.items() if k not in own and k in GOAL_WORDS and (k not in GOAL_KINDS or P.goal_mode(r, k) == "soft")}
+        pers = Counter()
+        for q in r.prules:
+            if not q["hard"]:
+                pers[q["label"]] += validator.personal_breaches(P, r, sh, q)
+        return built, pers
+
+    def soft_changes(self, people, moves):
+        """What the swap makes worse, as words: [{who, rule, by}]. Two-person soft rules are included."""
+        P = self.P
+        A, _ = self._state(moves)
+        out = []
+        for rid in people:
+            if rid not in self._soft_base:
+                self._soft_base[rid] = self._soft(rid, self.A)
+            (b0, p0), (b1, p1) = self._soft_base[rid], self._soft(rid, A)
+            for k in sorted(b1):
+                if b1[k] - b0.get(k, 0) > 1e-9:
+                    out.append({"who": rid, "rule": GOAL_WORDS[k], "by": round(b1[k] - b0.get(k, 0), 2)})
+            for k in sorted(p1):
+                if p1[k] - p0.get(k, 0) > 1e-9:
+                    out.append({"who": rid, "rule": k, "by": round(p1[k] - p0.get(k, 0), 2)})
+        involved = set(people)
+        for q in P.pairs:
+            if q["hard"] or not ({q["a"], q["b"]} & involved):
+                continue
+            n = lambda AA: P.pair_breaches(q, [P.slots[k] for k in AA.get(q["a"], ())], [P.slots[k] for k in AA.get(q["b"], ())])  # noqa: E731
+            d = n(A) - n(self.A)
+            if d > 0:
+                out.append({"who": q["a"], "rule": q["label"], "by": d})
+        return out
+
+    def soft_words(self, changes):
+        return [f"{self.P.by_id[c['who']].name}: {c['rule']}" + (f" (+{c['by']:g})" if c["by"] != 1 else "") for c in changes]
+
     # ---- quick filters (never decide alone: every suggestion is checked in full) -----------------------------------
     def can_take(self, rid, it, giving=None):
         """Could rid take it at all (eligibility, vacation, academic time, overlap with what they keep)?"""
@@ -140,7 +198,7 @@ class Swaps:
         return backup.static_reason(P, self.lines[it.ref], r, it.day, keep) is None
 
     # ---- search -----------------------------------------------------------------------------------------------------
-    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0):
+    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0, allow_hard=False):
         P, t0 = self.P, time.time()
         late = lambda: time.time() - t0 > seconds                                   # noqa: E731
         others = [r.id for r in P.residents if r.id != requester]
@@ -153,9 +211,10 @@ class Swaps:
                 return
             seen.add(sig)
             people = sorted({x for _, a, b in moves for x in (a, b) if x})
-            if self.adds_breach(people, moves):
+            hard = self.adds_breach(people, moves)
+            if hard and not allow_hard:
                 return
-            found.append(self.describe(kind, moves, requester))
+            found.append(self.judge(self.describe(kind, moves, requester), people, moves, hard))
 
         takers = [b for b in others if self.can_take(b, target)]
         # give away
@@ -185,9 +244,75 @@ class Swaps:
                             if near(y) and self.can_take(requester, y, giving=target) and self.can_take(c, x, giving=y):
                                 add("3-way chain", [(target, requester, b), (x, b, c), (y, c, requester)])
                         add("3-way cover", [(target, requester, b), (x, b, c)])
-        found.sort(key=lambda s: (-s["score"], len(s["transfers"]), s["transfers"][0]["to"]))
+        found.sort(key=self.rank)
         return {"suggestions": found[:top], "considered": len(seen), "checks": self.checks,
                 "seconds": round(time.time() - t0, 2), "complete": not late(), "takers": len(takers)}
+
+    def judge(self, sg, people, moves, hard):
+        """Add the hard rules a suggestion breaks and the soft goals it makes worse."""
+        soft = self.soft_changes(people, moves)
+        sg["hard"] = sorted(set(hard))
+        sg["soft"] = self.soft_words(soft)
+        sg["soft_total"] = round(sum(c["by"] for c in soft), 2)
+        return sg
+
+    @staticmethod
+    def rank(sg):
+        """Best first: fewest hard breaches, then the least soft harm, then the highest score."""
+        return (len(sg.get("hard", [])), sg.get("soft_total", 0), -sg["score"], len(sg["transfers"]), sg["transfers"][0]["to"] or "")
+
+    def suggest_many(self, requester, targets, window=14, depth=3, top=10, seconds=6.0, allow_hard=False):
+        """Off several shifts at once: the best few suggestions for each, combined into packages checked as a whole.
+        Returns the packages (best first) and each shift's own suggestions."""
+        if len(targets) == 1:
+            out = self.suggest(requester, targets[0], window, depth, top, seconds, allow_hard)
+            out["per_target"] = [{"target": self.item_json(targets[0]), "suggestions": out["suggestions"]}]
+            return out
+        t0, each = time.time(), seconds * 0.7 / len(targets)
+        keep = 5 if len(targets) == 2 else 3
+        per = [self.suggest(requester, t, window, depth, max(top, keep), each, allow_hard) for t in targets]
+        packs, seen = [], set()
+        for combo in product(*[p["suggestions"][:keep] for p in per]):
+            if time.time() - t0 > seconds:
+                break
+            moves, used, clash = [], set(), False
+            for sg in combo:
+                for tr in sg["transfers"]:
+                    it = self.find_item(tr["from"], tr["item"])
+                    if it is None or (str(it.key), tr["from"]) in used:
+                        clash = True
+                        break
+                    used.add((str(it.key), tr["from"]))
+                    moves.append((it, tr["from"], tr["to"]))
+                if clash:
+                    break
+            if clash:
+                continue
+            sig = tuple(sorted((str(it.key), a, b or "") for it, a, b in moves))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            people = sorted({x for _, a, b in moves for x in (a, b) if x})
+            hard = self.adds_breach(people, moves)
+            if hard and not allow_hard:
+                continue
+            packs.append(self.judge(self.describe("combined", moves, requester), people, moves, hard))
+        packs.sort(key=self.rank)
+        return {"suggestions": packs[:top], "considered": len(seen) + sum(p["considered"] for p in per), "checks": self.checks,
+                "seconds": round(time.time() - t0, 2), "complete": all(p["complete"] for p in per),
+                "per_target": [{"target": self.item_json(t), "suggestions": p["suggestions"][:top]} for t, p in zip(targets, per)]}
+
+    def find_item(self, rid, x):
+        """The item rid holds that x (an item as JSON) describes, or None."""
+        if x.get("kind") == "backup":
+            key = (str(x["ref"]), x["day"])
+            return self.backup_item(*key) if key in self.B.get(rid, []) else None
+        for k in self.A.get(rid, []):
+            s = self.P.slots[k]
+            if s.day == x["day"] and (not x.get("ref") or s.ref == str(x["ref"])) and (x.get("name") is None or s.name == x["name"]) \
+                    and (x.get("start") is None or s.start == x["start"]):
+                return self.shift_item(k)
+        return None
 
     # ---- ranking and wording ----------------------------------------------------------------------------------------
     def describe(self, kind, moves, requester):
@@ -201,9 +326,13 @@ class Swaps:
         people = sorted(set(gives) | set(gets))
         tags = []
         # simplicity
-        simplicity = {"give away": 100, "2-way swap": 100, "3-way cover": 60, "3-way chain": 50}[kind]
-        tags.append({"give away": "1 person covers it", "2-way swap": "2-person direct swap",
-                     "3-way cover": "3 people", "3-way chain": "3-person chain"}[kind])
+        if kind == "combined":
+            simplicity = max(20, 100 - 15 * (len(people) - 2))
+            tags.append(f"Covers all {len({str(it.key) for it, a, _ in moves if a == requester})} shifts; {len(people)} people")
+        else:
+            simplicity = {"give away": 100, "2-way swap": 100, "3-way cover": 60, "3-way chain": 50}[kind]
+            tags.append({"give away": "1 person covers it", "2-way swap": "2-person direct swap",
+                         "3-way cover": "3 people", "3-way chain": "3-person chain"}[kind])
         # equivalence: what each person gives against what they get
         eq = []
         for rid in people:

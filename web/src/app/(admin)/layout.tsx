@@ -10,7 +10,7 @@ import { db } from "@/lib/db";
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireAdmin();
   const [swaps, unread] = await Promise.all([
-    db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED" } }),
+    db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED", approvedAt: null } }),
     db.notification.count({ where: { userId: s.userId, readAt: null } }),
   ]);
   const role = s.support ? "Cadence support" : s.systemAdmin ? "System Administrator" : "Group Administrator";

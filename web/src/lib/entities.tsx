@@ -91,6 +91,8 @@ const list: Entity[] = [
       { name: "lastName", label: "Last name", type: "text", required: true },
       { name: "email", label: "Email", type: "email", required: true },
       { name: "phone", label: "Phone", type: "tel" },
+      { name: "graduationYear", label: "Graduation year", type: "number", min: 1990, max: 2100, step: 1, placeholder: "e.g. 2028",
+        help: "Recommended for Data Tracking. The year they finish residency; the Equity Dashboard compares people with the same graduation year." },
       { name: "roleId", label: "Role", type: "select", required: true, options: opts.roles },
       active,
     ],
@@ -98,7 +100,7 @@ const list: Entity[] = [
     filters: [{ name: "role", label: "Role", options: opts.roles, where: (v) => ({ roleId: v }) }],
     columns: [
       { label: "Name", cell: person }, { label: "Email", cell: (r) => r.email }, { label: "Phone", cell: (r) => r.phone || "—" },
-      { label: "Role", cell: (r) => r.role.name }, { label: "Status", cell: activeBadge },
+      { label: "Role", cell: (r) => r.role.name }, { label: "Graduates", cell: (r) => r.graduationYear ?? "—" }, { label: "Status", cell: activeBadge },
     ],
     extra: async (row) => (
       <section className="mt-6 max-w-4xl text-sm">

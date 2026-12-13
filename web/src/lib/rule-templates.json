@@ -63,6 +63,49 @@
       }
     },
     {
+      "key": "calendar_day_off",
+      "group": "Duty hours",
+      "label": "Full calendar days off",
+      "sentence": "At least {n} full calendar day(s) off (midnight to midnight, no shift time or academic time) in every {days} days in a row",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "A goal, never hard. A day counts as off only when no shift touches it: the morning a night shift ends is not a day off. A day with an academic session the person attends is not a day off either.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 14
+          }
+        },
+        "required": [
+          "n",
+          "days"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "rest_equal_to_shift_length",
       "group": "Duty hours",
       "label": "Rest after a shift relative to its length",

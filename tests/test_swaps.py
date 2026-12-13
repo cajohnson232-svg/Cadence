@@ -89,8 +89,29 @@ pa = [k for k in A[R[0]["id"]]]
 out = S.suggest(R[0]["id"], S.shift_item(pa[0]), top=200, seconds=6)
 assert all(not (t["to"] == R[1]["id"] and any(P.overlap(P.slots[k], P.slots[pa[0]]) for k in A[R[1]["id"]])) for sug in out["suggestions"] for t in sug["transfers"])
 sc = [s["score"] for s in out["suggestions"]]
-assert sc == sorted(sc, reverse=True)
-print(f"2. ranked best first ({sc[:3]}...), two-person rule kept")
+keys = [(len(s["hard"]), s["soft_total"], -s["score"]) for s in out["suggestions"]]
+assert keys == sorted(keys), keys[:5]
+assert all(not s["hard"] for s in out["suggestions"])
+print(f"2. ranked best first: fewest soft goals made worse, then score ({keys[:3]}...), two-person rule kept")
+
+# 2b. with allow_hard, suggestions that break hard rules are kept, each listing them, and ranked after the clean ones
+S = Swaps(P, A, bdays)
+wide = S.suggest(R[0]["id"], S.shift_item(pa[0]), top=400, seconds=8, allow_hard=True)["suggestions"]
+nh = [len(s["hard"]) for s in wide]
+assert nh == sorted(nh) and any(nh), nh[:10]
+assert len([n for n in nh if n == 0]) >= min(len(out["suggestions"]), 1)
+print(f"2b. allowing broken hard rules: {len(wide)} suggestions, {sum(1 for n in nh if n)} break a hard rule (listed, ranked last)")
+
+# 2c. off two shifts at once: packages, each covering both, checked as a whole
+S = Swaps(P, A, bdays)
+two = [S.shift_item(k) for k in sorted(pa, key=lambda k: P.slots[k].day)[:2]]
+many = S.suggest_many(R[0]["id"], two, top=10, seconds=8)
+assert len(many["per_target"]) == 2
+for sg in many["suggestions"]:
+    gone = {(t["item"]["day"], t["item"]["name"]) for t in sg["transfers"] if t["from"] == R[0]["id"]}
+    assert {(i.day, i.name) for i in two} <= gone, (gone, two)
+    assert not sg["hard"]
+print(f"2c. off two shifts at once: {len(many['suggestions'])} packages covering both, none breaking a hard rule")
 
 # backup days
 btot, bk = 0, Counter()
