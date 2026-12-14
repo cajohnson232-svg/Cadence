@@ -9,8 +9,8 @@ import { ENTITIES } from "@/lib/entities";
 import { giveParticipantSignIn, welcomeWords } from "@/lib/onboarding";
 import { groupPeople, notify, sendSoon } from "@/lib/notify";
 import { friendlyDbError, ownedBy, ownerOf, parseForm, toData, type Field, type FormState, type Row } from "@/lib/crud";
-import { dow, DOW, fmtRange, parseYmd, toMinutes } from "@/lib/util";
-import { BUDGETS, cancelRun, startRun, type Budget } from "@/lib/engine";
+import { dow, DOW, fmtRange, parseYmd, toMinutes, ymd } from "@/lib/util";
+import { BUDGETS, cancelRun, startRun, stopRunEarly, type Budget } from "@/lib/engine";
 import { otherGroupShifts, sameOtherGroups } from "@/lib/cross-group";
 import { publish, publishChecks, unpublish } from "@/lib/schedules";
 import { instOf } from "@/lib/scope";
@@ -272,11 +272,10 @@ export async function setRequestsOpen(id: string, open: boolean) {
 
 export async function saveSettings(fd: FormData) {
   const s = await requireAdmin();
-  const days = num(fd, "defaultRequestAllowance"), high = num(fd, "defaultHighPriorityAllowance");
-  if (!str(fd, "name") || days == null || high == null || days < 0 || high < 0) back("/settings", "error", "Enter a name and both allowances (0 or more).");
+  if (!str(fd, "name")) back("/settings", "error", "Enter a name.");
   await db.program.update({
     where: { id: s.programId },
-    data: { name: str(fd, "name"), timezone: str(fd, "timezone"), defaultRequestAllowance: days!, defaultHighPriorityAllowance: high!,
+    data: { name: str(fd, "name"), timezone: str(fd, "timezone"),
       requestsRequireApproval: fd.get("requestsRequireApproval") === "on" },
   });
   revalidatePath("/", "layout");
@@ -300,28 +299,26 @@ export async function resetCalendarLink() {
 export async function submitMyRequest(fd: FormData) {
   const s = await requireSession();
   if (!s.participantId) back("/me", "error", "This sign-in is not linked to a participant.");
-  const intervalId = str(fd, "intervalId");
-  const iv = await db.interval.findFirst({ where: { id: intervalId, programId: s.programId }, include: { program: true } });
-  if (!iv) back("/me", "error", "Choose an interval.");
-  if (!canSubmit(iv!)) back("/me", "error", `${iv!.name} is not accepting requests${iv!.requestDeadline && new Date() > iv!.requestDeadline ? " (the deadline has passed)" : ""}.`);
   if (!str(fd, "startDate")) back("/me", "error", "Pick the day you are asking for.");
   const start = parseYmd(str(fd, "startDate")), end = str(fd, "endDate") ? parseYmd(str(fd, "endDate")) : start;
   if (end < start) back("/me", "error", "The last day must be on or after the first.");
-  if (start < iv!.startDate || end > iv!.endDate) back("/me", "error", `Those dates are outside ${iv!.name}.`);
+  // stored by date (14 Dec 2026): every day asked for must fall in an interval of theirs that is taking requests
+  const assignments = await db.assignment.findMany({ where: { participantId: s.participantId! } });
+  const ivs = (await db.interval.findMany({ where: { programId: s.programId, startDate: { lte: end }, endDate: { gte: start } }, orderBy: { startDate: "asc" } }))
+    .filter((i) => assignments.some((a) => a.startDate <= i.endDate && i.startDate <= a.endDate));
+  for (let d = start; d <= end; d = new Date(d.getTime() + 86400000)) {
+    const iv = ivs.find((i) => i.startDate <= d && d <= i.endDate);
+    if (!iv) back("/me", "error", `${ymd(d)} is not in an interval you are assigned to.`);
+    if (!canSubmit(iv!)) back("/me", "error", `${iv!.name} is not accepting requests${iv!.requestDeadline && new Date() > iv!.requestDeadline ? " (the deadline has passed)" : ""}.`);
+  }
   const priority = str(fd, "priority") as "HIGH" | "MEDIUM" | "LOW";
   if (!["HIGH", "MEDIUM", "LOW"].includes(priority)) back("/me", "error", "Choose a priority.");
   const mine = await db.timeOff.findMany({ where: { participantId: s.participantId!, status: { not: "DENIED" } } });
   if (mine.some((t) => t.startDate <= end && start <= t.endDate)) back("/me", "error", "You already have time off or a request covering some of those days.");
-  const days = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
-  const counted = mine.filter((t) => t.intervalId === intervalId && t.kind === "REQUEST_OFF");
-  const used = counted.reduce((n, t) => n + Math.round((t.endDate.getTime() - t.startDate.getTime()) / 86400000) + 1, 0);
-  const high = counted.filter((t) => t.priority === "HIGH").reduce((n, t) => n + Math.round((t.endDate.getTime() - t.startDate.getTime()) / 86400000) + 1, 0);
-  const allow = iv!.requestAllowance ?? iv!.program.defaultRequestAllowance, allowHigh = iv!.highPriorityAllowance ?? iv!.program.defaultHighPriorityAllowance;
-  if (used + days > allow) back("/me", "error", `That would be ${used + days} request days; the allowance for ${iv!.name} is ${allow}. Ask your group administrator if you need an exception.`);
-  if (priority === "HIGH" && high + days > allowHigh) back("/me", "error", `That would be ${high + days} high-priority days; the allowance is ${allowHigh}. Choose a lower priority.`);
-  const pending = iv!.program.requestsRequireApproval;
+  const program = await db.program.findUniqueOrThrow({ where: { id: s.programId } });
+  const pending = program.requestsRequireApproval;
   await db.timeOff.create({
-    data: { programId: s.programId, participantId: s.participantId!, intervalId, kind: "REQUEST_OFF", startDate: start, endDate: end, priority,
+    data: { programId: s.programId, participantId: s.participantId!, kind: "REQUEST_OFF", startDate: start, endDate: end, priority,
       reason: str(fd, "reason") || null, status: pending ? "PENDING" : "APPROVED", createdById: s.userId },
   });
   revalidatePath("/", "layout");
@@ -329,9 +326,11 @@ export async function submitMyRequest(fd: FormData) {
 }
 export async function withdrawMyRequest(id: string) {
   const s = await requireSession();
-  const t = await db.timeOff.findFirst({ where: { id, participantId: s.participantId ?? "-", kind: "REQUEST_OFF" }, include: { interval: true } });
+  const t = await db.timeOff.findFirst({ where: { id, participantId: s.participantId ?? "-", kind: "REQUEST_OFF" } });
   if (!t) back("/me", "error", "Not found.");
-  if (t!.interval && t!.interval.status !== "DRAFT") back("/me", "error", "That interval is locked; ask your group administrator.");
+  // locked once any interval covering those days is past draft
+  const locked = await db.interval.findFirst({ where: { programId: s.programId, status: { not: "DRAFT" }, startDate: { lte: t!.endDate }, endDate: { gte: t!.startDate } } });
+  if (locked) back("/me", "error", `${locked.name} is locked; ask your group administrator.`);
   await db.timeOff.delete({ where: { id } });
   revalidatePath("/", "layout");
   back("/me", "notice", "Request withdrawn.");
@@ -362,6 +361,17 @@ export async function generateSchedule(intervalId: string, fd: FormData) {
   go(hub, { tab: "schedule" });
 }
 
+/** Stop a run early: it keeps the best schedule found so far and saves it as a draft, as a finished run does. */
+export async function stopScheduleEarly(sid: string) {
+  const s = await requireAdmin();
+  const sch = await mySchedule(sid, s.programId);
+  if (!sch) return back("/intervals", "error", "That schedule does not exist.");
+  const ok = await stopRunEarly(sid);
+  if (ok) await audit(s, sid, "stop early");
+  revalidatePath("/", "layout");
+  go(`/intervals/${sch.intervalId}`, { tab: "schedule", ...(ok ? { notice: "Stopping early: the engine is finishing with the best schedule it has found so far. It opens when saved (usually within a minute)." } : { error: "That run is not running any more." }) });
+}
+
 export async function cancelSchedule(sid: string) {
   const s = await requireAdmin();
   const sch = await mySchedule(sid, s.programId);
@@ -378,7 +388,7 @@ export async function publishSchedule(sid: string, fd: FormData) {
   if (!sch) return back("/intervals", "error", "That schedule does not exist.");
   const here = `/intervals/${sch.intervalId}/schedules/${sid}`;
   const anyway = fd.get("anyway") === "on";
-  const r = await publish(sid, s.programId, fd.get("confirm") === "on" || anyway, anyway);
+  const r = await publish(sid, s.programId, fd.get("confirm") === "on" || anyway, anyway, s.userId);
   if (!r.ok) return back(here, "error", r.error);
   await audit(s, sid, "publish", { openShifts: r.open, inputsChanged: r.stale });
   await notify((await groupPeople(s.programId)).filter((m) => m.userId !== s.userId).map((m) => ({

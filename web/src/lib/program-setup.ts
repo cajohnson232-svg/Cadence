@@ -47,7 +47,7 @@ export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
     instMap.set(i.id, n.id);
     for (const a of i.areas) areaMap.set(a.id, (await tx.area.create({ data: { institutionId: n.id, name: a.name, shortCode: a.shortCode } })).id);
   }
-  for (const r of roles) roleMap.set(r.id, (await tx.role.create({ data: { programId: toId, name: r.name, level: r.level, defaultMinShifts: r.defaultMinShifts, defaultMaxShifts: r.defaultMaxShifts, active: r.active } })).id);
+  for (const r of roles) roleMap.set(r.id, (await tx.role.create({ data: { programId: toId, name: r.name, level: r.level, defaultMinShifts: r.defaultMinShifts, defaultMaxShifts: r.defaultMaxShifts, contractUnit: r.contractUnit, defaultMinHours: r.defaultMinHours, defaultMaxHours: r.defaultMaxHours, active: r.active } })).id);
   for (const c of cats) catMap.set(c.id, (await tx.shiftCategory.create({ data: { programId: toId, name: c.name, sortOrder: c.sortOrder, isNight: c.isNight, balanceGroup: c.balanceGroup, color: c.color } })).id);
   let nShifts = 0;
   for (const sh of shifts) {

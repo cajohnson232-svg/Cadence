@@ -88,9 +88,11 @@ export async function saveInstitutions(pid: string, iv: string, fd: FormData) {
 export async function addAdjustment(pid: string, iv: string, fd: FormData) {
   const { s } = await scope(pid, iv);
   const delta = Number(str(fd, "delta"));
-  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 31) back(pid, iv, "error", "Enter a whole number of shifts to add (e.g. 2) or take away (e.g. -2).", "adjustments");
+  const inHours = (await db.participant.findUnique({ where: { id: pid }, include: { role: true } }))?.role.contractUnit === "HOURS";
+  const unit = inHours ? "hour" : "shift";
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > (inHours ? 400 : 31)) back(pid, iv, "error", `Enter a whole number of ${unit}s to add (e.g. ${inHours ? 12 : 2}) or take away (e.g. -${inHours ? 12 : 2}).`, "adjustments");
   await db.shiftAdjustment.create({ data: { programId: s.programId, participantId: pid, intervalId: iv, delta, reason: str(fd, "reason").slice(0, 500), createdById: s.userId } });
-  done(pid, iv, `Adjustment of ${delta > 0 ? "+" : ""}${delta} shift${Math.abs(delta) === 1 ? "" : "s"} added.`, "adjustments");
+  done(pid, iv, `Adjustment of ${delta > 0 ? "+" : ""}${delta} ${unit}${Math.abs(delta) === 1 ? "" : "s"} added.`, "adjustments");
 }
 
 export async function deleteAdjustment(pid: string, iv: string, id: string) {
@@ -101,7 +103,7 @@ export async function deleteAdjustment(pid: string, iv: string, id: string) {
 
 /** Required time off: whole days, or the same time window on each of those days. Always enforced. */
 /** Required time off (12 Dec 2026): one span, from a start date and time to an end date and time. The schedule never puts
- *  them on a shift that overlaps it, whatever the request allowance. The reason is optional. */
+ *  them on a shift that overlaps it, always. The reason is optional. */
 export async function addRequiredOff(pid: string, iv: string, fd: FormData) {
   const { s, a, interval } = await scope(pid, iv);
   const from = date(str(fd, "from")), until = date(str(fd, "until") || str(fd, "from"));

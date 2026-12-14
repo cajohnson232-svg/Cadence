@@ -51,7 +51,7 @@ function ScheduleBoard() {
 
 const STEPS = [
   ["Describe your rules", "Type a rule the way you'd say it to a co-chief. Cadence reads it back in plain terms, and nothing counts until you confirm it."],
-  ["Collect time off", "Residents request days off from their own page, within the allowance and deadline you set. Vacation and academic days are already blocked."],
+  ["Collect time off", "Residents request days off from their own page, by the deadline you set. Vacation and academic days are already blocked."],
   ["Generate", "Choose quick, standard or thorough. Cadence fills every shift, balances nights and sites, and names the reason for any shift it can't fill."],
   ["Publish, then swap", "Everyone sees their shifts and gets a calendar link for their phone. Swaps are checked against every rule before you approve them."],
 ];

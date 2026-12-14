@@ -70,6 +70,38 @@ export async function editorSlots(report: Any, rows: EditRow[], snapshot?: Any):
   return out;
 }
 
+/** The inputs a hand edit is checked with (14 Dec 2026): the interval's current setup when it still describes every
+ *  shift on the schedule (so shifts added since, such as a new 0-1 shift, can be chosen), otherwise the inputs the
+ *  schedule was made from. Kept for two minutes per schedule, so each move does not compile the setup again. */
+const inputsCache = new Map<string, { at: number; config: Any; current: boolean; slots: Any[] }>();
+export async function editInputs(sch: { id: string; intervalId: string; inputSnapshot: unknown }, rows: EditRow[]): Promise<{ config: Any; current: boolean; slots: Any[] }> {
+  const hit = inputsCache.get(sch.id);
+  if (hit && Date.now() - hit.at < 120_000) return hit;
+  let out = { config: sch.inputSnapshot as Any, current: false, slots: [] as Any[] };
+  try {
+    const { compileInterval } = await import("./compile");
+    const cur = (await compileInterval(sch.intervalId)).config;
+    const r = await checkRows(cur, rows, true);
+    // the current setup's shifts are offered either way (a shift added since publishing, say)
+    out = r.unmatched ? { ...out, slots: r.report?.slots ?? [] } : { config: cur, current: true, slots: r.report?.slots ?? [] };
+  } catch { /* the inputs it was made from */ }
+  inputsCache.set(sch.id, { at: Date.now(), ...out });
+  return out;
+}
+export const forgetEditInputs = (sid: string) => inputsCache.delete(sid);
+
+/** Every shift on every day the editor offers: the schedule's own (from its report) and the current setup's. */
+export async function editorSlotsFor(sch: { id: string; intervalId: string; report: unknown; inputSnapshot: unknown }, rows: EditRow[], check: { report?: Any } | null): Promise<EditSlot[]> {
+  const own = ((sch.report as Any)?.slots ?? []) as Any[];
+  const now = [...((check?.report?.slots) ?? []), ...(await editInputs(sch, rows)).slots] as Any[];
+  const seen = new Set<string>(), list: Any[] = [];
+  for (const x of [...now, ...own]) {
+    const k = [x.ref ?? "", x.special_ref ?? "", x.name, x.day, x.start, x.end].join("|");
+    if (!seen.has(k)) { seen.add(k); list.push(x); }
+  }
+  return editorSlots({ slots: list }, rows, list.length ? undefined : sch.inputSnapshot);
+}
+
 /** Run the engine's independent checker on a schedule given as rows. `report` also returns the full stored report. */
 export async function checkRows(config: Any, rows: EditRow[], report = false, examples?: string): Promise<CheckResult & { report?: Any; examples?: Any[]; covered?: string[] }> {
   const dir = mkdtempSync(join(tmpdir(), "cadence-check-"));

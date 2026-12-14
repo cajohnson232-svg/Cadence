@@ -13,21 +13,16 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const p = await db.program.findUniqueOrThrow({ where: { id: s.programId } });
   return (
     <>
-      <PageHeader title="Program settings" description="Defaults for the whole program. Each interval can set its own allowances and open or close requests." />
+      <PageHeader title="Program settings" description="Defaults for the whole program. Each interval can open or close requests off." />
       <Flash sp={await searchParams} />
       <Card className="max-w-2xl p-5">
         <form action={saveSettings} className="space-y-4">
           <div><Label htmlFor="name">Program name</Label><Input id="name" name="name" defaultValue={p.name} required /></div>
           <div><Label htmlFor="timezone">Default timezone</Label>
             <Select id="timezone" name="timezone" defaultValue={p.timezone}>{TIMEZONES.map((t) => <option key={t}>{t}</option>)}</Select></div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div><Label htmlFor="days">Request days allowed per participant per interval</Label><Input id="days" name="defaultRequestAllowance" type="number" min={0} defaultValue={p.defaultRequestAllowance} />
-              <p className="mt-1 text-xs text-muted">Counted per day requested</p></div>
-            <div><Label htmlFor="high">Of which high priority</Label><Input id="high" name="defaultHighPriorityAllowance" type="number" min={0} defaultValue={p.defaultHighPriorityAllowance} /></div>
-          </div>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="requestsRequireApproval" defaultChecked={p.requestsRequireApproval} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
-            <span>Requests off need approval before they count<span className="block text-xs text-muted">On: a resident&apos;s request waits as pending until an admin or chief approves it. Off: it counts as soon as it is submitted within the allowance.</span></span>
+            <span>Requests off need approval before they count<span className="block text-xs text-muted">On: a resident&apos;s request waits as pending until an admin or chief approves it. Off: it counts as soon as it is submitted.</span></span>
           </label>
           <Button>Save settings</Button>
         </form>

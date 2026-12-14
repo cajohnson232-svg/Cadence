@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { clockTime } from "@/lib/schedule-view";
 
-export type Progress = { status: string; phase: string; open: number | null; elapsed: number; budget: number };
+export type Progress = { status: string; phase: string; open: number | null; elapsed: number; budget: number; stopping?: boolean };
 
 export function RunProgress({ statusUrl, reviewUrl, initial }: { statusUrl: string; reviewUrl: string; initial: Progress }) {
   const router = useRouter();

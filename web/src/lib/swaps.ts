@@ -10,6 +10,7 @@ import { compileInterval } from "./compile";
 import { otherGroupShifts, sameOtherGroups } from "./cross-group";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
 import { peopleIn, previewRows } from "./swap-preview";
+import { recordChanges } from "./shift-history";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -168,6 +169,9 @@ export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { 
       const done = await tx.scheduledShift.updateMany({ where: { id: c.id, scheduleId, participantId: c.from }, data: { participantId: c.to } });
       if (done.count !== 1) throw new SwapRefused("someone else changed one of these shifts a moment ago.");
     }
+    // the shift history (who held each shift, and who changed it)
+    const touched = new Map((await tx.scheduledShift.findMany({ where: { id: { in: changes.map((c) => c.id) } } })).map((r) => [r.id, r]));
+    await recordChanges(tx, ctx.sch.interval.programId, scheduleId, by.userId, changes.map((c) => ({ row: touched.get(c.id)!, from: c.from, to: c.to, how: "swap" as const, note: by.note })));
     const checked = await checkRows(ctx.current ? ctx.config : ctx.snapshot, rows, true).catch(() => null);
     const old = (ctx.sch.report ?? {}) as Any;
     const report = { ...(checked?.report ?? old), swaps: [...(old.swaps ?? []), { at: new Date().toISOString(), by: by.userId, note: by.note, transfers, ...(broken.length ? { approvedBreaking: broken } : {}) }] };

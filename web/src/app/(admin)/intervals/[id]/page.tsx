@@ -6,8 +6,8 @@ import { db } from "@/lib/db";
 import { compileInterval, type Compiled } from "@/lib/compile";
 import { otherGroupShifts, type OtherGroups } from "@/lib/cross-group";
 import { offWhen } from "@/lib/time-off-words";
-import { allowance, requestDays } from "@/lib/domain";
-import { cancelSchedule, discardSchedule, generateSchedule, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
+import { contractOf, contractText } from "@/lib/contract";
+import { cancelSchedule, stopScheduleEarly, discardSchedule, generateSchedule, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
 import { BUDGETS, runProgress, settleInterval } from "@/lib/engine";
 import { fmtDuration, fmtWhen, shiftsToFill, standing } from "@/lib/schedule-view";
 import { RunProgress } from "@/components/run-progress";
@@ -176,7 +176,8 @@ function Coverage({ c, days }: { c: C; days: Date[] }) {
         </table>
       </Card>
       <p className="mt-2 text-xs text-muted">
-        {total.reduce((a, b) => a + b, 0)} shifts to fill in all. Contracts allow {(c.config.residents as Any[]).reduce((a, r) => a + r.shifts_min, 0)}–{(c.config.residents as Any[]).reduce((a, r) => a + r.shifts_max, 0)}.
+        {total.reduce((a, b) => a + b, 0)} shifts to fill in all. Contracts allow {(c.config.residents as Any[]).filter((r) => r.hours_max == null).reduce((a, r) => a + r.shifts_min, 0)}–{(c.config.residents as Any[]).filter((r) => r.hours_max == null).reduce((a, r) => a + r.shifts_max, 0)} shifts
+        {(c.config.residents as Any[]).some((r) => r.hours_max != null) && <>, plus {(c.config.residents as Any[]).filter((r) => r.hours_max != null).reduce((a, r) => a + r.hours_min, 0)}–{(c.config.residents as Any[]).filter((r) => r.hours_max != null).reduce((a, r) => a + r.hours_max, 0)} hours for roles counted in hours</>}.
         A day turns red when it needs more people than are present and not on leave.
       </p>
     </>
@@ -186,9 +187,9 @@ function Coverage({ c, days }: { c: C; days: Date[] }) {
 // ───────────────────────────── Requests & vacations, per participant ─────────────────────────────
 async function Requests({ c, id, programId }: { c: C; id: string; programId: string }) {
   const iv = c.interval;
-  const [a, off, people] = await Promise.all([
-    allowance(id),
-    db.timeOff.findMany({ where: { programId, OR: [{ intervalId: id }, { kind: "VACATION", startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }] }, orderBy: { startDate: "asc" } }),
+  const [off, people] = await Promise.all([
+    // requests off and vacation by their dates (any that touch this interval); presets and required time off by interval
+    db.timeOff.findMany({ where: { programId, OR: [{ intervalId: id }, { kind: { in: ["VACATION", "REQUEST_OFF"] }, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }] }, orderBy: { startDate: "asc" } }),
     db.participant.findMany({ where: { programId, id: { in: (c.config.residents as Any[]).map((r) => r.id) } }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
   ]);
   const back = `/intervals/${id}?tab=requests`;
@@ -196,26 +197,22 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-        <span className="text-muted">Allowance: {a.days} request day(s) per participant, of which {a.high} high priority. Counted per day requested.</span>
+        <span className="text-muted">Requests off and vacation on any day of this interval.</span>
         {pending > 0 && <Badge tone="amber">{pending} waiting for a decision</Badge>}
         <span className="ml-auto flex gap-2">
-          <Link href={`/requests/new?intervalId=${id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>New request off</Link>
+          <Link href="/requests/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New request off</Link>
           <Link href="/vacation/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New vacation</Link>
         </span>
       </div>
       <Card className="overflow-x-auto">
         <table className="rtable w-full" data-testid="requests-table">
-          <thead className="border-b border-line bg-surface"><tr>{["Participant", "Vacation", "Requests off", "Allowance used"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead className="border-b border-line bg-surface"><tr>{["Participant", "Vacation", "Requests off"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {people.map((p) => {
               const mine = off.filter((t) => t.participantId === p.id);
               const vac = mine.filter((t) => t.kind === "VACATION");
               const req = mine.filter((t) => t.kind !== "VACATION" && t.kind !== "REQUIRED_OFF");
               const must = mine.filter((t) => t.kind === "REQUIRED_OFF");
-              const counted = req.filter((t) => t.kind === "REQUEST_OFF" && t.status !== "DENIED");
-              const used = counted.reduce((x, t) => x + requestDays(t), 0);
-              const high = counted.filter((t) => t.priority === "HIGH").reduce((x, t) => x + requestDays(t), 0);
-              const over = used > a.days || high > a.high;
               return (
                 <tr key={p.id}>
                   <td className={td}><span className="font-medium">{person(p)}</span><div className="text-xs text-muted">{p.role.name}</div>
@@ -239,7 +236,6 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
                       </div>
                     )) : <span className="text-muted">—</span>}
                   </td>
-                  <td className={cn(td, "whitespace-nowrap tabular-nums", over && "font-semibold text-red-700")}>{used} of {a.days} days · {high} of {a.high} high{over ? " (over)" : ""}</td>
                 </tr>
               );
             })}
@@ -277,7 +273,7 @@ async function Adjustments({ c, id }: { c: C; id: string }) {
                   <td className={td}>{mine.length ? mine.map((x) => (
                     <div key={x.id}><Link href={`/assignments/${x.participantId}?interval=${id}#adjustments`} className="text-brand hover:underline">{x.delta > 0 ? "+" : ""}{x.delta}</Link> <span className="text-muted">{x.reason}</span></div>
                   )) : <span className="text-muted">—</span>}</td>
-                  <td className={cn(td, "font-medium tabular-nums")}>{r.shifts_min === r.shifts_max ? r.shifts_min : `${r.shifts_min}–${r.shifts_max}`}</td>
+                  <td className={cn(td, "font-medium tabular-nums")}>{contractText(contractOf(r)!)}</td>
                 </tr>
               );
             })}
@@ -362,7 +358,12 @@ async function ScheduleTab({ c, id, enforced, openPrior }: { c: C; id: string; e
         <Card className="mb-5 p-4" data-testid="run-card">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold">Generating {active.label}</h2>
-            <form action={cancelSchedule.bind(null, active.id)}><Button variant="outline" size="sm">Cancel run</Button></form>
+            <div className="flex flex-wrap gap-2">
+              {active.runStatus === "RUNNING" && !runProgress(active).stopping && (
+                <form action={stopScheduleEarly.bind(null, active.id)}><Button size="sm" data-testid="stop-early" title="Finish now with the best schedule found so far, saved as a draft">Stop early and keep the best so far</Button></form>
+              )}
+              <form action={cancelSchedule.bind(null, active.id)}><Button variant="outline" size="sm" title="Stop and save nothing">Cancel run</Button></form>
+            </div>
           </div>
           <RunProgress statusUrl={`${here}/schedules/${active.id}/status`} reviewUrl={`${here}/schedules/${active.id}`} initial={runProgress(active)} />
         </Card>
@@ -441,7 +442,7 @@ async function ScheduleTab({ c, id, enforced, openPrior }: { c: C; id: string; e
                     {done ? <Link href={`${here}/schedules/${x.id}`} className="font-medium text-brand hover:underline">{x.label ?? "Schedule"}</Link> : <span className="font-medium">{x.label ?? "Schedule"}</span>}
                     <div className="text-xs text-muted">{x.source === "SOLVER" ? "Generated by the engine" : x.source === "IMPORT" ? "Imported" : "Entered by hand"}</div>
                   </td>
-                  <td className={td}>{fmtWhen(x.createdAt, tz)}<div className="text-xs text-muted">{x.createdBy?.name ?? ""}{done && rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}` : ""}</div></td>
+                  <td className={td}>{fmtWhen(x.createdAt, tz)}<div className="text-xs text-muted">{x.createdBy?.name ?? ""}{done && rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}${rep.engine.stopped_early ? " (stopped early)" : ""}` : ""}</div></td>
                   <td className={td}><Badge tone={st.tone}>{st.text}</Badge>{x.error && <div className="mt-1 max-w-md text-xs text-red-700">{x.error}</div>}</td>
                   <td className={td}>{done ? <>{(clinical.get(x.id) ?? 0) - o} of {clinical.get(x.id) ?? 0} filled{o > 0 && <Badge tone="red" className="ml-2">{o} open</Badge>}</> : "–"}</td>
                   <td className={td}>{!done || v === undefined ? "–" : v === 0 ? <span className="text-emerald-700">No hard rule broken</span> : <Badge tone="red">{v} broken</Badge>}</td>

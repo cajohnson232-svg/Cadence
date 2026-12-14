@@ -236,14 +236,15 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     const here = new Set<number>(), sites = new Set<string>(), extra: Any[] = [], shares: Record<string, number> = {}, notes: string[] = [];
     let lo = 0, hi = 0, noNights = false;
     const role = roles[p.roleId];
+    const hoursRole = role.contractUnit === "HOURS";        // a contract in hours, not shifts (14 Dec 2026)
     for (const a of mine) {
       const days = eachDay(a.startDate, a.endDate).filter(inside);
       days.forEach((d) => here.add(idx(d)));
       const share = days.length / (dayDiff(a.startDate, a.endDate) + 1);
       if (share < 1) warn.push(`${pname(p.id)}: assignment ${ymd(a.startDate)} to ${ymd(a.endDate)} only partly overlaps the interval; its shift count is pro-rated to ${Math.round(share * 100)}%.`);
-      // shift counts come from the role (an older assignment may still carry its own)
-      const aMin = a.minShifts ?? role.defaultMinShifts, aMax = a.maxShifts ?? role.defaultMaxShifts;
-      if (aMin == null || aMax == null) warn.push(`${pname(p.id)}: the role ${role.name} has no default number of shifts, so 0 is used. Set it under Roles.`);
+      // shift counts (or hours) come from the role (an older assignment may still carry its own shift counts)
+      const aMin = hoursRole ? role.defaultMinHours : a.minShifts ?? role.defaultMinShifts, aMax = hoursRole ? role.defaultMaxHours : a.maxShifts ?? role.defaultMaxShifts;
+      if (aMin == null || aMax == null) warn.push(`${pname(p.id)}: the role ${role.name} has no default number of ${hoursRole ? "hours" : "shifts"}, so 0 is used. Set it under Roles.`);
       lo += Math.round((aMin ?? 0) * share); hi += Math.round((aMax ?? aMin ?? 0) * share);
       (a.institutions.length ? a.institutions.map((i) => i.institutionId) : instList.map((i) => i.id)).forEach((i) => sites.add(i));
       if (a.institutions.length > 1 && a.institutions.every((i) => i.sharePercent != null))
@@ -259,14 +260,15 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     const mineAdj = adj.filter((x) => x.participantId === p.id);
     const delta = mineAdj.reduce((a, x) => a + x.delta, 0);
     const caps = rulesFor(p, sites, ["max_shifts_per_interval"]).filter((r) => r.level === "HARD" && span(r).whole).map((r) => r.params.n);
-    hi = Math.max(0, Math.min(hi + delta, ...caps)); lo = Math.max(0, Math.min(lo + delta, hi));
+    hi = Math.max(0, Math.min(hi + delta, ...(hoursRole ? [] : caps))); lo = Math.max(0, Math.min(lo + delta, hi));
     const level = roles[p.roleId].level;
     // the role grid, sent explicitly for every person and every shift (inactive ones too: a special day can copy one).
     // The engine treats it as a hard rule; min_pgy is only a summary used by its capacity pre-check.
     // ... and only at the institutions this person is assigned to for the interval (by id, so short codes cannot blur it)
     const allowed = shiftsAll.filter((s) => isElig(s.id, p.roleId) && sites.has(s.institutionId)).map((s) => s.id);
     const res: Any = {
-      id: p.id, name: pname(p.id), pgy: level, shifts_min: lo, shifts_max: hi, sites: [...sites].map((i) => site(i)).sort(),
+      id: p.id, name: pname(p.id), pgy: level,
+      ...(hoursRole ? { hours_min: lo, hours_max: hi, ...(caps.length ? { shifts_max: Math.min(...caps) } : {}) } : { shifts_min: lo, shifts_max: hi }), sites: [...sites].map((i) => site(i)).sort(),
       vacation: [] as number[], mandatory_off: Array.from({ length: n }, (_, i) => i).filter((i) => !here.has(i)), requests_off: {} as Record<string, number>, unavailable: [...extra] as Any[],
     };
     if (Object.keys(shares).length) res.site_share = shares;
@@ -335,7 +337,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     if (prules.length) res.rules = prules;
     if (Object.values(goals).some((g) => g !== "soft")) res.goals = Object.fromEntries(Object.entries(goals).filter(([, g]) => g !== "soft"));
     compiled.push({ origin: "Assignment", id: mine[0].id, template: "shift_count", scope: "PARTICIPANT", appliesTo: res.name, level: "HARD", engine: "enforced",
-      text: `${lo}-${hi} shifts at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
+      text: `${lo}-${hi} ${hoursRole ? "hours" : "shifts"} at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
         + (here.size < n ? `; present ${here.size} of ${n} days` : "") + (extra.length ? `; ${extra.map((u) => u.label).join("; ")}` : ""), note: notes.join(" ") || undefined });
     if (res.site_share) compiled.push({ origin: "Assignment", id: mine[0].id, template: "site_split", scope: "PARTICIPANT", appliesTo: res.name, level: "SOFT", engine: "enforced",
       text: `Split between institutions: ${Object.entries(shares).sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0])).map(([k, v]) => `${v}% ${k}`).join(", ")} (within 1 shift)` });   // largest share first

@@ -96,6 +96,7 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
             peak = max(peak, sum(max(0, min(s.end, t + 7 * DAY) - max(s.start, t)) for s in shifts))
         people.append({
             "id": r.id, "name": r.name, "shifts": len(cur), "shifts_min": r.shifts_min, "shifts_max": r.shifts_max,
+            **({"hours_min": (r.minutes_min or 0) / 60, "hours_max": r.minutes_max / 60} if r.minutes_max is not None else {}),
             "hours": sum(s.dur for s in cur) / 60, "nights": sum(1 for s in cur if s.cat in P.night_cats),
             "weekend_shifts": sum(1 for s in cur if P.weekday(s.cal) >= 5),
             "peak_rolling_7day_hours": peak / 60,
@@ -108,7 +109,7 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
               "start": stage.get(g, (0, 0, ""))[0], "status": stage.get(g, (0, 0, "optimal"))[2]} for g in P.stages]
     return {
         "version": 1, "name": P.name, "start_date": P.start_date.isoformat(), "n_days": P.n_days,
-        "engine": {"backend": run["backend"], "strategy": run["strategy"], "seconds": round(run["seconds"], 1),
+        "engine": {"backend": run["backend"], "strategy": run["strategy"], "seconds": round(run["seconds"], 1), "stopped_early": bool(run.get("stopped_early")),
                    "decisions": run["decisions"]},
         "precheck": {"errors": list(pre_errors), "warnings": list(pre_warnings)},
         "past_notes": past_notes(P),

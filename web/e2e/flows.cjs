@@ -44,7 +44,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok((await text()).includes("265 shifts to fill"), "coverage total matches the engine input (265 shifts)");
   await shot("hub-coverage");
   await go("/intervals/iv_7?tab=requests");
-  ok((await p.locator('[data-testid="requests-table"]').innerText()).includes("3 of 4 days · 2 of 1 high (over)"), "requests tab counts allowance per day and flags over-use (Adams: 3 days used, 2 of them high priority)");
+  ok(/Adams/.test(await p.locator('[data-testid="requests-table"]').innerText()) && !(await text()).includes("Allowance"), "requests tab lists each person's requests and vacation, with no allowance");
   ok((await text()).includes("1 waiting for a decision"), "requests tab shows how many are pending");
   await shot("hub-requests");
   await go("/intervals/iv_7?tab=adjustments");
@@ -58,15 +58,15 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await submit(p.getByRole("button", { name: "Close requests" }));
   ok((await text()).includes("Requests closed"), "an admin can close requests for an interval");
 
-  // ── resident: requests off against the allowance ────────────────────────
+  // ── resident: requests off, by date ────────────────────────
   await signIn("Dr. Adams");
   ok(!(await p.getByRole("button", { name: "Submit request" }).count()), "resident cannot submit while requests are closed");
   await signIn("Pat Coordinator"); await go("/intervals/iv_7"); await submit(p.getByRole("button", { name: "Open requests" }));
   await signIn("Dr. Adams");
   await p.getByLabel("First day").fill("2027-01-14"); await p.getByLabel("Priority").selectOption("LOW"); await submit(p.getByRole("button", { name: "Submit request" }));
-  ok((await text()).includes("It counts once it has been approved") && (await text()).includes("Used 4 of 4 days"), "resident submits a request: pending, and counted (3 -> 4 of 4 days)");
-  await p.getByLabel("First day").fill("2027-01-20"); await submit(p.getByRole("button", { name: "Submit request" }));
-  ok((await text()).includes("the allowance for Block 7 is 4"), "resident is stopped at the allowance");
+  ok((await text()).includes("It counts once it has been approved"), "resident submits a request: pending until approved");
+  await p.getByLabel("First day").fill("2027-01-14"); await submit(p.getByRole("button", { name: "Submit request" }));
+  ok((await text()).includes("already have time off or a request covering"), "the same day twice is refused");
   ok(/BEGIN:VCALENDAR/.test(await (await ctx.request.get(BASE + "/api/calendar/cal_p01")).text()), "calendar feed serves iCalendar");
   ok((await ctx.request.get(BASE + "/api/calendar/nope")).status() === 404, "calendar feed rejects an unknown token");
   await shot("resident");
@@ -91,12 +91,10 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.getByLabel("Area").selectOption({ label: "LBJ · General" }); await save();
   await go("/shifts?q=Late"); ok((await text()).includes("22:30–08:00 (next day)") && (await text()).includes("9.5h"), "the overnight shift saved with its computed end and length");
 
-  await go("/requests/new?intervalId=iv_7");
+  await go("/requests/new");
   await p.getByLabel("Participant").selectOption({ label: "Garcia, Gray (PGY-2)" }); await p.getByLabel("First day").fill("2027-01-18"); await p.getByLabel("Last day").fill("2027-01-22"); await save();
-  ok((await text()).includes("This takes them to 6 of 4 request days"), "going over the allowance is flagged (counted per day)");
-  await p.getByLabel("Save even if this goes over the allowance").check(); await save();
   await go("/requests?q=Garcia"); const g = await p.locator("tbody tr", { hasText: "Jan 18" }).innerText();
-  ok(g.includes("(override)") && g.includes("special staffing day: MLK Day"), "admin override saves it, and the list shows the special staffing day it falls on");
+  ok(g.includes("special staffing day: MLK Day"), "an admin adds a request off by its dates (no interval, no allowance); the list shows the special staffing day it falls on");
   await go("/vacation"); ok((await text()).includes("Misses Wednesday conference Jan 13"), "vacation list shows the academic session it overlaps");
 
   await go("/intervals/new"); await p.getByLabel("Name").fill("Clash"); await p.getByLabel("Start date").fill("2027-01-25"); await p.getByLabel("End date").fill("2027-02-10"); await save();

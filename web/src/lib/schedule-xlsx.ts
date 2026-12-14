@@ -1,5 +1,6 @@
 // A schedule as an Excel workbook with the same four views as the review page:
 // "By person", "By shift", "Calendar" and "Goals & checks".
+import { contractOf, contractRange, contractText, contractValue, outside as isOutside } from "./contract";
 import ExcelJS from "exceljs";
 import { db } from "@/lib/db";
 import { publishChecks } from "@/lib/schedules";
@@ -114,8 +115,9 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
       row.getCell(1).value = `${p.lastName}, ${p.firstName}`;
       row.getCell(2).value = p.role.name;
       const cc = row.getCell(3);
-      cc.value = sn ? `${count} / ${sn.shifts_min === sn.shifts_max ? sn.shifts_max : `${sn.shifts_min}–${sn.shifts_max}`}` : count;
-      if (sn && (count < sn.shifts_min || count > sn.shifts_max)) { cc.font = { bold: true, color: { argb: RED } }; cc.fill = fill(OPEN); }
+      const ct = contractOf(sn), hrs = shifts.reduce((a, r) => a + (r.endsAt.getTime() - r.startsAt.getTime()) / 3600000, 0);
+      cc.value = ct ? `${contractValue(ct, count, hrs)} / ${contractRange(ct)}${ct.hours ? " h" : ""}` : count;
+      if (isOutside(ct, count, hrs)) { cc.font = { bold: true, color: { argb: RED } }; cc.fill = fill(OPEN); }
       row.getCell(4).value = nights || null;
       row.getCell(5).value = backupBy.get(pid)?.size || null;
       for (let j = 1; j <= 5; j++) { row.getCell(j).border = thin; if (j > 2) row.getCell(j).alignment = { horizontal: "center" }; }
@@ -359,9 +361,10 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
       header(["Participant", "Role", "Shifts", "Contract", "Hours", "Nights", "Weekend shifts", "Most hours in 7 days", "Request days not granted"]);
       for (const pid of ids.filter((p) => stats.has(p))) {
         const p = byId.get(pid)!, x = stats.get(pid);
-        const r = line([full(pid), p.role.name, x.shifts, `${x.shifts_min}–${x.shifts_max}`, g(x.hours), x.nights, x.weekend_shifts, g(x.peak_rolling_7day_hours),
+        const ct = contractOf(x)!;
+        const r = line([full(pid), p.role.name, x.shifts, contractText(ct), g(x.hours), x.nights, x.weekend_shifts, g(x.peak_rolling_7day_hours),
           x.requests_off_missed.length ? (x.requests_off_missed as number[]).map((d) => fmtShort(addDays(iv.startDate, d))).join(", ") : "–"]);
-        if (x.shifts < x.shifts_min || x.shifts > x.shifts_max) r.getCell(3).font = { bold: true, color: { argb: RED } };
+        if (isOutside(ct, x.shifts, x.hours)) r.getCell(ct.hours ? 5 : 3).font = { bold: true, color: { argb: RED } };
       }
     }
 

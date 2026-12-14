@@ -77,7 +77,7 @@ def solve_highs(m: Model, time_limit, warm=None, log=False):
     return "unknown", None, None
 
 
-def solve_cpsat(m: Model, time_limit, warm=None, log=False, workers=8):
+def solve_cpsat(m: Model, time_limit, warm=None, log=False, workers=8, stop=None):
     """OR-Tools CP-SAT. Everything in the model is integer-valued, so it maps over
     directly. NOT exercised in the sandbox this was written in (OR-Tools could
     not be installed there)."""
@@ -101,11 +101,30 @@ def solve_cpsat(m: Model, time_limit, warm=None, log=False, workers=8):
     s.parameters.max_time_in_seconds = float(time_limit)
     s.parameters.num_search_workers = workers
     s.parameters.log_search_progress = bool(log)
-    st = s.Solve(cp)
+    watcher, done = None, [False]
+    if stop is not None:                    # "stop early": end the search now and keep the best solution found
+        import threading, time as _t
+
+        def watch():
+            while not done[0]:
+                if stop():
+                    s.StopSearch()
+                    return
+                _t.sleep(0.25)
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+    try:
+        st = s.Solve(cp)
+    finally:
+        done[0] = True
     if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return ("optimal" if st == cp_model.OPTIMAL else "feasible"), np.array([s.Value(x) for x in v], dtype=float), s.BestObjectiveBound()
     return ("infeasible" if st == cp_model.INFEASIBLE else "unknown"), None, None
 
 
-def solve(m: Model, time_limit, warm=None, backend="highs", log=False):
-    return (solve_cpsat if backend == "cpsat" else solve_highs)(m, time_limit, warm, log)
+def solve(m: Model, time_limit, warm=None, backend="highs", log=False, stop=None):
+    if backend == "cpsat":
+        return solve_cpsat(m, time_limit, warm, log, stop=stop)
+    if stop is not None:                    # HiGHS cannot be interrupted here: solve in short pieces instead
+        time_limit = min(float(time_limit), 15.0)
+    return solve_highs(m, time_limit, warm, log)

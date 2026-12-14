@@ -1,4 +1,5 @@
 // Rules about publishing a schedule, shared by the review page (to explain) and the publish action (to enforce).
+import { recordPublished } from "./shift-history";
 import { db } from "./db";
 import { compileInterval } from "./compile";
 import { COMPILER_VERSION, fingerprint } from "./engine";
@@ -92,7 +93,7 @@ export async function publishChecks(sid: string, programId: string) {
 export type PublishResult = { ok: true; intervalName: string; open: number; stale: boolean; broken: number } | { ok: false; error: string };
 
 /** Publish a schedule: it replaces whatever is published for the interval, and the interval becomes published. */
-export async function publish(sid: string, programId: string, confirmed: boolean, anyway = false): Promise<PublishResult> {
+export async function publish(sid: string, programId: string, confirmed: boolean, anyway = false, byUserId: string | null = null): Promise<PublishResult> {
   const c = await publishChecks(sid, programId);
   if (!c) return { ok: false, error: "That schedule does not exist." };
   if (c.blocked) return { ok: false, error: c.blocked };
@@ -105,6 +106,7 @@ export async function publish(sid: string, programId: string, confirmed: boolean
     db.schedule.update({ where: { id: sid }, data: { status: "PUBLISHED", publishedAt: now } }),
     db.interval.update({ where: { id: intervalId }, data: { status: "PUBLISHED", publishedAt: now, lockedAt: c.sch.interval.lockedAt ?? now } }),
   ]);
+  await recordPublished(sid, programId, byUserId);         // the start of each shift's history
   return { ok: true, intervalName: c.sch.interval.name, open: c.open, stale: c.stale, broken: n };
 }
 

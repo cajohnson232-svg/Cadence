@@ -431,6 +431,40 @@ administrator. A swap requested before 12 Dec has no other people to wait for an
 `src/components/swap-finder.tsx`, `swap-planner.tsx`, `swap-grid.tsx`, `swap-request-card.tsx`, `src/app/(admin)/swaps/`,
 `src/app/me/swaps/`; migrations `0008_swaps`, `0014_graduation_year_swap_parties`.)
 
+**Editing a published schedule, shift history, stopping early, hours, rule settings, requests by date (14 Dec 2026).**
+* **Editing the published schedule in place.** The Calendar shows **Edit** and **History** for each published schedule
+  in view that the viewer may change: a group administrator their group's, a system administrator any group of their
+  system (the button switches to that group). The schedule page has **Edit the published schedule** too (and **Edit as
+  a new draft**, as before). The same editor (drag and drop, double-click) saves straight to the published schedule:
+  each shift is updated in place under the same lock as swaps, refused if someone changed it meanwhile, and a change
+  that breaks a hard rule it did not break before asks first (**Save anyway**). Everyone whose shifts change is told.
+* **The editor's shift list** (double-click) now comes from the interval's current setup as well as the schedule's own
+  inputs, so a shift added after the schedule was made (a 0-1 shift such as Peds Swing) can be chosen. The rule check
+  uses the current setup when it still describes every shift on the schedule, and the old inputs otherwise.
+* **Shift history** (ShiftChange): who held each shift of a published schedule, every change, how (published, edited,
+  swap, place added or removed), who made it and when. Recorded on publishing, swaps and in-place edits; schedules
+  already published start with who held each shift then. Page: Shift history (from the schedule or the Calendar),
+  filterable by day and person.
+* **Stop early.** A running generation has **Stop early and keep the best so far** beside **Cancel run**: the engine
+  winds up within seconds (CP-SAT stops its search; HiGHS solves in pieces of at most 15 s while a stop can come) and
+  saves its best schedule as a draft, marked "stopped early".
+* **Roles counted in hours.** A role is counted per interval in shifts (as before) or in hours (minimum and maximum
+  hours). The engine then holds each person's hours (shift lengths counted) at or under the maximum as a hard rule and
+  counts any shortfall below the minimum, in hours, as the contract-shortfall goal; every other rule still applies.
+  Adjustments are in hours for those people. The assignment, interval, schedule and export pages show hours.
+* **Rule settings on the rule's page**: Applies to (and which institutions, roles or people), Level (with priority and
+  weight for a soft rule), Active dates, and an **Enforced** switch (on publishes a draft; off switches it off),
+  without changing what the rule says.
+* **Requests off by date.** No Interval or Type on the request form: a request is stored by its dates and any interval
+  that covers them takes it into account. Participants pick dates only (each must fall in an interval of theirs that
+  is taking requests). First and last day off are no longer request types. **Request allowances are gone** (program
+  settings, interval fields, counts and overrides).
+(`../cadence/mip.py`, `solver.py`, `problem.py` minutes_min/max; `../run.py --stop-file`; `src/lib/shift-history.ts`,
+`src/lib/contract.ts`, `src/components/rule-quick.tsx`, `src/app/schedule-edit-actions.ts` saveLiveEdit,
+`src/app/(admin)/intervals/[id]/schedules/[sid]/history/`; migrations `0017_requests_by_date_roles_in_hours`,
+`0018_shift_history`; tests `tests/test_hours_contract.py`, `tests/test_stop_early.py`, `tests/hours-check.ts`,
+`e2e/live-edit.cjs`.)
+
 **Three more kinds of rule (13 Dec 2026).**
 * **Count rules "only with vacation"**: a count rule (such as "at most 1 Wednesday night per interval") can apply only to
   people with approved vacation during the interval. Other time off (required time off, requests off) does not count.
@@ -606,7 +640,7 @@ with the device:
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` and `0016_uth_vacation_wednesday_weekend_dugout` (UT Houston's rules of 13 Dec, added once) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` and `0016_uth_vacation_wednesday_weekend_dugout` (UT Houston's rules of 13 Dec, added once), `0017_requests_by_date_roles_in_hours` and `0018_shift_history` and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
 
 ## Tests
 
@@ -645,6 +679,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once; one declines; backup days; cover declined; approve anyway (about 5 minutes)
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
+    npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
+    npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
     npm run db:reset && npx tsx tests/rules-dec13-check.ts  # 11 checks: vacation-only Wednesday nights, whole weekend off, filling a surplus shift: read, compiled, scheduled
     npm run db:reset && npx tsx tests/equity-check.ts  # 20 checks: mean/median/mode, counts and class figures by hand, the two new rules read and compiled
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)

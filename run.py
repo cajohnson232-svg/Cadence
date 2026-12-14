@@ -22,6 +22,7 @@ ap.add_argument("--backend", default="auto", choices=["auto", "highs", "cpsat"])
 ap.add_argument("--strategy", default="auto", choices=["auto", "full", "lns"])
 ap.add_argument("--result", help="write the full result as JSON to this file")
 ap.add_argument("--progress", help="keep this JSON file updated with the current phase")
+ap.add_argument("--stop-file", help="when this file appears, stop early: finish with the best schedule found so far")
 ap.add_argument("--initial", help="start from this schedule instead of building one (\"optimize\"): JSON list of "
                                   "{resident, day, name, start, end}, times in minutes from the start of the block")
 a = ap.parse_args()
@@ -73,7 +74,8 @@ if a.initial:
         warnings.append(("The requested changes could not be made by editing the old schedule alone" if pinned else
                          "The schedule to start from broke a hard rule") + ", so a new schedule was built" + (" around them." if pinned else "."))
         initial = None
-S = solver.Scheduler(P, backend=a.backend, progress=progress)
+stop = (lambda: os.path.exists(a.stop_file)) if a.stop_file else None
+S = solver.Scheduler(P, backend=a.backend, progress=progress, stop=stop)
 res = S.run(strategy=a.strategy, seconds=a.seconds, polish_seconds=a.polish_seconds, initial=initial)
 A = res["assignment"]
 progress("rule check")
@@ -85,7 +87,7 @@ for line in solver.explain_open(P, A): print("  OPEN:", line)
 B = None
 if backup.lines(P):
     progress("backup")
-    B = backup.assign(P, A, seconds=min(60.0, max(10.0, a.seconds / 4)))
+    B = backup.assign(P, A, seconds=5.0 if res.get("stopped_early") else min(60.0, max(10.0, a.seconds / 4)))
     VB = backup.check(P, A, B)
     V += VB
     print(f"Backup: {sum(len(d['assigned']) for d in B['days'])} of {sum(d['need'] for d in B['days'])} filled, "

@@ -1,5 +1,6 @@
 // Review one schedule: who works what, what is still open, whether every hard rule holds,
 // how the goals came out, and the publish / unpublish / discard decisions.
+import { contractOf, contractRange, contractText, contractValue, outside as isOutside } from "@/lib/contract";
 import Link from "next/link";
 import { uploadSchedule } from "@/app/schedule-edit-actions";
 import { notFound, redirect } from "next/navigation";
@@ -61,13 +62,15 @@ export default async function ScheduleReview({ params, searchParams }: { params:
         </h1>
         <p className="mt-1 text-sm text-muted">
           {fmtRange(iv.startDate, iv.endDate)} · {sch.source === "SOLVER" ? "generated" : sch.source === "IMPORT" ? "imported" : rep?.uploaded_file ? "uploaded from a file" : rep?.edited_from ? "edited by hand" : "entered"} {fmtWhen(sch.createdAt, tz)}
-          {creator ? ` by ${creator.name}` : ""}{rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}` : ""}
+          {creator ? ` by ${creator.name}` : ""}{rep?.engine?.seconds ? ` · took ${fmtDuration(rep.engine.seconds)}${rep.engine.stopped_early ? " (stopped early: the best found by then)" : ""}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {sch.runStatus === "DONE" && <a href={`${here}/xlsx`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="download-xlsx" title="Excel workbook: By person, By shift, Calendar, and Goals & checks">Download Excel</a>}
         {sch.runStatus === "DONE" && <a href={`${here}/csv`} className={buttonVariants({ variant: "outline", size: "sm" })} title="One line per person per shift">Download CSV</a>}
-        {sch.runStatus === "DONE" && <Link href={`${here}/edit`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="edit-by-hand">Edit by hand</Link>}
+        {sch.runStatus === "DONE" && sch.status === "PUBLISHED" && <Link href={`${here}/edit?live=1`} className={buttonVariants({ size: "sm" })} data-testid="edit-published">Edit the published schedule</Link>}
+        {sch.runStatus === "DONE" && <Link href={`${here}/edit`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="edit-by-hand">{sch.status === "PUBLISHED" ? "Edit as a new draft" : "Edit by hand"}</Link>}
+        {sch.status === "PUBLISHED" && <Link href={`${here}/history`} className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="shift-history">Shift history</Link>}
         <Link href={`${hub}?tab=schedule#generate`} className={buttonVariants({ variant: "outline", size: "sm" })}>Generate again</Link>
         {sch.status === "PUBLISHED"
           ? <form action={unpublishSchedule.bind(null, id, here)}><Button variant="outline" size="sm">Unpublish</Button></form>
@@ -311,14 +314,16 @@ export default async function ScheduleReview({ params, searchParams }: { params:
                     const p = byId.get(pid)!, sn = snapPeople.get(pid), stt = stats.get(pid);
                     const count = [...(mine.get(pid)?.values() ?? [])].reduce((a, x) => a + x.length, 0);
                     const nights = [...(mine.get(pid)?.values() ?? [])].flat().filter((r) => catById.get(r.categoryId)?.isNight).length;
-                    const outside = sn && (count < sn.shifts_min || count > sn.shifts_max);
+                    const ct = contractOf(sn);
+                    const hrs = [...(mine.get(pid)?.values() ?? [])].flat().reduce((a, r) => a + (r.endsAt.getTime() - r.startsAt.getTime()) / 3600000, 0);
+                    const outside = isOutside(ct, count, hrs);
                     const header = p.role.name !== role ? [<tr key={"role" + p.role.id}><td colSpan={n + 3 + (backupRows.length ? 1 : 0)} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role.name}</td></tr>] : [];
                     role = p.role.name;
                     return [...header,
                       <tr key={pid} data-person={pid}>
                         <th scope="row" className="sticky left-0 z-10 whitespace-nowrap border-b border-line bg-white px-3 py-1 text-left font-normal">{p.lastName}, {p.firstName}</th>
-                        <td className={cn("whitespace-nowrap border-b border-l border-line px-2 py-1 text-center tabular-nums", outside && "bg-red-50 font-semibold text-red-700")} title={sn ? `Contract: ${sn.shifts_min}–${sn.shifts_max} shifts` : undefined}>
-                          {count}{sn ? <span className="text-[11px] text-muted"> /{sn.shifts_min === sn.shifts_max ? sn.shifts_max : `${sn.shifts_min}–${sn.shifts_max}`}</span> : null}
+                        <td className={cn("whitespace-nowrap border-b border-l border-line px-2 py-1 text-center tabular-nums", outside && "bg-red-50 font-semibold text-red-700")} title={ct ? `Contract: ${contractText(ct)}` : undefined}>
+                          {ct ? contractValue(ct, count, hrs) : count}{ct ? <span className="text-[11px] text-muted"> /{contractRange(ct)}{ct.hours ? " h" : ""}</span> : null}
                         </td>
                         <td className="border-b border-l border-line px-2 py-1 text-center tabular-nums">{nights || "·"}</td>
                         {backupRows.length > 0 && <td className="border-b border-l border-line px-2 py-1 text-center tabular-nums">{backupBy.get(pid)?.size || "·"}</td>}
@@ -514,8 +519,8 @@ export default async function ScheduleReview({ params, searchParams }: { params:
                       return (
                         <tr key={pid}>
                           <td className={td}>{p.lastName}, {p.firstName}</td><td className={td}>{p.role.name}</td>
-                          <td className={cn(td, "tabular-nums", (x.shifts < x.shifts_min || x.shifts > x.shifts_max) && "font-semibold text-red-700")}>{x.shifts}</td>
-                          <td className={cn(td, "tabular-nums text-muted")}>{x.shifts_min}–{x.shifts_max}</td>
+                          <td className={cn(td, "tabular-nums", isOutside(contractOf(x), x.shifts, x.hours) && "font-semibold text-red-700")}>{x.shifts}</td>
+                          <td className={cn(td, "tabular-nums text-muted")}>{contractText(contractOf(x)!)}</td>
                           <td className={cn(td, "tabular-nums")}>{g(x.hours)}</td><td className={cn(td, "tabular-nums")}>{x.nights}</td><td className={cn(td, "tabular-nums")}>{x.weekend_shifts}</td>
                           <td className={cn(td, "tabular-nums")}>{g(x.peak_rolling_7day_hours)}</td>
                           <td className={cn(td, x.requests_off_missed.length ? "text-red-700" : "text-muted")}>{x.requests_off_missed.length ? (x.requests_off_missed as number[]).map((d) => fmtShort(addDays(iv.startDate, d))).join(", ") : "–"}</td>

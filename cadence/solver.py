@@ -205,7 +205,7 @@ def _pair_fits(P: Problem, rid, s, load):
 # 2b. Plain-code polish: single swaps and hand-offs, accepted only if the goals
 #     improve in strict priority order and every hard rule still holds.
 # ---------------------------------------------------------------------------
-def polish(P: Problem, assignment, seconds=60.0, seed=0):
+def polish(P: Problem, assignment, seconds=60.0, seed=0, stop=lambda: False):
     t0, rng = time.time(), random.Random(seed)
     share = P.balance_share()
     ids = [r.id for r in P.residents]
@@ -260,7 +260,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
         or trade one shift for another on a different day."""
         found = stale = 0
         n = P.n_days
-        while stale < limit and time.time() - t0 < seconds:
+        while stale < limit and time.time() - t0 < seconds and not stop():
             stale += 1
             a, b = rng.sample(ids, 2)
             if rng.random() < 0.5:
@@ -313,7 +313,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
     V = {rid: vec(rid, cur[rid]) for rid in ids}
     spare = [s for s in P.slot_list if s.cap > s.need]
     moves, improved = 0, True
-    while improved and time.time() - t0 < seconds:
+    while improved and time.time() - t0 < seconds and not stop():
         improved = False
         got = compound(1500 * len(ids)) if moves else 0
         moves += got
@@ -411,10 +411,12 @@ def trim_extras(P: Problem, assignment):
 # 3. Staged optimisation
 # ---------------------------------------------------------------------------
 class Scheduler:
-    def __init__(self, P: Problem, backend="auto", log=print, seed=0, progress=None):
+    def __init__(self, P: Problem, backend="auto", log=print, seed=0, progress=None, stop=None):
         self.P, self.log, self.rng = P, log, random.Random(seed)
         self.progress = progress or (lambda phase, **info: None)     # called at the START of each phase
         self.backend = ("cpsat" if mip.have_cpsat() else "highs") if backend == "auto" else backend
+        self.stop = stop                     # "stop early": a callable; once true, every step winds up with what it has
+        self.stopped = lambda: bool(self.stop and self.stop())
         share = P.balance_share()
         self.blocks = {r.id: Block(P, r, share) for r in P.residents}
         self.x, self.v = {}, {}
@@ -628,7 +630,7 @@ class Scheduler:
                       np.concatenate(rlo + [np.array(elo, dtype=float)]),
                       np.concatenate(rhi + [np.array(ehi, dtype=float)]), cost)
         w = np.concatenate(warm)
-        status, vals, _ = mip.solve(m, seconds, warm=w, backend=self.backend)
+        status, vals, _ = mip.solve(m, seconds, warm=w, backend=self.backend, stop=self.stop)
         self.stats["solves"] += 1
         if vals is None:
             self.stats["no solution: " + status] += 1
@@ -816,7 +818,7 @@ class Scheduler:
         if polish_seconds:
             tp = time.time()
             self.progress("swaps", open=int(self.total(self.P.stages[0])))
-            g, moves = polish(P, g, polish_seconds, seed=self.rng.randrange(10 ** 6))
+            g, moves = polish(P, g, polish_seconds, seed=self.rng.randrange(10 ** 6), stop=self.stopped)
             self.load(g)
             self.log(f"Swap polish: {moves} improving moves, {int(self.total(self.P.stages[0]))} shifts open ({time.time() - tp:.0f}s)")
         g, dropped = trim_extras(P, self.assignment())
@@ -838,20 +840,24 @@ class Scheduler:
                     status[stage] = "optimal"
                     continue
                 status.setdefault(stage, "best found")
-                left = deadline - time.time()
+                left = 0.0 if self.stopped() else deadline - time.time()
                 if left < 1.0 or status[stage] == "optimal":
                     continue
                 self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total(self.P.stages[0])))
                 todo = [l for l in range(j, len(self.P.stages)) if self.total(self.P.stages[l]) > 1e-9]
                 budget = left * weight.get(j, 1.0) / sum(weight.get(l, 1.0) for l in todo)
                 if strategy == "full":
-                    _, st = self.region(ids, None, j, max(budget, 1.0), blend=False)
-                    if st == "optimal":
-                        status[stage] = "optimal"
+                    t_end = ts + max(budget, 1.0)
+                    while True:                  # one solve; in pieces only when a stop must be heard (HiGHS)
+                        _, st = self.region(ids, None, j, max(t_end - time.time(), 1.0), blend=False)
+                        if st == "optimal":
+                            status[stage] = "optimal"
+                        if st == "optimal" or self.stopped() or not (self.stop and self.backend != "cpsat") or time.time() > t_end - 1.0:
+                            break
                 else:
                     it = fails = 0
                     slow = stage in ("open shifts", "night runs too close", "extra / over-long night runs")
-                    while time.time() - ts < budget and self.total(stage) > 1e-9:
+                    while time.time() - ts < budget and self.total(stage) > 1e-9 and not self.stopped():
                         K, days = self.pick(j, it)
                         if K is None:
                             break
@@ -867,11 +873,11 @@ class Scheduler:
                 progressed |= v1 < v0 - 1e-9
                 self.log(f"  pass {sweep}  {stage:<30} {v0 / self.scale[stage]:>7.1f} -> {v1 / self.scale[stage]:>7.1f}"
                          f"  {time.time() - ts:4.0f}s")
-            if strategy == "full" or not progressed or deadline - time.time() < 1.0:
+            if strategy == "full" or not progressed or deadline - time.time() < 1.0 or self.stopped():
                 break
         report = [(st, first.get(st, 0.0) / self.scale[st], self.total(st) / self.scale[st], status.get(st, "optimal"))
                   for st in self.P.stages]
-        return {"assignment": self.assignment(), "stages": report, "seconds": time.time() - t0,
+        return {"assignment": self.assignment(), "stages": report, "seconds": time.time() - t0, "stopped_early": self.stopped(),
                 "strategy": strategy, "backend": self.backend, "stats": dict(self.stats), "decisions": nx}
 
 

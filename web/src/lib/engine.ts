@@ -175,7 +175,7 @@ export async function startRun(intervalId: string, userId: string | null, budget
     }
     const log = openSync(join(dir, "engine.log"), "a");
     const child = spawn(/*turbopackIgnore: true*/ python(), ["-u", "run.py", join(dir, "config.json"), "--out", dir, "--result", join(dir, "result.json"),
-      "--progress", join(dir, "progress.json"), "--seconds", String(b.seconds), "--polish-seconds", String(b.polish),
+      "--progress", join(dir, "progress.json"), "--stop-file", join(dir, "stop"), "--seconds", String(b.seconds), "--polish-seconds", String(b.polish),
       "--backend", process.env.ENGINE_BACKEND || "auto", ...extra], { cwd: dirE, detached: true, stdio: ["ignore", log, log] });
     await new Promise<void>((ok, bad) => { child.once("spawn", () => ok()); child.once("error", bad); });
     closeSync(log);
@@ -313,6 +313,13 @@ async function importResult(sch: Any, result: Any): Promise<string> {
   return (await db.schedule.findUnique({ where: { id: sch.id }, select: { runStatus: true } }))?.runStatus ?? "DONE";
 }
 
+/** Stop early: the engine winds up with the best schedule it has found so far and saves it as usual (a draft). */
+export async function stopRunEarly(id: string): Promise<boolean> {
+  const sch = await db.schedule.findUnique({ where: { id } });
+  if (!sch || sch.runStatus !== "RUNNING" || !sch.workDir || (sch.workerHost && sch.workerHost !== hostname())) return false;
+  try { writeFileSync(join(sch.workDir, "stop"), new Date().toISOString()); return true; } catch { return false; }
+}
+
 export async function cancelRun(id: string): Promise<boolean> {
   const sch = await db.schedule.findUnique({ where: { id } });
   if (!sch || (sch.runStatus !== "RUNNING" && sch.runStatus !== "QUEUED")) return false;
@@ -338,9 +345,11 @@ const PHASE: Record<string, string> = {
 export function runProgress(sch: { runStatus: string; workDir: string | null; startedAt: Date | null; createdAt: Date; timeBudget: number | null }) {
   let p: Any = null;
   if (sch.workDir) try { p = JSON.parse(readFileSync(join(sch.workDir, "progress.json"), "utf8")); } catch { /* not written yet */ }
-  const phase = p?.phase === "goal" ? `Working on ${GOAL[p.goal] ?? p.goal}` : PHASE[p?.phase] ?? "Starting the engine";
+  const stopping = !!sch.workDir && existsSync(join(sch.workDir, "stop"));
+  const phase = stopping ? "Stopping early: finishing with the best schedule found so far"
+    : p?.phase === "goal" ? `Working on ${GOAL[p.goal] ?? p.goal}` : PHASE[p?.phase] ?? "Starting the engine";
   return {
-    status: sch.runStatus, phase, open: typeof p?.open === "number" ? (p.open as number) : null,
+    status: sch.runStatus, phase, stopping, open: typeof p?.open === "number" ? (p.open as number) : null,
     elapsed: Math.max(0, Math.round((Date.now() - (sch.startedAt ?? sch.createdAt).getTime()) / 1000)), budget: sch.timeBudget ?? 0,
   };
 }

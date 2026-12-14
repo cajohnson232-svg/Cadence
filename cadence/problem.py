@@ -73,6 +73,10 @@ class Resident:
     shifts_min: int
     shifts_max: int
     chief_days: bool = False
+    # a contract in hours instead of shifts (14 Dec 2026): minutes worked in the block between these two (None: shifts).
+    # shifts_min/shifts_max then only bound the count loosely (from the longest and shortest shifts), for the heuristics
+    minutes_min: int | None = None
+    minutes_max: int | None = None
     vacation: set = field(default_factory=set)
     mandatory_off: set = field(default_factory=set)
     requests_off: dict = field(default_factory=dict)   # day -> weight (soft)
@@ -144,7 +148,9 @@ class Problem:
 
         self.residents = [Resident(
             id=r["id"], name=r.get("name", r["id"]), pgy=int(r["pgy"]),
-            shifts_min=int(r["shifts_min"]), shifts_max=int(r["shifts_max"]),
+            shifts_min=int(r.get("shifts_min", 0)), shifts_max=int(r.get("shifts_max", 10 ** 6 if r.get("hours_max") is not None else 0)),
+            minutes_min=None if r.get("hours_max") is None else int(round(60 * float(r.get("hours_min") or 0))),
+            minutes_max=None if r.get("hours_max") is None else int(round(60 * float(r["hours_max"]))),
             chief_days=bool(r.get("chief_days", False)),
             vacation=set(r.get("vacation", [])), mandatory_off=set(r.get("mandatory_off", [])),
             requests_off={int(k): int(v) for k, v in r.get("requests_off", {}).items()},
@@ -224,6 +230,13 @@ class Problem:
                 if ws and cap > need:
                     self.slots[(d, k)].want, self.slots[(d, k)].want_stage = cap, ws
         self.slot_list = sorted(self.slots.values(), key=lambda s: (s.day, s.start, s.key))
+        # hours contracts: loose shift counts for the heuristics (the exact limit is in minutes)
+        if self.slot_list:
+            lo_len, hi_len = min(s.dur for s in self.slot_list), max(s.dur for s in self.slot_list)
+            for r in self.residents:
+                if r.minutes_max is not None:
+                    r.shifts_max = min(r.shifts_max, r.minutes_max // lo_len)      # a hard shift cap, if any, still holds
+                    r.shifts_min = -(-(r.minutes_min or 0) // hi_len)
 
         # ---- academic (protected educational) time ------------------------------
         # Admin setting, per session (or one program-wide default): if a shift overlaps the

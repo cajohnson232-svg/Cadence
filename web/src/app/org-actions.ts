@@ -33,6 +33,18 @@ export async function switchGroup(programId: string) {
   redirect(mine?.access === "RESIDENT" ? "/me" : "/intervals");
 }
 
+/** Open a published schedule in the editor, in place, from the Calendar (14 Dec 2026). A group administrator can for
+ *  their own group; a system administrator for any group of their system. `then` is "edit" or "history". */
+export async function openPublished(scheduleId: string, then: "edit" | "history" = "edit") {
+  const acc = await requireAccount();
+  const sch = await db.schedule.findFirst({ where: { id: scheduleId, status: "PUBLISHED" }, include: { interval: true } });
+  if (!sch) await back("error", "That schedule is not published any more.");
+  const g = (await groupsFor(acc)).find((x) => x.programId === sch!.interval.programId);
+  if (!g || g.access !== "ADMIN") await back("error", "Only an administrator of that group, or of its system, can change its schedule.");
+  await chooseGroup(sch!.interval.programId);
+  redirect(`/intervals/${sch!.intervalId}/schedules/${sch!.id}/${then === "history" ? "history" : "edit?live=1"}`);
+}
+
 /** Cadence support: turn Edit on (for two hours) or off in the group they are viewing. */
 export async function setSupportEdit(on: boolean) {
   const s = await getSession();

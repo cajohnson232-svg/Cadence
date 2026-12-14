@@ -104,7 +104,7 @@ INSERT INTO "Membership" ("id", "programId", "userId", "access") VALUES ('m1', '
 INSERT INTO "Membership" ("id", "programId", "userId", "access", "participantId") VALUES ('m2', 'prog_demo', 'u_chief', 'RESIDENT', 'p13');
 INSERT INTO "Membership" ("id", "programId", "userId", "access", "participantId") VALUES ('m3', 'prog_demo', 'u_res', 'RESIDENT', 'p01');
 INSERT INTO "Interval" ("id", "programId", "name", "startDate", "endDate", "status") VALUES ('iv_6', 'prog_demo', 'Block 6', '2026-12-07', '2027-01-03', 'PUBLISHED');
-INSERT INTO "Interval" ("id", "programId", "name", "startDate", "endDate", "status", "requestDeadline", "requestAllowance", "highPriorityAllowance") VALUES ('iv_7', 'prog_demo', 'Block 7', '2027-01-04', '2027-01-31', 'DRAFT', '2026-12-15 23:59:00', 4, 1);
+INSERT INTO "Interval" ("id", "programId", "name", "startDate", "endDate", "status", "requestDeadline") VALUES ('iv_7', 'prog_demo', 'Block 7', '2027-01-04', '2027-01-31', 'DRAFT', '2026-12-15 23:59:00');
 INSERT INTO "Assignment" ("id", "programId", "participantId", "intervalId", "startDate", "endDate") VALUES ('as_p01', 'prog_demo', 'p01', 'iv_7', '2027-01-04', '2027-01-31');
 INSERT INTO "AssignmentInstitution" ("assignmentId", "institutionId", "sharePercent") VALUES ('as_p01', 'inst_mhh', 60);
 INSERT INTO "AssignmentInstitution" ("assignmentId", "institutionId", "sharePercent") VALUES ('as_p01', 'inst_lbj', 40);

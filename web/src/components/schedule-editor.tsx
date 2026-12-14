@@ -20,7 +20,7 @@ import { explainIssue } from "@/lib/rule-explain";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/util";
 
-type Person = { id: string; name: string; short: string; role: string; min: number | null; max: number | null; vacation: number[]; off: number[]; req: number[] };
+type Person = { id: string; name: string; short: string; role: string; min: number | null; max: number | null; hours?: boolean; vacation: number[]; off: number[]; req: number[] };
 type Day = { label: string; date: string; weekend: boolean; academic: string | null };
 type Issue = { who: string; text: string; rule: string; asks: string };
 type Warning = { move: string; issues: Issue[]; ai?: { text: string; by: string } | null; loadingAi: boolean; before: EditRow[]; beforeCheck: CheckResult };
@@ -30,13 +30,16 @@ const hm = (m: number) => `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60
 const issuesOf = (c: CheckResult) => [...c.violations, ...c.backup, ...c.over.map((o) => ({ resident: null, text: o.text }))];
 const keyOf = (i: { resident: string | null; text: string }) => `${i.resident ?? ""}|${i.text}`;
 
-export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, slots = [], colors, codes, sites, check, explain, save }: {
+export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, slots = [], colors, codes, sites, check, explain, save, live = false, historyHref }: {
   sid: string; label: string; reviewHref: string; days: Day[]; people: Person[]; initialRows: EditRow[]; initialCheck: CheckResult; slots?: EditSlot[];
   colors: Record<string, { color: string; night: boolean }>; codes: Record<string, string>; sites: Record<string, string>;
   check: (sid: string, rows: EditRow[]) => Promise<CheckResult | { error: string }>;
   explain: (sid: string, move: string, issues: Issue[]) => Promise<{ text: string; by: string } | null>;
-  save: (sid: string, rows: EditRow[], changes: string[]) => Promise<{ id: string; url: string } | { error: string }>;
+  save: (sid: string, rows: EditRow[], changes: string[], anyway?: boolean) => Promise<{ id?: string; url: string } | { error: string } | { confirm: string[] }>;
+  /** editing the published schedule itself (14 Dec 2026): saving changes it for everyone, at once */
+  live?: boolean; historyHref?: string;
 }) {
+  const [confirm, setConfirm] = useState<string[] | null>(null);
   const router = useRouter();
   const [rows, setRows] = useState<EditRow[]>(initialRows);
   const [result, setResult] = useState<CheckResult>(initialCheck);
@@ -267,11 +270,13 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   });
-  const onSave = async () => {
+  const onSave = async (anyway = false) => {
     setSaving(true);
-    const r = await save(sid, rows, changes);
+    const r = await save(sid, rows, changes, anyway);
     setSaving(false);
     if ("error" in r) return setNotice({ tone: "red", text: r.error });
+    if ("confirm" in r) return setConfirm(r.confirm);
+    setConfirm(null);
     router.push(r.url);
   };
 
@@ -325,14 +330,25 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
           <Button type="button" size="sm" variant="outline" onClick={undo} disabled={!history.length}>Undo</Button>
           <Button type="button" size="sm" variant="ghost" onClick={reset} disabled={!history.length}>Start over</Button>
           <Link href={reviewHref} className={buttonVariants({ variant: "ghost", size: "sm" })}>Leave without saving</Link>
-          <Button type="button" size="sm" onClick={onSave} disabled={saving || checking || !changes.length} data-testid="save-edit">{saving ? "Saving…" : "Save as a new draft"}</Button>
+          {live && historyHref && <Link href={historyHref} className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="history-link">Change history</Link>}
+          <Button type="button" size="sm" onClick={() => onSave(false)} disabled={saving || checking || !changes.length} data-testid="save-edit">{saving ? "Saving…" : live ? "Save to the published schedule" : "Save as a new draft"}</Button>
         </div>
       </div>
+      {confirm && (
+        <div role="alertdialog" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="save-confirm">
+          <p className="font-medium">These changes break {confirm.length} hard rule{confirm.length === 1 ? "" : "s"}:</p>
+          <ul className="mt-1 list-disc pl-5">{confirm.slice(0, 12).map((v, i) => <li key={i}>{v}</li>)}{confirm.length > 12 && <li>and {confirm.length - 12} more</li>}</ul>
+          <div className="mt-2 flex gap-2">
+            <Button type="button" size="sm" variant="danger" onClick={() => onSave(true)} disabled={saving} data-testid="save-anyway">Save anyway</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirm(null)}>Keep editing</Button>
+          </div>
+        </div>
+      )}
       {notice && <div role="status" className={cn("rounded-md px-3 py-2 text-sm", notice.tone === "red" ? "bg-red-50 text-red-700" : notice.tone === "amber" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
       <p className="text-xs text-muted">
         Drag a shift onto another person on the same day to give it to them (onto someone&apos;s shift: the two swap), onto the red <b>Open</b> row to leave it open, or to another day where that shift has an open place.
         {lines.length > 0 && <> Backup days (<span className="rounded bg-violet-100 px-1 font-semibold text-violet-800">BU</span>) move the same way; drag one along a row or onto someone&apos;s backup on another day to trade backup days.</>}
-        {" "}Or click a shift, then click where it goes.{slots.length > 0 && <> <b>Double-click</b> a shift (or an empty day) in someone&apos;s row to change it to any other shift that runs that day.</>} Every rule is checked after each move. Saving makes a new draft of {label}; publish or download it from there.
+        {" "}Or click a shift, then click where it goes.{slots.length > 0 && <> <b>Double-click</b> a shift (or an empty day) in someone&apos;s row to change it to any other shift that runs that day.</>} Every rule is checked after each move. {live ? <>Saving changes the <b>published</b> schedule at once: everyone whose shifts change is told, their calendars update, and each change is kept in the shift history.</> : <>Saving makes a new draft of {label}; publish or download it from there.</>}
       </p>
 
       <div className="overflow-x-auto rounded-lg border border-line bg-white" onClick={() => { setSelected(null); setPicker(null); }}>
@@ -357,7 +373,8 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
             </tr>
             {people.flatMap((p) => {
               const mine = rows.filter((r) => r.participantId === p.id && !r.backup);
-              const out = p.min !== null && (mine.length < p.min || (p.max !== null && mine.length > p.max));
+              const val = p.hours ? Math.round(mine.reduce((a, r) => a + (r.end - r.start) / 60, 0) * 10) / 10 : mine.length;     // hours for roles counted in hours
+              const out = p.min !== null && (val < p.min || (p.max !== null && val > p.max));
               const head = p.role !== lastRole ? [<tr key={"r" + p.role}><td colSpan={n + 2} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role}</td></tr>] : [];
               lastRole = p.role;
               const bad = broken.get(p.id);
@@ -367,7 +384,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
                     {p.name}{bad && <span className="ml-1 text-xs" aria-label="breaks a hard rule">⚠</span>}
                   </th>
                   <td className={cn("whitespace-nowrap border-b border-l border-line px-2 text-center tabular-nums", out && "bg-red-50 font-semibold text-red-700")}>
-                    {mine.length}{p.min !== null && <span className="text-[11px] text-muted"> /{p.min === p.max ? p.max : `${p.min}–${p.max}`}</span>}
+                    {val}{p.min !== null && <span className="text-[11px] text-muted"> /{p.min === p.max ? p.max : `${p.min}–${p.max}`}{p.hours ? " h" : ""}</span>}
                   </td>
                   {days.map((d, i) => {
                     const here = shiftOf(p.id, i), bu = backupOf(p.id, i);

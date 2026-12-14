@@ -225,9 +225,15 @@ class Block:
 
         # contract: maximum is hard; shortfall below the minimum is a slack (stage 2)
         count = [(X(s), 1) for s in slots]
-        self._row(count, hi=r.shifts_max)
-        short = self._aux("min", 0, max(r.shifts_min, 0), [(count, r.shifts_min)])
-        self._goal("contract shortfall", short)
+        if r.minutes_max is not None:            # a contract in hours: minutes worked (shortfall counted in hours)
+            mins = [(X(s), s.dur) for s in slots]
+            self._row(mins, hi=r.minutes_max)
+            short = self._aux("min", 0, max(r.minutes_min or 0, 0), [(mins, r.minutes_min or 0)])
+            self._goal("contract shortfall", short, coef=1 / 60)
+        else:
+            self._row(count, hi=r.shifts_max)
+            short = self._aux("min", 0, max(r.shifts_min, 0), [(count, r.shifts_min)])
+            self._goal("contract shortfall", short)
 
         # nights: cap, and number of separate runs
         self._row([(X(s), 1) for s in slots if P.is_night(s)], hi=R.max_nights)

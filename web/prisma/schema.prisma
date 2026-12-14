@@ -71,8 +71,6 @@ model Program {
   name                         String
   shortCode                    String    @unique
   timezone                     String    @default("America/Chicago")
-  defaultRequestAllowance      Int       @default(4) // days of requests off per participant per interval
-  defaultHighPriorityAllowance Int       @default(1)
   requestsRequireApproval      Boolean   @default(true) // off = a resident's request counts as soon as it is submitted
   createdAt                    DateTime  @default(now())
   archivedAt                   DateTime?
@@ -132,6 +130,7 @@ model User {
   systemAdmin        SystemAdmin[]
   notifications      Notification[]
   supportLog         SupportLog[]
+  shiftChanges      ShiftChange[] @relation("shiftChanges")
 }
 
 enum AccessLinkPurpose {
@@ -231,6 +230,10 @@ model Role {
   level            Int // order / seniority; higher = more senior
   defaultMinShifts Int? // per interval; pre-fills new assignments
   defaultMaxShifts Int?
+  /// (14 Dec 2026) whether people in this role are scheduled to a number of shifts or a number of hours per interval
+  contractUnit     ContractUnit @default(SHIFTS)
+  defaultMinHours  Int?
+  defaultMaxHours  Int?
   active           Boolean   @default(true)
   archivedAt       DateTime?
 
@@ -358,8 +361,6 @@ model Interval {
   status                IntervalStatus @default(DRAFT)
   requestsOpen          Boolean        @default(true) // admin switch: is this interval accepting requests off
   requestDeadline       DateTime? // residents may submit requests off until then
-  requestAllowance      Int? // days of requests off per participant; null = program default
-  highPriorityAllowance Int?
   lockedAt              DateTime?
   publishedAt           DateTime?
 
@@ -547,6 +548,11 @@ model AcademicDayException {
   participant Participant @relation(fields: [participantId], references: [id])
 }
 
+enum ContractUnit {
+  SHIFTS
+  HOURS
+}
+
 enum TimeOffKind {
   VACATION // approved; never scheduled
   REQUEST_OFF // a preference with a priority; "mandatory" makes it hard
@@ -572,7 +578,7 @@ model TimeOff {
   id                String        @id @default(cuid())
   programId         String
   participantId     String
-  intervalId        String? // requests and presets belong to an interval; vacation may span several
+  intervalId        String? // presets and required time off belong to an interval; vacation and (since 14 Dec 2026) requests off are by date
   assignmentId      String? // first/last-day presets can anchor to an assignment instead
   kind              TimeOffKind
   startDate         DateTime      @db.Date
@@ -581,7 +587,6 @@ model TimeOff {
   mandatory         Boolean       @default(false)
   reason            String?
   status            RequestStatus @default(APPROVED)
-  allowanceOverride Boolean       @default(false) // an admin accepted it over the allowance
   startMinute       Int? // REQUIRED_OFF only: a time window on each day (null = the whole day)
   endMinute         Int? //   may pass midnight
   continuous        Boolean       @default(false) // REQUIRED_OFF since 12 Dec 2026: one span, startDate+startMinute to endDate+endMinute
@@ -772,6 +777,7 @@ model Schedule {
   interval   Interval         @relation(fields: [intervalId], references: [id])
   createdBy  User?            @relation(fields: [createdById], references: [id])
   shifts     ScheduledShift[]
+  changes    ShiftChange[]
   aiMessages AiMessage[]
   swapRequests SwapRequest[]
 
@@ -923,6 +929,33 @@ model SwapRequest {
 
   @@index([programId, status])
   @@index([participantId])
+}
+
+/// (14 Dec 2026) The history of who held each shift of a published schedule: one row per change, kept after the row it
+/// describes is gone. Written when a schedule is published, when a swap is made, and when an administrator edits it.
+model ShiftChange {
+  id                String   @id @default(cuid())
+  programId         String
+  scheduleId        String
+  rowId             String? // the ScheduledShift it was about, while that row exists
+  dutyDate          DateTime @db.Date
+  name              String
+  startsAt          DateTime
+  endsAt            DateTime
+  backup            Boolean  @default(false)
+  fromParticipantId String?
+  toParticipantId   String?
+  /// published | edited | swap | place added | place removed
+  how               String
+  note              String?
+  byUserId          String?
+  at                DateTime @default(now())
+
+  schedule Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  by       User?    @relation("shiftChanges", fields: [byUserId], references: [id])
+
+  @@index([scheduleId, dutyDate])
+  @@index([rowId])
 }
 
 /// (12 Dec 2026) Someone else in a swap a participant sent: each must accept it (as must a group administrator)

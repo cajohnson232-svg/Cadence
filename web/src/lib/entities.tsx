@@ -5,7 +5,7 @@ import { BackupRulesSection } from "@/components/backup-rules-section";
 import { db } from "./db";
 import type { Ctx, Entity, Opt, Row, Values } from "./crud";
 import { DOW, dayDiff, fmtDate, fmtHours, fmtRange, overlaps, shiftTimes, hhmm } from "./util";
-import { TIMEZONES, allowance, requestDays, requestUsage, timeOffConflicts } from "./domain";
+import { TIMEZONES, requestDays, timeOffConflicts } from "./domain";
 import { Badge, type Tone } from "@/components/ui/misc";
 import { AreasSection, EligibilitySection, SpecialLinesSection, AcademicExtras } from "@/components/children";
 import { RequestStatusButtons } from "@/components/request-buttons";
@@ -65,22 +65,35 @@ const list: Entity[] = [
   },
   {
     slug: "roles", model: "role", title: "Roles", singular: "role", archivable: true, hasActive: true,
-    description: "Scheduling roles such as PGY-1 or Attending. Level orders them by seniority; the default shift counts pre-fill new assignments.",
+    description: "Scheduling roles such as PGY-1 or Attending. Level orders them by seniority. Each role is scheduled to a number of shifts per interval, or to a number of hours.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "level", label: "Level / order", type: "number", required: true, min: 0, help: "Higher = more senior" },
-      { name: "defaultMinShifts", label: "Default min shifts per interval", type: "number", min: 0 },
-      { name: "defaultMaxShifts", label: "Default max shifts per interval", type: "number", min: 0 },
+      { name: "contractUnit", label: "Count per interval in", type: "select", required: true, default: "SHIFTS", options: [
+        { value: "SHIFTS", label: "Shifts (a minimum and maximum number of shifts)" },
+        { value: "HOURS", label: "Hours (a minimum and maximum number of hours; shift lengths are counted)" }] },
+      { name: "defaultMinShifts", label: "Min shifts per interval", type: "number", min: 0, help: "When counting in shifts" },
+      { name: "defaultMaxShifts", label: "Max shifts per interval", type: "number", min: 0, help: "When counting in shifts" },
+      { name: "defaultMinHours", label: "Min hours per interval", type: "number", min: 0, help: "When counting in hours" },
+      { name: "defaultMaxHours", label: "Max hours per interval", type: "number", min: 0, help: "When counting in hours" },
       active,
     ],
     include: { _count: { select: { participants: true } }, shiftSettings: true }, orderBy: { level: "asc" }, search: ["name"],
     columns: [
       { label: "Name", cell: (r) => r.name }, { label: "Level", cell: (r) => r.level },
-      { label: "Default shifts", cell: (r) => (r.defaultMinShifts == null ? "—" : `${r.defaultMinShifts}–${r.defaultMaxShifts ?? "?"}`) },
+      { label: "Per interval", cell: (r) => (r.contractUnit === "HOURS"
+        ? (r.defaultMinHours == null ? "— hours" : `${r.defaultMinHours}–${r.defaultMaxHours ?? "?"} hours`)
+        : (r.defaultMinShifts == null ? "—" : `${r.defaultMinShifts}–${r.defaultMaxShifts ?? "?"} shifts`)) },
       { label: "Participants", cell: (r) => r._count.participants },
       { label: "Not eligible for", cell: (r) => `${r.shiftSettings.filter((s: Row) => !s.eligible).length} shift(s)` }, { label: "Status", cell: activeBadge },
     ],
-    validate: async (v) => errIf(v.defaultMinShifts != null && v.defaultMaxShifts != null && v.defaultMaxShifts < v.defaultMinShifts, "defaultMaxShifts", "Must be at least the minimum"),
+    validate: async (v) => {
+      const errors: Record<string, string> = {};
+      if (v.defaultMinShifts != null && v.defaultMaxShifts != null && v.defaultMaxShifts < v.defaultMinShifts) errors.defaultMaxShifts = "Must be at least the minimum";
+      if (v.defaultMinHours != null && v.defaultMaxHours != null && v.defaultMaxHours < v.defaultMinHours) errors.defaultMaxHours = "Must be at least the minimum";
+      if (v.contractUnit === "HOURS" && (v.defaultMinHours == null || v.defaultMaxHours == null)) errors.defaultMaxHours = "Counting in hours: give a minimum and a maximum number of hours";
+      return { errors };
+    },
     extra: async (row, ctx) => <EligibilitySection side="role" id={row.id} programId={ctx.programId} />,
   },
   {
@@ -180,8 +193,6 @@ const list: Entity[] = [
       { name: "endDate", label: "End date", type: "date", required: true },
       { name: "requestsOpen", label: "Accepting requests off", type: "checkbox", default: "on", help: "Turn off to stop residents submitting requests for this interval" },
       { name: "requestDeadline", label: "Request deadline", type: "datetime", help: "Residents can submit until then" },
-      { name: "requestAllowance", label: "Request days allowed per participant", type: "number", min: 0, help: "Counted per day requested. Blank = program default" },
-      { name: "highPriorityAllowance", label: "High-priority request days allowed", type: "number", min: 0, help: "Blank = program default" },
     ],
     orderBy: { startDate: "desc" }, search: ["name"], rowHref: (r) => `/intervals/${r.id}`,
     columns: [
@@ -285,77 +296,41 @@ const list: Entity[] = [
   },
   {
     slug: "requests", model: "timeOff", title: "Requests off", singular: "request off", stamp: true,
-    where: { kind: { in: ["REQUEST_OFF", "FIRST_DAY_OFF", "LAST_DAY_OFF"] } },
-    description: "Requests are counted per day against each participant's allowance for the interval. Only approved requests reach the engine. First and last day off are preset requests.",
+    where: { kind: "REQUEST_OFF" }, fixed: { kind: "REQUEST_OFF" },
+    description: "A request off is stored by its dates: any interval that covers those days takes it into account. Only approved requests reach the engine.",
     fields: [
       { name: "participantId", label: "Participant", type: "select", required: true, options: opts.participants },
-      { name: "intervalId", label: "Interval", type: "select", required: true, options: opts.intervals },
-      { name: "kind", label: "Type", type: "select", required: true, default: "REQUEST_OFF", options: [
-        { value: "REQUEST_OFF", label: "Request off (pick the dates)" },
-        { value: "FIRST_DAY_OFF", label: "First day off (first day of the interval or of their assignment)" },
-        { value: "LAST_DAY_OFF", label: "Last day off (last day of the interval or of their assignment)" }] },
-      { name: "startDate", label: "First day", type: "date", help: "Not needed for first / last day off" },
+      { name: "startDate", label: "First day", type: "date", required: true },
       { name: "endDate", label: "Last day", type: "date", help: "Leave blank for a single day" },
       { name: "priority", label: "Priority", type: "select", options: [{ value: "HIGH", label: "High" }, { value: "MEDIUM", label: "Medium" }, { value: "LOW", label: "Low" }], default: "MEDIUM" },
       { name: "mandatory", label: "Mandatory (becomes a hard rule: never scheduled)", type: "checkbox" },
       { name: "status", label: "Status", type: "select", required: true, options: STATUS, default: "APPROVED" },
       { name: "reason", label: "Reason", type: "text" },
-      { name: "allowanceOverride", label: "Save even if this goes over the allowance", type: "checkbox" },
     ],
-    include: { participant: true, interval: true }, orderBy: [{ startDate: "desc" }], search: ["participant.lastName", "participant.firstName", "reason"],
+    include: { participant: true }, orderBy: [{ startDate: "desc" }], search: ["participant.lastName", "participant.firstName", "reason"],
     filters: [
-      { name: "interval", label: "Interval", options: opts.intervals, where: (v) => ({ intervalId: v }) },
       { name: "status", label: "Status", options: STATUS, where: (v) => ({ status: v }) },
     ],
     columns: [
-      { label: "Participant", cell: (r) => person(r.participant) }, { label: "Interval", cell: (r) => r.interval?.name ?? "—" },
-      { label: "Type", cell: (r) => title(r.kind) }, { label: "Dates", cell: (r) => `${fmtRange(r.startDate, r.endDate)}${requestDays(r) > 1 ? ` (${requestDays(r)} days)` : ""}` },
+      { label: "Participant", cell: (r) => person(r.participant) },
+      { label: "Dates", cell: (r) => `${fmtRange(r.startDate, r.endDate)}${requestDays(r) > 1 ? ` (${requestDays(r)} days)` : ""}` },
       { label: "Priority", cell: (r) => (r.mandatory ? <Badge tone="red">Mandatory</Badge> : <Badge tone={r.priority === "HIGH" ? "amber" : "gray"}>{title(r.priority ?? "—")}</Badge>) },
       { label: "Status", cell: (r) => <div className="flex flex-wrap items-center gap-1.5"><Badge tone={statusTone[r.status]}>{title(r.status)}</Badge><RequestStatusButtons id={r.id} status={r.status} /></div> },
-      { label: "Allowance", cell: (r) => (r._usage ? <span className={r._usage.over ? "font-medium text-red-700" : ""}>{r._usage.text}{r.allowanceOverride ? " (override)" : ""}</span> : "—") },
       { label: "Conflicts", cell: (r) => notes(r._conflicts) },
     ],
     decorate: async (rows, ctx) => {
       const m = await timeOffConflicts(ctx.programId, rows);
-      const cache = new Map<string, { text: string; over: boolean }>();
-      for (const r of rows) {
-        r._conflicts = m.get(r.id);
-        if (!r.intervalId) continue;
-        const key = r.intervalId + r.participantId;
-        if (!cache.has(key)) {
-          const [a, u] = await Promise.all([allowance(r.intervalId), requestUsage(r.intervalId, r.participantId)]);
-          cache.set(key, { text: `${u.days} of ${a.days} days, ${u.high} of ${a.high} high`, over: u.days > a.days || u.high > a.high });
-        }
-        r._usage = cache.get(key);
-      }
+      for (const r of rows) r._conflicts = m.get(r.id);
     },
     prepare: async (v) => {
-      if (!v.intervalId || !v.participantId) return;
-      const iv = await db.interval.findUnique({ where: { id: v.intervalId } });
-      if (!iv) return;
-      if (v.kind === "FIRST_DAY_OFF" || v.kind === "LAST_DAY_OFF") {
-        // the first / last day this person is actually here within the interval
-        const mine = (await db.assignment.findMany({ where: { participantId: v.participantId } })).filter((a) => overlaps(a.startDate, a.endDate, iv.startDate, iv.endDate));
-        const first = mine.length ? new Date(Math.max(iv.startDate.getTime(), Math.min(...mine.map((a) => a.startDate.getTime())))) : iv.startDate;
-        const last = mine.length ? new Date(Math.min(iv.endDate.getTime(), Math.max(...mine.map((a) => a.endDate.getTime())))) : iv.endDate;
-        v.startDate = v.endDate = v.kind === "FIRST_DAY_OFF" ? first : last;
-      } else if (v.startDate && !v.endDate) v.endDate = v.startDate;
+      if (v.startDate && !v.endDate) v.endDate = v.startDate;
       if (v.mandatory) v.priority = null;
     },
-    validate: async (v, _ctx, id) => {
+    validate: async (v) => {
       const errors: Record<string, string> = {};
       if (!v.startDate) errors.startDate = "Required for a request off";
       endAfterStart(v, errors);
       if (!v.mandatory && !v.priority) errors.priority = "Choose a priority, or tick Mandatory";
-      if (!v.intervalId || !v.participantId || !v.startDate || errors.endDate) return { errors };
-      const a = await allowance(v.intervalId);
-      if (v.startDate < a.interval.startDate || v.endDate > a.interval.endDate) errors.startDate = `Must fall inside ${a.interval.name} (${fmtRange(a.interval.startDate, a.interval.endDate)})`;
-      if (v.kind === "REQUEST_OFF" && v.status !== "DENIED" && !v.allowanceOverride) {
-        const u = await requestUsage(v.intervalId, v.participantId, id);
-        const days = requestDays(v as { startDate: Date; endDate: Date });
-        if (u.days + days > a.days) errors.allowanceOverride = `This takes them to ${u.days + days} of ${a.days} request days. Tick the box to save anyway.`;
-        else if (v.priority === "HIGH" && u.high + days > a.high) errors.allowanceOverride = `This takes them to ${u.high + days} of ${a.high} high-priority days. Tick the box to save anyway.`;
-      }
       return { errors };
     },
   },

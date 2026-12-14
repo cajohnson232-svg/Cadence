@@ -5,7 +5,9 @@ import { db } from "@/lib/db";
 import { readBackOf, rowToDraft, ruleRefs } from "@/lib/rules";
 import { engineStatus, paramErrors } from "@/lib/rule-templates";
 import { reviewReasons } from "@/lib/rule-types";
-import { chatAboutRule, markReviewed, publishRule, removeRule, ruleExamples, saveRule } from "@/app/rule-actions";
+import { chatAboutRule, markReviewed, publishRule, quickRule, removeRule, ruleExamples, saveRule } from "@/app/rule-actions";
+import { RuleQuick } from "@/components/rule-quick";
+import { TEMPLATE } from "@/lib/rule-templates";
 import { Flash } from "@/components/entity-pages";
 import { RuleDescribe } from "@/components/rule-describe";
 import { Button } from "@/components/ui/button";
@@ -16,7 +18,7 @@ export default async function EditRule({ params, searchParams }: { params: Promi
   const { id } = await params;
   const r = await db.rule.findFirst({ where: { id, programId: s.programId }, include: { createdBy: true, publishedBy: true, reviewedBy: true, targets: true } });
   if (!r) notFound();
-  const [{ names }, msgs] = await Promise.all([
+  const [{ names, refs }, msgs] = await Promise.all([
     ruleRefs(s.programId),
     db.aiMessage.findMany({ where: { ruleId: id, programId: s.programId }, orderBy: { createdAt: "asc" }, take: 60 }),
   ]);
@@ -52,6 +54,13 @@ export default async function EditRule({ params, searchParams }: { params: Promi
             {admin ? " After that you can publish it." : " After that an administrator can publish it."}</p>
           <form action={markReviewed.bind(null, id)}><Button size="sm" variant="outline">Mark as reviewed{r.template === "custom" ? " (keep as a note only)" : ""}</Button></form>
         </section>
+      )}
+      {admin && TEMPLATE[r.template] && (
+        <RuleQuick action={quickRule.bind(null, id)} canPublish={admin} refs={{ Institution: refs.Institution, Role: refs.Role, Participant: refs.Participant }}
+          scopes={TEMPLATE[r.template].scopes} levels={TEMPLATE[r.template].levels}
+          locked={status === "needs review" ? "Review this rule first; then it can be enforced." : null}
+          rule={{ scope: draft.scope, targetIds: draft.targetIds, level: draft.level, priority: draft.priority, weight: draft.weight, activeFrom: draft.activeFrom, activeTo: draft.activeTo,
+            enforced: r.enabled && r.status === "PUBLISHED" }} />
       )}
       {r.originalText && <Notice tone="blue"><span className="font-medium">Original wording, kept as written:</span> “{r.originalText}”</Notice>}
       <RuleDescribe canPublish={admin} chat={chatAboutRule} save={saveRule.bind(null, id)} examples={ruleExamples}

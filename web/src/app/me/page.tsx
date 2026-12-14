@@ -1,5 +1,5 @@
 // The resident's own page (a first version): what the schedule will be built from for them,
-// their requests off against the allowance, and their calendar feed.
+// their requests off, and their calendar feed.
 import Link from "next/link";
 import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -37,10 +37,6 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   const mineIv = intervals.filter((i) => assignments.some((a) => overlaps(a.startDate, a.endDate, i.startDate, i.endDate)));
   const open = mineIv.filter((i) => i.requestsOpen && i.status === "DRAFT" && (!i.requestDeadline || new Date() <= i.requestDeadline));
   const sessions = mineIv.length ? (await academicSessions(me.programId, mineIv[0].startDate, mineIv[mineIv.length - 1].endDate)).filter((x) => attends(x, me) && x.date >= today).slice(0, 8) : [];
-  const usage = (ivId: string) => {
-    const r = timeOff.filter((t) => t.intervalId === ivId && t.kind === "REQUEST_OFF" && t.status !== "DENIED");
-    return { days: r.reduce((n, t) => n + requestDays(t), 0), high: r.filter((t) => t.priority === "HIGH").reduce((n, t) => n + requestDays(t), 0) };
-  };
   return shell(
     <>
       <h1 className="text-xl font-semibold tracking-tight">{me.firstName} {me.lastName} <span className="text-base font-normal text-muted">· {me.role.name}</span></h1>
@@ -49,16 +45,15 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
       <section className="mt-6">
         <h2 className="text-base font-semibold">Requests off</h2>
         {mineIv.map((iv) => {
-          const u = usage(iv.id);
-          const allow = iv.requestAllowance ?? me.program.defaultRequestAllowance, high = iv.highPriorityAllowance ?? me.program.defaultHighPriorityAllowance;
-          const mine = timeOff.filter((t) => t.intervalId === iv.id && t.kind !== "VACATION" && t.kind !== "REQUIRED_OFF");
+          // requests off by their dates; first / last day presets by interval
+          const mine = timeOff.filter((t) => t.kind !== "VACATION" && t.kind !== "REQUIRED_OFF"
+            && (t.kind === "REQUEST_OFF" ? overlaps(t.startDate, t.endDate, iv.startDate, iv.endDate) : t.intervalId === iv.id));
           const isOpen = open.some((o) => o.id === iv.id);
           return (
             <Card key={iv.id} className="mt-2 overflow-hidden" data-testid={`requests-${iv.name}`}>
               <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm">
                 <span className="font-medium">{iv.name}</span><span className="text-muted">{fmtRange(iv.startDate, iv.endDate)}</span>
                 {isOpen ? <Badge tone="green">Open{iv.requestDeadline ? ` until ${fmtDate(iv.requestDeadline)}` : ""}</Badge> : <Badge>{iv.status !== "DRAFT" ? title(iv.status) : !iv.requestsOpen ? "Closed" : "Deadline passed"}</Badge>}
-                <span className="ml-auto tabular-nums text-muted">Used {u.days} of {allow} days · {u.high} of {high} high priority</span>
               </div>
               <table className="w-full">
                 <tbody className="divide-y divide-line">
@@ -81,14 +76,13 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
         {open.length > 0 && (
           <Card className="mt-3 p-4">
             <form action={submitMyRequest} className="flex flex-wrap items-end gap-3">
-              <div><Label htmlFor="intervalId">Interval</Label><Select id="intervalId" name="intervalId" className="w-auto">{open.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</Select></div>
               <div><Label htmlFor="startDate">First day</Label><Input id="startDate" name="startDate" type="date" min={ymd(open[0].startDate)} max={ymd(open[open.length - 1].endDate)} required /></div>
               <div><Label htmlFor="endDate">Last day (optional)</Label><Input id="endDate" name="endDate" type="date" min={ymd(open[0].startDate)} max={ymd(open[open.length - 1].endDate)} /></div>
               <div><Label htmlFor="priority">Priority</Label><Select id="priority" name="priority" defaultValue="MEDIUM" className="w-auto"><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option></Select></div>
               <div className="min-w-48 flex-1"><Label htmlFor="reason">Reason (optional)</Label><Input id="reason" name="reason" /></div>
               <Button>Submit request</Button>
             </form>
-            <p className="mt-2 text-xs text-muted">Each day you ask for counts against the allowance. {me.program.requestsRequireApproval ? "Requests count once an administrator approves them." : "Requests count as soon as you submit them."}</p>
+            <p className="mt-2 text-xs text-muted">Pick days in an interval that is taking requests ({open.map((i) => i.name).join(", ")}). {me.program.requestsRequireApproval ? "Requests count once an administrator approves them." : "Requests count as soon as you submit them."}</p>
           </Card>
         )}
       </section>
@@ -100,7 +94,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
             {assignments.map((a) => (
               <div key={a.id} className="px-3 py-2 text-sm">
                 <div className="font-medium">{fmtRange(a.startDate, a.endDate)}</div>
-                <div className="text-muted">{(() => { const lo = a.minShifts ?? me.role.defaultMinShifts, hi = a.maxShifts ?? me.role.defaultMaxShifts; return lo === hi ? lo : `${lo}–${hi}`; })()} shifts · {a.institutions.map((i) => i.institution.name).join(", ")}{a.noNights ? " · no nights" : ""}</div>
+                <div className="text-muted">{(() => { const h = me.role.contractUnit === "HOURS"; const lo = h ? me.role.defaultMinHours : a.minShifts ?? me.role.defaultMinShifts, hi = h ? me.role.defaultMaxHours : a.maxShifts ?? me.role.defaultMaxShifts; return `${lo === hi ? lo : `${lo}–${hi}`} ${h ? "hours" : "shifts"}`; })()} · {a.institutions.map((i) => i.institution.name).join(", ")}{a.noNights ? " · no nights" : ""}</div>
               </div>
             ))}
             {!assignments.length && <div className="px-3 py-3 text-sm text-muted">None.</div>}

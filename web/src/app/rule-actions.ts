@@ -9,7 +9,8 @@ import { requireAdmin, type Session } from "@/lib/auth";
 import { friendlyDbError } from "@/lib/crud";
 import { cleanParams, interpreterContext, readBackOf, ruleRefs, softGoals, targetRows, validateDraft } from "@/lib/rules";
 import { TEMPLATE, paramErrors, ruleText } from "@/lib/rule-templates";
-import { reviewReasons, type RuleDraft, type RuleFormState } from "@/lib/rule-types";
+import { reviewReasons, type RuleDraft, type RuleFormState, type RuleScope } from "@/lib/rule-types";
+import { rowToDraft } from "@/lib/rules";
 import { ruleChat, type ChatTurn, type RuleChange, type RuleChatAnswer } from "@/lib/rule-chat";
 import { interpretWithFallback, type Proposal } from "@/lib/rule-interpreter";
 import { compileInterval, DRAFT_LABEL, PERSONAL_TEMPLATES } from "@/lib/compile";
@@ -85,6 +86,35 @@ export async function markReviewed(id: string) {
   back(`/rules/${id}`, "notice", r!.template === "custom"
     ? "Reviewed. It stays a note only: shown with the compiled rules, never enforced."
     : s.access === "ADMIN" ? "Reviewed. Publish it when you are ready for the engine to use it." : "Reviewed. An administrator can now publish it.");
+}
+
+/** The rule page's quick settings (14 Dec 2026): who it applies to, hard or soft, priority and weight, the dates it is
+ *  active, and enforced or not. What the rule says is unchanged (that goes through the conversation). Enforced means
+ *  switched on and published; turning it on publishes a draft (an administrator only, and not while it needs review). */
+export async function quickRule(id: string, fd: FormData) {
+  const s = await requireAdmin();
+  const r = await db.rule.findFirst({ where: { id, programId: s.programId }, include: { targets: true } });
+  if (!r) back("/rules", "error", "Not found");
+  const here = `/rules/${id}`;
+  const draft: RuleDraft = { ...rowToDraft(r!), scope: String(fd.get("scope") ?? r!.scope) as RuleScope, targetIds: fd.getAll("targetIds").map(String),
+    level: String(fd.get("level") ?? r!.level) as "HARD" | "SOFT", activeFrom: String(fd.get("activeFrom") ?? ""), activeTo: String(fd.get("activeTo") ?? "") };
+  if (fd.has("priority")) draft.priority = String(fd.get("priority") ?? "");
+  if (fd.has("weight")) draft.weight = String(fd.get("weight") ?? "");
+  const enforced = fd.get("enforced") === "on";
+  const { errors, data, targetIds } = await validateDraft(draft, s.programId, { requireTargets: true });
+  if (!data || Object.keys(errors).length) back(here, "error", `Not saved: ${Object.values(errors).join(" ")}`);
+  const publish = enforced && r!.status !== "PUBLISHED";
+  if (publish && s.access !== "ADMIN") back(here, "error", "Only an administrator can turn enforcement on (it publishes the rule).");
+  if (publish && r!.needsReview) back(here, "error", "This rule needs review first (see the panel below), then it can be enforced.");
+  const { scope, level, priority, weight, activeFrom, activeTo } = data!;
+  await db.$transaction([
+    db.ruleTarget.deleteMany({ where: { ruleId: id } }),
+    db.rule.update({ where: { id }, data: { scope, level, priority, weight, activeFrom, activeTo, enabled: enforced, targets: { create: targetRows(scope, targetIds) },
+      ...(publish ? { status: "PUBLISHED", publishedAt: new Date(), publishedById: s.userId } : {}) } }),
+  ]);
+  await audit(s, id, "quick-edit");
+  revalidatePath("/", "layout");
+  back(here, "notice", enforced ? "Settings saved. The rule is enforced from the next run." : "Settings saved. The rule is switched off: the engine does not use it.");
 }
 
 export async function toggleRule(id: string, enabled: boolean) {

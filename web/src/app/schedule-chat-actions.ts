@@ -62,7 +62,8 @@ async function context(s: Session, sch: Any): Promise<ScheduleContext> {
     const mine = rows.filter((x) => x.participantId === r.id);
     const at = new Map(mine.map((x) => [day(x.dutyDate), code.get(x.name) ?? x.name]));
     const p = byId.get(r.id)!;
-    return { id: r.id, name: `${p.lastName}, ${p.firstName}`, role: p.role.name, shifts: mine.length, min: r.shifts_min, max: r.shifts_max,
+    return { id: r.id, name: `${p.lastName}, ${p.firstName}`, role: p.role.name, shifts: r.hours_max != null ? Math.round(mine.reduce((a, x) => a + (x.endsAt.getTime() - x.startsAt.getTime()) / 3600000, 0)) : mine.length,
+      min: r.hours_max != null ? r.hours_min : r.shifts_min, max: r.hours_max != null ? r.hours_max : r.shifts_max, ...(r.hours_max != null ? { unit: "hours" } : {}),
       line: days.map((_, i) => (r.vacation?.includes(i) ? "VAC" : at.get(i) ?? "-")).join(" ") };
   });
   const open = rows.filter((r) => !r.participantId).length;

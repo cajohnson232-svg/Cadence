@@ -48,26 +48,6 @@ export const sessionLabel = (s: AcademicSession) =>
 /** Requests off are counted per DAY requested. */
 export const requestDays = (t: { startDate: Date; endDate: Date }) => dayDiff(t.startDate, t.endDate) + 1;
 
-export async function allowance(intervalId: string) {
-  const iv = await db.interval.findUniqueOrThrow({ where: { id: intervalId }, include: { program: true } });
-  return {
-    interval: iv,
-    days: iv.requestAllowance ?? iv.program.defaultRequestAllowance,
-    high: iv.highPriorityAllowance ?? iv.program.defaultHighPriorityAllowance,
-  };
-}
-
-/** Days of requests off already used in an interval (pending and approved count; denied do not). */
-export async function requestUsage(intervalId: string, participantId: string, excludeId?: string | null) {
-  const rows = await db.timeOff.findMany({
-    where: { intervalId, participantId, kind: "REQUEST_OFF", status: { not: "DENIED" }, ...(excludeId ? { id: { not: excludeId } } : {}) },
-  });
-  return {
-    days: rows.reduce((n, t) => n + requestDays(t), 0),
-    high: rows.filter((t) => t.priority === "HIGH").reduce((n, t) => n + requestDays(t), 0),
-  };
-}
-
 /** Things an admin should see next to a time-off row: clashes that are allowed but worth knowing about. */
 export async function timeOffConflicts(programId: string, rows: Row[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();

@@ -184,6 +184,13 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                 V.append(f"breaks '{q['label']}': {over:g} time(s)")
             if short and check_min:
                 V.append(f"{short:g} short of the rule minimum '{q['label']}'")
+    if r.minutes_max is not None:               # a contract in hours
+        m = sum(s.dur for s in cur)
+        if m > r.minutes_max:
+            V.append(f"{m / 60:g} hours (contract maximum {r.minutes_max / 60:g} hours)")
+        if check_min and m < (r.minutes_min or 0):
+            V.append(f"{m / 60:g} hours (contract minimum {r.minutes_min / 60:g} hours)")
+        return V
     if len(cur) > r.shifts_max:
         V.append(f"{len(cur)} shifts (contract maximum {r.shifts_max})")
     if check_min and len(cur) < r.shifts_min:
@@ -271,7 +278,8 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     byday = {s.day: s for s in shifts}
     nights = {d for d, s in byday.items() if s.cat in P.night_cats}
     M = {}
-    M["contract shortfall"] = max(0, r.shifts_min - len(cur))
+    M["contract shortfall"] = (max(0, (r.minutes_min or 0) - sum(s.dur for s in cur)) / 60 if r.minutes_max is not None
+                               else max(0, r.shifts_min - len(cur)))
     M["backward rotations"] = sum(
         1 for d in range(-1, P.n_days - 1)
         if d in byday and d + 1 in byday and P.cat_order[byday[d + 1].cat] < P.cat_order[byday[d].cat])
