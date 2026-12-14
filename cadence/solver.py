@@ -831,18 +831,18 @@ class Scheduler:
                 raise ValueError(f"the schedule to start from breaks {len(V)} hard rule(s), e.g. {V[0]}")
             g = {r.id: list(initial.get(r.id, [])) for r in P.residents}
             self.load(g)
-            self.log(f"Starting from the given schedule: {int(self.total("open shifts"))} of {total_need} shifts open")
+            self.log(f"Starting from the given schedule: {int(self.total('open shifts'))} of {total_need} shifts open")
         else:
             self.progress("first schedule")
             g = greedy(P)
             self.load(g)
-            self.log(f"Greedy warm start: {int(self.total("open shifts"))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
+            self.log(f"Greedy warm start: {int(self.total('open shifts'))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
         if polish_seconds:
             tp = time.time()
-            self.progress("swaps", open=int(self.total("open shifts")))
+            self.progress("swaps", open=int(self.total('open shifts')))
             g, moves = polish(P, g, polish_seconds, seed=self.rng.randrange(10 ** 6), stop=self.stopped)
             self.load(g)
-            self.log(f"Swap polish: {moves} improving moves, {int(self.total("open shifts"))} shifts open ({time.time() - tp:.0f}s)")
+            self.log(f"Swap polish: {moves} improving moves, {int(self.total('open shifts'))} shifts open ({time.time() - tp:.0f}s)")
         g, dropped = trim_extras(P, self.assignment())
         if dropped:
             self.load(g)
@@ -865,7 +865,7 @@ class Scheduler:
                 left = 0.0 if self.stopped() else deadline - time.time()
                 if left < 1.0 or status[stage] == "optimal":
                     continue
-                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total("open shifts")))
+                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total('open shifts')))
                 todo = [l for l in range(j, len(self.P.stages)) if self.total(self.P.stages[l]) > 1e-9]
                 budget = left * weight.get(j, 1.0) / sum(weight.get(l, 1.0) for l in todo)
                 if strategy == "full":
