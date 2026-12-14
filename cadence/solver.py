@@ -375,6 +375,11 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0):
     return {rid: [s.key for s in cur[rid].values()] for rid in ids}, moves
 
 
+def _gap(s, filled):
+    """Places between a shift's minimum and the headcount a goal wants that are left empty."""
+    return min(s.want - s.need, max(0, s.want - max(filled, s.need)))
+
+
 def trim_extras(P: Problem, assignment):
     """Give back optional places (people beyond a shift's minimum headcount) held by someone who is above their
     contract minimum. Taking a shift away never breaks a hard rule and cannot add an open shift or a shortfall,
@@ -386,11 +391,11 @@ def trim_extras(P: Problem, assignment):
             filled[k] += 1
     dropped = 0
     for s in P.slot_list:
-        if filled[s.key] <= s.need:
+        if filled[s.key] <= s.want:                       # places to fill when possible are not given back
             continue
         holders = sorted((rid for rid, keys in A.items() if s.key in keys), key=lambda rid: P.by_id[rid].shifts_min - len(A[rid]))
         for rid in holders:
-            if filled[s.key] <= s.need:
+            if filled[s.key] <= s.want:
                 break
             if len(A[rid]) > P.by_id[rid].shifts_min:
                 trial = dict(A); trial[rid] = [k for k in A[rid] if k != s.key]
@@ -436,12 +441,14 @@ class Scheduler:
         return {rid: [b.keys[j] for j in np.nonzero(self.x[rid] > 0.5)[0]] for rid, b in self.blocks.items()}
 
     def total(self, stage, K=None):
-        if stage not in ("open shifts", "extra places used") and K is None and any(q["stage"] == stage for q in self.P.pairs):
+        if stage not in self.P.cover_stages and K is None and any(q["stage"] == stage for q in self.P.pairs):
             return sum(self.blocks[rid].value(self.v[rid], stage) for rid in self.blocks) + self._pair_value(stage)
         if stage == "open shifts":
             return float(sum(max(0, s.need - self.filled[s.key]) for s in self.P.slot_list))
         if stage == "extra places used":
-            return float(sum(max(0, self.filled[s.key] - s.need) for s in self.P.slot_list))
+            return float(sum(max(0, self.filled[s.key] - s.want) for s in self.P.slot_list))
+        if stage in self.P.want_stages:
+            return float(sum(_gap(s, self.filled[s.key]) for s in self.P.slot_list if s.want_stage == stage))
         return sum(self.blocks[rid].value(self.v[rid], stage) for rid in (K or self.blocks))
 
     def model_check(self):
@@ -479,22 +486,30 @@ class Scheduler:
             rlo.append(b.rlo); rhi.append(b.rhi)
             nnz += b.A.nnz; off += b.nv
         nblock = off
-        # coverage rows: residents in K + open - extra == the minimum headcount less what the rest of the program
-        # covers. open = places still missing below the minimum; extra = optional places used above it, at most
-        # (maximum - minimum)
+        # coverage rows: residents in K + open + wanted - extra == the wanted headcount (the minimum, or more on shifts a
+        # goal asks to fill when possible) less what the rest of the program covers. open = places still missing below the
+        # minimum; wanted = places between the minimum and the wanted headcount left empty; extra = optional places used
+        # above the wanted headcount, at most (maximum - wanted). A second row keeps open honest: residents + open >= minimum.
         ei, ec, ep, elo, ehi = [], [], [0], [], []
         open_cols, extra_cols, open_now, extra_now = [], [], [], []
+        want_cols, want_now, want_of = defaultdict(list), [], []
         for key, cols in cover.items():
             s = P.slots[key]
-            need = s.need - (self.filled[key] - mine[key])
+            others = self.filled[key] - mine[key]
+            need, want = s.need - others, s.want - others
             total_now = self.filled[key]
-            ei += cols + [off, off + 1]; ec += [1.0] * len(cols) + [1.0, -1.0]; ep.append(len(ei))
-            elo.append(need); ehi.append(need)
+            ei += cols + [off, off + 1, off + 2]; ec += [1.0] * len(cols) + [1.0, -1.0, 1.0]; ep.append(len(ei))
+            elo.append(want); ehi.append(want)
+            if s.want > s.need:
+                ei += cols + [off]; ec += [1.0] * len(cols) + [1.0]; ep.append(len(ei))
+                elo.append(need); ehi.append(np.inf)
+                want_cols[s.want_stage].append(off + 2)
             open_cols.append(off); extra_cols.append(off + 1)
-            open_now.append(max(0.0, s.need - total_now)); extra_now.append(max(0.0, total_now - s.need))
-            lbs.append(np.zeros(2)); ubs.append(np.array([max(need, 0.0), float(s.cap - s.need)])); ints.append(np.array([True, True]))
-            warm.append(np.array([open_now[-1], extra_now[-1]]))
-            off += 2
+            open_now.append(max(0.0, s.need - total_now)); extra_now.append(max(0.0, total_now - s.want))
+            want_now.append(float(_gap(s, total_now))); want_of.append(s.want_stage)
+            lbs.append(np.zeros(3)); ubs.append(np.array([max(need, 0.0), float(s.cap - s.want), float(s.want - s.need)])); ints.append(np.array([True, True, True]))
+            warm.append(np.array([open_now[-1], extra_now[-1], want_now[-1]]))
+            off += 3
         # rules about two people: rows between residents both in K; against a resident outside K (or a column
         # fixed by the day window) they become bounds or plain terms
         pair_terms = defaultdict(lambda: ([], []))
@@ -580,6 +595,8 @@ class Scheduler:
                 return np.array(open_cols, dtype=np.int64), np.ones(len(open_cols))
             if stage == "extra places used":
                 return np.array(extra_cols, dtype=np.int64), np.ones(len(extra_cols))
+            if stage in P.want_stages:
+                return np.array(want_cols[stage], dtype=np.int64), np.ones(len(want_cols[stage]))
             ii, cc = [], []
             for rid in K:
                 i, c, _ = B[rid].goal[stage]
@@ -588,7 +605,7 @@ class Scheduler:
                 ii.append(np.array(pair_terms[stage][0], dtype=np.int64)); cc.append(np.array(pair_terms[stage][1]))
             return np.concatenate(ii), np.concatenate(cc)
 
-        before = [self._region_value(s, K, (open_now, extra_now)) for s in self.P.stages]
+        before = [self._region_value(s, K, (open_now, extra_now, want_now, want_of)) for s in self.P.stages]
         for i in range(j):                                   # earlier goals may not get worse
             ti, tc = terms(self.P.stages[i])
             if len(ti):
@@ -653,8 +670,9 @@ class Scheduler:
             self.x[rid], self.v[rid] = newx[rid], newv[rid]
         tot_after = {key: self.filled[key] + delta.get(key, 0.0) for key in cover}
         open_after = [max(0.0, P.slots[key].need - tot_after[key]) for key in cover]
-        extra_after = [max(0.0, tot_after[key] - P.slots[key].need) for key in cover]
-        after = [self._region_value(s, K, (open_after, extra_after)) for s in self.P.stages]
+        extra_after = [max(0.0, tot_after[key] - P.slots[key].want) for key in cover]
+        want_after = [float(_gap(P.slots[key], tot_after[key])) for key in cover]
+        after = [self._region_value(s, K, (open_after, extra_after, want_after, want_of)) for s in self.P.stages]
         lead_b = [round(before[i] / self.scale[self.P.stages[i]], 6) for i in range(j + 1)]
         lead_a = [round(after[i] / self.scale[self.P.stages[i]], 6) for i in range(j + 1)]
         tail_b = sum(before[i] / self.scale[self.P.stages[i]] for i in range(j + 1, len(self.P.stages)))
@@ -672,6 +690,8 @@ class Scheduler:
             return float(sum(cover_now[0]))
         if stage == "extra places used":
             return float(sum(cover_now[1]))
+        if stage in self.P.want_stages:
+            return float(sum(v for v, st in zip(cover_now[2], cover_now[3]) if st == stage))
         return sum(self.blocks[rid].value(self.v[rid], stage) for rid in K) + self._pair_value(stage)
 
     def _pair_value(self, stage):
@@ -703,8 +723,22 @@ class Scheduler:
             rest = [rid for rid in ids if rid not in K]
             K |= set(rng.sample(rest, min(len(rest), max(0, m - len(K)))))
             return sorted(K), range(max(0, s.day - w), min(n, s.day + w + 1))
+        if stage in P.want_stages:                       # a place to fill when possible: people with room, nearby days
+            gaps = [s for s in P.slot_list if s.want_stage == stage and self.filled[s.key] < s.want]
+            if not gaps:
+                return None, None
+            s = rng.choice(gaps)
+            m, w = [(12, 3), (18, 2), (8, 7), (24, 1)][it % 4]
+            cnt = {rid: float(self.x[rid].sum()) for rid in ids}
+            elig = [rid for rid in ids if s.key in self.blocks[rid].xpos]
+            spare = [rid for rid in elig if cnt[rid] < P.by_id[rid].shifts_max]
+            K = set(rng.sample(spare, min(len(spare), max(1, m // 2))))
+            K |= set(rng.sample(elig, min(len(elig), m // 4)))
+            rest = [rid for rid in ids if rid not in K]
+            K |= set(rng.sample(rest, min(len(rest), max(0, m - len(K)))))
+            return sorted(K), range(max(0, s.day - w), min(n, s.day + w + 1))
         if stage == "extra places used":                  # a shift above its minimum: its people, and others nearby
-            over = [s for s in P.slot_list if self.filled[s.key] > s.need]
+            over = [s for s in P.slot_list if self.filled[s.key] > s.want]
             if not over:
                 return None, None
             s = rng.choice(over)

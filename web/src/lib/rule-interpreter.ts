@@ -84,6 +84,8 @@ export class MockRuleInterpreter implements RuleInterpreter {
     const num = (re: RegExp) => { const m = re.exec(t); return m ? Number(m[m.length - 1]) : null; };
     const cap = "(?:no more than|not more than|(?:work )?more than|max(?:imum)?(?: of)?|at most|up to|limit(?:ed)? to)\\s+";
 
+    const namedShifts = (ctx.shifts ?? []).filter((x) => new RegExp(`\\b${esc(x.name.toLowerCase())}s?\\b`).test(t));
+    const weekdayNights = /\b(\d+|one|a single|two|three)\s+(?:mon|tues?|wednes|thurs?|fri|satur|sun)(?:day)?s?\s+(?:night|overnight)s?\b/.exec(t);
     let template = "custom";
     let params: Record<string, unknown> = { text: text.trim() };
     let other: string | null = null;
@@ -93,6 +95,20 @@ export class MockRuleInterpreter implements RuleInterpreter {
     if (people.length >= 2 && (negWith || posWith)) {
       template = "work_with"; other = people[1].id; params = { participant_id: people[1].id, together: !negWith };
       why.push(`Read as: ${people[0].name} ${negWith ? "must not" : "must"} be on shift with ${people[1].name}.`);
+    } else if (namedShifts.length && /\b(staff|fill|cover)\b/.test(t) && /\b(as often as|when(?:ever)? (?:you )?can|when possible|if possible|whenever possible|surplus|optional|extra)\b/.test(t)) {
+      template = "fill_optional_places"; params = { shift_ids: namedShifts.map((x) => x.id) };
+      why.push(`Read as: fill the places above the minimum on ${namedShifts.map((x) => x.name).join(", ")} when people have room. This kind of rule is always a goal (soft) and never leaves a required place open.`);
+    } else if (/\bweekends?\b/.test(t) && /\boff\b/.test(t) && /\b(calendar|whole|full|entire|saturday and sunday|sat(?:urday)? ?(?:&|and|\/) ?sun(?:day)?)\b/.test(t)) {
+      const w = /\b(\d+|one|a|two|three)\s+(?:full |whole |entire )?(?:calendar )?weekends?\b/.exec(t)?.[1];
+      const nW = !w ? 1 : /^\d+$/.test(w) ? Number(w) : WORDS[w] ?? 1;
+      template = "calendar_weekend_off"; params = { n: Math.min(4, Math.max(1, nW)) };
+      why.push(`Read as at least ${params.n} whole weekend(s) off per interval: Saturday and Sunday both free from midnight to midnight, no shift or academic time. This kind of rule is always a goal (soft).`);
+    } else if (weekdayNights && wd.length && (new RegExp(cap).test(t) || /\b(only|just|maximum|max|at most)\b/.test(t))) {
+      const w = weekdayNights[1];
+      const nN = /^\d+$/.test(w) ? Number(w) : w === "a single" ? 1 : WORDS[w] ?? 1;
+      const vac = /\bvacation\b/.test(t);
+      template = "count"; params = { match: { nights: true, weekdays: wd }, op: "max", n: nN, unit: "shifts", per: "window", ...(vac ? { only_with_vacation: true } : {}) };
+      why.push(`Read as at most ${nN} night shift(s) on ${DAYS.filter(([re]) => re.test(t)).map(([, , l]) => l).join(", ")} per interval (a night belongs to the day it starts)${vac ? ", only for people with approved vacation during the interval (not other time off)" : ""}.`);
     } else if (/\b(?:full |whole |entire )?calendar days? off\b|\bfull days? off\b|\bmidnight to midnight\b/.test(t)) {
       const word = (w: string | undefined, d: number) => (!w ? d : /^\d+$/.test(w) ? Number(w) : WORDS[w] ?? d);
       const nOff = word(/\b(\d+|one|a|two|three)\s+(?:full |whole |entire )?(?:calendar )?days? off\b/.exec(t)?.[1], 1);

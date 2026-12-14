@@ -106,6 +106,43 @@
       }
     },
     {
+      "key": "calendar_weekend_off",
+      "group": "Duty hours",
+      "label": "Whole weekends off",
+      "sentence": "At least {n} whole weekend(s) off per interval (Saturday and Sunday, midnight to midnight, no shift or academic time)",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "A goal, never hard. Only weekends wholly inside the interval count. A Friday night shift that ends on Saturday morning uses that weekend.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "rest_equal_to_shift_length",
       "group": "Duty hours",
       "label": "Rest after a shift relative to its length",
@@ -964,7 +1001,7 @@
         "ROLE",
         "PARTICIPANT"
       ],
-      "solverNote": "Counts the shifts that match (or their hours, or the weeks, weekends or days that have one) and holds the number to at most or at least N, over the interval, any N days in a row, each week, each weekend or each day. A hard minimum that cannot be met shows as a shortfall, like a contract minimum.",
+      "solverNote": "Counts the shifts that match (or their hours, or the weeks, weekends or days that have one) and holds the number to at most or at least N, over the interval, any N days in a row, each week, each weekend or each day. A hard minimum that cannot be met shows as a shortfall, like a contract minimum. With \"only with vacation\" it applies only to people who have approved vacation during the interval (not other time off).",
       "params": {
         "type": "object",
         "$defs": {
@@ -1069,6 +1106,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 62
+          },
+          "only_with_vacation": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1306,6 +1346,41 @@
         "additionalProperties": false
       },
       "enforcedScopes": []
+    },
+    {
+      "key": "fill_optional_places",
+      "group": "Staffing",
+      "label": "Fill optional places when possible",
+      "sentence": "Staff {shift_ids} when possible (its places above the minimum)",
+      "scopes": [
+        "PROGRAM"
+      ],
+      "levels": [
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM"
+      ],
+      "solverNote": "A goal, never hard: the chosen shifts' places above their minimum headcount are filled when people have room, at this rule's priority. It never leaves a required place open and never puts anyone over their contract maximum.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "shift_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "x-ref": "Shift"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "shift_ids"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "systemRules": [

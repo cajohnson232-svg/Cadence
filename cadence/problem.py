@@ -46,9 +46,12 @@ class Shift:
     ref: str = ""            # id of the shift template this came from (for per-person eligibility)
     cap: int = 0             # most people it may have (the maximum headcount); places above `need` are optional
     ext: bool = False        # worked in another group (hist=True too): fixed, counts only toward the safety limits
+    want: int = 0            # places to fill when possible (13 Dec 2026): need <= want <= cap; the places between need
+    want_stage: str = ""     # and want are a goal of their own (this stage), not "extra places used"
 
     def __post_init__(self):
         self.cap = max(self.cap, self.need)
+        self.want = min(self.cap, max(self.want, self.need))
 
     @property
     def dur(self) -> int:
@@ -175,11 +178,14 @@ class Problem:
             q.setdefault("label", f"{'with' if q.get('together') else 'apart from'} {self.by_id[q['b']].name}")
             q["together"] = bool(q.get("together"))
             self.pairs.append(q)
+        # goals to fill optional places on chosen shifts when possible: they live on the coverage rows, like open shifts
+        self.want_stages = sorted({str(w["stage"]) for w in cfg.get("wanted_places", [])})
         extra = sorted(({q["stage"] for r in self.residents for q in r.prules if not q["hard"]}
-                        | {q["stage"] for q in self.pairs if not q["hard"]}) - set(order) - set(STAGES))
+                        | {q["stage"] for q in self.pairs if not q["hard"]} | set(self.want_stages)) - set(order) - set(STAGES))
         self.stages = list(HEAD_STAGES) + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
         assert len(set(self.stages)) == len(self.stages), "goal_order repeats a goal"
-        self.block_stages = [g for g in self.stages if g not in COVER_STAGES]
+        self.cover_stages = tuple(COVER_STAGES) + tuple(self.want_stages)
+        self.block_stages = [g for g in self.stages if g not in self.cover_stages]
         # one unit for every person's night share (a percentage of minutes): gcd of 100 and every limit in use
         g = gcd(100, self.rules.max_night_fraction_pct)
         for r in self.residents:
@@ -192,6 +198,7 @@ class Problem:
         # ---- shift templates expanded onto dates --------------------------------
         self.templates = cfg["shift_templates"]
         self.slots = {}
+        wanted = {str(w["ref"]): str(w["stage"]) for w in cfg.get("wanted_places", [])}   # shift ref -> goal stage
         for k, t in enumerate(self.templates):
             st, dur = to_min(t["start"]), to_min(t["hours"])
             assert t["category"] in self.cat_order, f"unknown category {t['category']}"
@@ -213,6 +220,9 @@ class Problem:
                                            t["category"], t.get("site", ""), t.get("pod", ""),
                                            int(t.get("min_pgy", 1)), need,
                                            ref=str(t.get("ref", t["name"])), cap=cap)
+                ws = wanted.get(str(t.get("ref", t["name"])))
+                if ws and cap > need:
+                    self.slots[(d, k)].want, self.slots[(d, k)].want_stage = cap, ws
         self.slot_list = sorted(self.slots.values(), key=lambda s: (s.day, s.start, s.key))
 
         # ---- academic (protected educational) time ------------------------------
@@ -409,6 +419,11 @@ class Problem:
                 out.update(range(a.start // DAY, (a.end - 1) // DAY + 1))
         return out
 
+    def calendar_weekends(self, q: dict) -> list:
+        """The whole weekends of the block for a calendar_weekend_off rule: [saturday, sunday] day pairs, both inside the
+        block and the rule's active dates."""
+        return [[d, d + 1] for d in range(self.n_days - 1) if self.weekday(d) == 5 and in_window(q, d) and in_window(q, d + 1)]
+
     def calendar_days_off(self, q: dict) -> list:
         """The windows of a calendar_day_off rule: each `days` days in a row that lie inside the block (history
         included) and touch the block itself and the rule's active dates."""
@@ -513,6 +528,8 @@ PERSONAL_KINDS = {
     "sequence": None,                   # after (or before) a matching shift or an event, no matching shift within k days
     "calendar_day_off": None,           # at least n whole calendar days (midnight to midnight) with no shift time and no
                                         # academic session they attend, in every `days` days in a row
+    "calendar_weekend_off": None,       # at least n whole weekends (Saturday and Sunday both whole calendar days off, as
+                                        # above) in the block; weekends cut by the block's start or end do not count
 }
 EVENTS = ("vacation", "academic", "time_off", "request_off")
 WEEKEND_DAYS = (5, 6)
@@ -551,6 +568,9 @@ def _prule(q: dict) -> dict:
         assert not (q.get("unit", "shifts").startswith("periods") and q.get("per", "window") in ("window", "rolling")), \
             "count: periods are counted per week, weekend or day"
         assert q.get("per") != "rolling" or int(q.get("days", 0)) >= 1, "count: a rolling span needs days"
+    if q["kind"] == "calendar_weekend_off":
+        q["n"] = int(q.get("n", 1))
+        assert q["n"] >= 1, "calendar_weekend_off: n >= 1"
     if q["kind"] == "calendar_day_off":
         q["n"], q["days"] = int(q.get("n", 1)), int(q.get("days", 7))
         assert 1 <= q["n"] < q["days"], "calendar_day_off: n days off in every `days` days, with n < days"

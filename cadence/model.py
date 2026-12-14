@@ -415,6 +415,18 @@ class Block:
                                 if (a.hist and b.hist) or not win(max(a.day, b.day)) or not P.matches(then, b):
                                     continue
                                 limit([(X(a), 1), (X(b), 1)], 1, day=max(a.day, b.day))
+            elif k == "calendar_weekend_off":            # whole weekends with no shift time and no academic session
+                acad = P.academic_duty_days(r)
+                wk = P.calendar_weekends(q)
+                free = []                                # per weekend: a variable (1 = both days whole days off), or None: always
+                for g in wk:
+                    if any(d in acad for d in g):
+                        continue                         # never free
+                    hit = [X(s) for d in g for e in range(d - 2, d + 1) for s in byday.get(e, ())
+                           if s.start < (d + 1) * DAY and s.end > d * DAY]
+                    free.append(self._aux("max", 0, 1, [([(v, 1)], 1) for v in hit]) if hit else None)
+                have = sum(1 for v in free if v is None)
+                at_least([(v, 1) for v in free if v is not None], min(q["n"], len(wk)) - have, day=wk[0][0] if wk else 0)
             elif k == "calendar_day_off":                # whole calendar days with no shift time and no academic session
                 acad = P.academic_duty_days(r)
                 off = {}                                 # day -> variable (1 = the whole day is free), or None: always free

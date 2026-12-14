@@ -47,7 +47,7 @@ const EVENT: Record<string, string> = { vacation: "vacation", academic: "academi
 export function describeGeneral(template: string, p: Any, names: Record<string, string>): string | null {
   if (template === "count") {
     const n = Number(p.n), most = p.op === "min" ? "At least" : "At most", unit = p.unit ?? "shifts", per = p.per ?? "window";
-    const span = per === "rolling" ? `in any ${p.days} ${plural(Number(p.days), "day")} in a row` : SPAN[per];
+    const span = (per === "rolling" ? `in any ${p.days} ${plural(Number(p.days), "day")} in a row` : SPAN[per]) + (p.only_with_vacation ? ", for anyone with vacation during the interval" : "");
     if (unit === "shifts") return n === 0 && p.op !== "min" ? `No ${describeMatch(p.match, names, 1)} ${span}` : `${most} ${n} ${describeMatch(p.match, names, n)} ${span}`;
     if (unit === "hours") return `${most} ${n} ${plural(n, "hour")} of ${describeMatch(p.match, names)} ${span}`;
     const [one, many] = PERIOD[per] ?? ["period", "periods"];

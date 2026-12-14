@@ -329,6 +329,9 @@ def personal_over_short(P: Problem, r: Resident, shifts, q):
                 max(0, q["min"] - len(worked)) if q.get("min") else 0)
     if k == "count":
         return _count(P, shifts, q)
+    if k == "calendar_weekend_off":
+        free = _free_days(P, r, shifts)
+        return 0, max(0, min(q["n"], len(P.calendar_weekends(q))) - sum(1 for g in P.calendar_weekends(q) if all(e in free for e in g)))
     if k == "calendar_day_off":
         return 0, sum(max(0, q["n"] - sum(1 for e in g if e in free)) for g in P.calendar_days_off(q)
                       for free in [_free_days(P, r, shifts)])
@@ -438,6 +441,7 @@ def soft_metrics(P: Problem, assignment):
         for k, v in soft_resident(P, r, worked(P, r, assignment), share).items():
             tot[k] = tot.get(k, 0) + v
     tot["extra places used"] = extra_places(P, assignment)
+    tot.update(wanted_open(P, assignment))
     for k, v in pair_metrics(P, assignment).items():
         tot[k] = tot.get(k, 0) + v
     return tot
@@ -461,12 +465,26 @@ def duty_stats(P: Problem, assignment):
 
 
 def extra_places(P: Problem, assignment):
-    """Optional places used: people on a shift beyond its minimum headcount (never beyond its maximum)."""
+    """Optional places used: people on a shift beyond its minimum headcount (never beyond its maximum). Places a
+    goal asks to fill when possible (want) are not counted here."""
     filled = {}
     for keys in assignment.values():
         for k in keys:
             filled[k] = filled.get(k, 0) + 1
-    return sum(max(0, filled.get(s.key, 0) - s.need) for s in P.slot_list)
+    return sum(max(0, filled.get(s.key, 0) - s.want) for s in P.slot_list)
+
+
+def wanted_open(P: Problem, assignment):
+    """For each goal to fill optional places when possible: those places left empty."""
+    filled = {}
+    for keys in assignment.values():
+        for k in keys:
+            filled[k] = filled.get(k, 0) + 1
+    out = {st: 0 for st in P.want_stages}
+    for s in P.slot_list:
+        if s.want_stage:
+            out[s.want_stage] += min(s.want - s.need, max(0, s.want - max(filled.get(s.key, 0), s.need)))
+    return out
 
 
 def personal_detail(P: Problem, r: Resident, shifts, q):
@@ -497,6 +515,13 @@ def personal_detail(P: Problem, r: Resident, shifts, q):
             if over or short:
                 on = [g for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts)]
                 out.append((max(min(on[0]), 0) if on else 0, f"{len(on)} of {len(groups)} {q.get('per')}s with one ({'over' if over else 'short'} by {over or short:g})"))
+        return out
+    if k == "calendar_weekend_off":
+        free = _free_days(P, r, shifts)
+        wk = P.calendar_weekends(q)
+        got = sum(1 for g in wk if all(e in free for e in g))
+        if got < min(q["n"], len(wk)):
+            out.append((wk[0][0] if wk else 0, f"{got} whole weekend{'' if got == 1 else 's'} off (Saturday and Sunday, midnight to midnight); at least {min(q['n'], len(wk))}"))
         return out
     if k == "calendar_day_off":
         free = _free_days(P, r, shifts)

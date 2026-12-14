@@ -431,6 +431,23 @@ administrator. A swap requested before 12 Dec has no other people to wait for an
 `src/components/swap-finder.tsx`, `swap-planner.tsx`, `swap-grid.tsx`, `swap-request-card.tsx`, `src/app/(admin)/swaps/`,
 `src/app/me/swaps/`; migrations `0008_swaps`, `0014_graduation_year_swap_parties`.)
 
+**Three more kinds of rule (13 Dec 2026).**
+* **Count rules "only with vacation"**: a count rule (such as "at most 1 Wednesday night per interval") can apply only to
+  people with approved vacation during the interval. Other time off (required time off, requests off) does not count.
+* **Whole weekends off** (soft only): at least N weekends per interval with Saturday and Sunday both free from midnight to
+  midnight (no shift time, no academic time). Only weekends wholly inside the interval count, and a Friday night shift
+  ending Saturday morning uses that weekend.
+* **Fill optional places when possible** (soft only, whole group): the places above a shift's minimum headcount on the
+  chosen shifts (a "surplus" shift such as a dugout) are filled when people have room, as a goal at the rule's priority.
+  The engine keeps them on the coverage rows: they never leave a required place open, never put anyone over their
+  contract maximum, and are not counted as "extra places used". Like every goal, a lower priority yields to the goals
+  above it, so at a middle priority a place stays empty whenever filling it would make a higher goal (day/evening/night
+  balance, say) worse.
+
+The keyword reader understands all three as Cade worded them. (`../cadence/problem.py` `want`/`want_stage` and
+`calendar_weekend_off`, `../cadence/solver.py` coverage rows, `../cadence/validator.py` `wanted_open`;
+`tests/test_wanted_places.py`, `tests/rules-dec13-check.ts`.)
+
 **Equity Dashboard and graduation year (12 Dec 2026).** Participants have an optional **graduation year** ("Recommended for
 Data Tracking") on their form, in the participants list, and in **Import people**: a graduation-year column in the file
 is read, each person's year can be typed in the preview, and one year can be given to everyone without one. The **Equity
@@ -589,7 +606,7 @@ with the device:
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` (UT Houston's three rules of 13 Dec, added once) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` and `0016_uth_vacation_wednesday_weekend_dugout` (UT Houston's rules of 13 Dec, added once) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
 
 ## Tests
 
@@ -628,6 +645,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once; one declines; backup days; cover declined; approve anyway (about 5 minutes)
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
+    npm run db:reset && npx tsx tests/rules-dec13-check.ts  # 11 checks: vacation-only Wednesday nights, whole weekend off, filling a surplus shift: read, compiled, scheduled
     npm run db:reset && npx tsx tests/equity-check.ts  # 20 checks: mean/median/mode, counts and class figures by hand, the two new rules read and compiled
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)
     npm run db:reset && node e2e/editor-change.cjs    # 17 checks: double-click to change a shift (open, has room, swap, off, an empty day), saved within each shift's maximum (about 2 minutes)

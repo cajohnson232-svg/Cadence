@@ -50,6 +50,7 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
   count: (q) => ({ kind: "count", match: q.match ?? {}, op: q.op, n: q.n, unit: q.unit ?? "shifts", per: q.per ?? "window", ...(q.days ? { days: q.days } : {}) }),
   sequence: (q) => ({ kind: "sequence", first: q.first, then: q.then ?? {}, direction: q.direction ?? "after", within: q.within ?? 1 }),
   calendar_day_off: (q) => ({ kind: "calendar_day_off", n: q.n ?? 1, days: q.days ?? 7 }),
+  calendar_weekend_off: (q) => ({ kind: "calendar_weekend_off", n: q.n ?? 1 }),
 };
 export const PERSONAL_TEMPLATES = new Set(Object.keys(PERSONAL));
 // the general rules: each one is its own rule, so they add up instead of the most specific one winning
@@ -154,6 +155,12 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     stageOf.set(p0, name);
     order.push([p0, 30, name]);
   }
+  // shifts whose places above the minimum are filled when possible: each rule a goal of its own (it lives on the
+  // coverage rows, so it never shares a stage with personal rules), at its rule's priority
+  const fills = live.filter((r) => r.template === "fill_optional_places" && r.level === "SOFT" && r.scope === "PROGRAM");
+  const fillStage = new Map(fills.map((r, i) => [r.id, `P${r.priority ?? 99}: ${ruleText(r.template, r.params, names)}`.slice(0, 86) + (fills.length > 1 ? ` #${i + 1}` : "")]));
+  for (const r of fills) order.push([r.priority ?? 99, 31, fillStage.get(r.id)!]);
+  const wantedPlaces = fills.flatMap((r) => (r.params.shift_ids ?? []).map((ref: string) => ({ ref, stage: fillStage.get(r.id) })));
   const goalOrder = order.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
   const SPEC: Record<string, number> = { PROGRAM: 0, INSTITUTION: 1, ROLE: 2, PARTICIPANT: 3 };
   /** The rules of one kind that apply to this person: only the most specifically set ones (person over role over
@@ -309,10 +316,12 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
     }
     for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
-    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off"])
+    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off", "calendar_weekend_off"])
       for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
     for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
-    for (const r of rulesFor(p, sites, GENERAL, true)) add(r, r.level === "HARD");
+    // a count rule "only with vacation" applies to people with approved vacation during the interval
+    const onVacation = off.some((t) => t.participantId === p.id && t.kind === "VACATION" && t.status === "APPROVED");
+    for (const r of rulesFor(p, sites, GENERAL, true)) if (!(r.template === "count" && r.params?.only_with_vacation && !onVacation)) add(r, r.level === "HARD");
     if (draft && PERSONAL[draft.template] && (draft.scope === "PROGRAM" || (draft.scope === "PARTICIPANT" && draft.ids.has(p.id))
       || (draft.scope === "ROLE" && draft.ids.has(p.roleId)) || (draft.scope === "INSTITUTION" && [...draft.ids].some((i) => sites.has(i as string)))))
       add(draft, false);                              // a rule being written: counted (never enforced) to show where it applies
@@ -492,7 +501,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     name: `${iv.name} (${ymd(start)} to ${ymd(end)})`, start_date: ymd(start), n_days: n,
     category_order: catList.map((c) => cat(c.id)), night_categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)),
     balance_groups: Object.fromEntries(catList.map((c) => [cat(c.id), c.balanceGroup || cat(c.id)])),
-    pod_pairs: podPairs, rules: cfgRules, goal_order: goalOrder, shift_templates: templates, academic_time: academic, residents, history,
+    pod_pairs: podPairs, rules: cfgRules, goal_order: goalOrder, wanted_places: wantedPlaces, shift_templates: templates, academic_time: academic, residents, history,
     ...(twoPerson.length ? { pairs: twoPerson } : {}),
     ...(backup.length ? { backup } : {}),
   };
