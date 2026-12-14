@@ -12,7 +12,7 @@ from collections import defaultdict
 from math import gcd
 import numpy as np
 from scipy import sparse
-from .problem import Problem, Resident, DAY, STAGES, COVER_STAGES, WEEKEND_DAYS, in_window
+from .problem import Problem, Resident, DAY, STAGES, COVER_STAGES, WEEKEND_DAYS, REQUIRED_STAGE, in_window
 
 WEEK = 7 * DAY
 
@@ -107,14 +107,33 @@ class Block:
             byday_all[s.day].append(s)
         X = lambda s: x[s.key]                                                    # noqa: E731
         work = lambda d: [(X(s), 1) for s in byday.get(d, ())]                    # noqa: E731
+        cwork = lambda d: [(X(s), 1) for s in byday.get(d, ()) if s.counts]      # noqa: E731  shifts that count
         night = lambda d: [(X(s), 1) for s in byday.get(d, ()) if P.is_night(s)]  # noqa: E731
         neg = lambda t: [(v, -c) for v, c in t]                                   # noqa: E731
         days = range(-H, n)
 
-        # one shift per calendar day
+        # one shift per calendar day. A shift that does not count toward the total (an exam) may share its day with one
+        # that does, when the rest between them is long enough (an exam in the morning, a night that evening).
         for d in days:
-            if len(byday.get(d, ())) > 1:
-                self._row(work(d), hi=1)
+            ss = byday.get(d, ())
+            if len(ss) <= 1:
+                continue
+            c, nc = [t for t in ss if t.counts], [t for t in ss if not t.counts]
+            if len(c) > 1:
+                self._row([(X(t), 1) for t in c], hi=1)
+            if len(nc) > 1:
+                self._row([(X(t), 1) for t in nc], hi=1)
+            for a in nc:
+                for b in c:
+                    if not P.same_day_ok(a, b, r):
+                        self._row([(X(a), 1), (X(b), 1)], hi=1)
+        # a day that may hold two shifts gets one "worked" variable (>= each of its shifts), so counting days stays exact
+        dayw = {}
+        for d in days:
+            ss = byday_all.get(d, ())
+            if len(ss) > 1 and any(not t.counts for t in ss):
+                dayw[d] = self._aux("min", 0, 1, [([(X(t), -1)], 0) for t in ss])
+        dwork = lambda d: [(dayw[d], 1)] if d in dayw else work(d)               # noqa: E731  1 if the day is worked
 
         # at most L days worked in a row: every L+1 consecutive days hold at most L shifts (one per day, above).
         # Only windows where every day can be a day worked can break it; history days are fixed at what was worked.
@@ -127,6 +146,8 @@ class Block:
             for d in acad:
                 rows = [([(X(s), -1)], 0) for s in byday.get(d, ())] + [(night(d - 1), 1)]
                 worked[d] = [(self._aux("min", 0, 1, rows), 1)]
+            for d, v in dayw.items():
+                worked.setdefault(d, [(v, 1)])
             work_all = lambda d: [(X(s), 1) for s in byday_all.get(d, ())]          # noqa: E731
             for w in range(-H, n - L):
                 window = range(w, w + L + 1)
@@ -137,11 +158,14 @@ class Block:
 
         # rest after a shift >= its own length (carries across the block boundary)
         for a in mine:
-            need = P.rest_after(a, r)
             for d in (a.day + 1, a.day + 2, a.day + 3):
-                clash = [b for b in byday.get(d, ()) if b.start - a.end < need and not b.hist]
-                if clash:
-                    self._row([(X(a), 1)] + [(X(b), 1) for b in clash], hi=1)
+                clash = [b for b in byday.get(d, ()) if b.start - a.end < P.rest_need(a, b, r) and not b.hist]
+                c = [b for b in clash if b.counts]              # at most one of these a day: one row for them all
+                if c:
+                    self._row([(X(a), 1)] + [(X(b), 1) for b in c], hi=1)
+                for b in clash:                                 # one that does not count may share its day: its own row
+                    if not b.counts:
+                        self._row([(X(a), 1), (X(b), 1)], hi=1)
 
         # rolling 7-day clinical-time limit, on EVERY window that starts at a possible shift
         # start or ends at a possible shift end (the only places a maximum can occur).
@@ -201,7 +225,9 @@ class Block:
             rows = []
             for d in range(c // DAY - 2, c // DAY + 3):
                 hit = [(X(s), 1) for s in byday_all.get(d, ()) if s.start < c + DAY and s.end > c]
-                if hit:
+                if hit and d in dayw:                # two shifts that day: each one alone takes the 24h away
+                    rows += [([t], 1) for t in hit]
+                elif hit:
                     rows.append((hit, 1))
             for a, working in excused:
                 if c < a.end and a.start < c + DAY:
@@ -223,10 +249,11 @@ class Block:
                     continue
             self._row([(f, 1) for c, f in free.items() if d * DAY <= c and c + DAY <= d * DAY + WEEK], lo=1)
 
-        # contract: maximum is hard; shortfall below the minimum is a slack (stage 2)
-        count = [(X(s), 1) for s in slots]
+        # contract: maximum is hard; shortfall below the minimum is a slack (stage 2). Only shifts that count.
+        cslots = [s for s in slots if s.counts]
+        count = [(X(s), 1) for s in cslots]
         if r.minutes_max is not None:            # a contract in hours: minutes worked (shortfall counted in hours)
-            mins = [(X(s), s.dur) for s in slots]
+            mins = [(X(s), s.dur) for s in cslots]
             self._row(mins, hi=r.minutes_max)
             short = self._aux("min", 0, max(r.minutes_min or 0, 0), [(mins, r.minutes_min or 0)])
             self._goal("contract shortfall", short, coef=1 / 60)
@@ -236,7 +263,7 @@ class Block:
             self._goal("contract shortfall", short)
 
         # nights: cap, and number of separate runs
-        self._row([(X(s), 1) for s in slots if P.is_night(s)], hi=R.max_nights)
+        self._row([(X(s), 1) for s in cslots if P.is_night(s)], hi=R.max_nights)
         start = {}
         for d in range(n):
             if night(d):
@@ -248,8 +275,8 @@ class Block:
         for d in range(-1, n - 1):                   # circadian: no backward rotation day to day
             rows = []                                # one count per backward step, however large
             for k in range(1, ncat):
-                late = [(X(s), 1) for s in byday.get(d, ()) if P.cat_order[s.cat] >= k]
-                early = [(X(s), 1) for s in byday.get(d + 1, ()) if P.cat_order[s.cat] < k]
+                late = [(X(s), 1) for s in byday.get(d, ()) if s.counts and P.cat_order[s.cat] >= k]
+                early = [(X(s), 1) for s in byday.get(d + 1, ()) if s.counts and P.cat_order[s.cat] < k]
                 if late and early:
                     rows.append((neg(late) + neg(early), -1))
             if rows:
@@ -257,7 +284,7 @@ class Block:
         for g in sorted({P.balance_group[c] for c in P.cat_order}):
             if (r.id, g) not in share:
                 continue
-            cnt = [(X(s), 10) for s in slots if P.balance_group[s.cat] == g]
+            cnt = [(X(s), 10) for s in cslots if P.balance_group[s.cat] == g]
             tol = int(round(10 * R.balance_tolerance_shifts))
             dev = self._aux("min", 0, 10 * n + share[r.id, g],
                             [(neg(cnt), -share[r.id, g] - tol), (cnt, share[r.id, g] - tol)])
@@ -267,28 +294,28 @@ class Block:
             if prior:
                 v = self._aux("min", 0, 1, [([(st, -1)] + neg(night(e)), -1) for e in prior])
                 self._goal("night runs too close", v, day=d)
-        for s in slots:                              # no overnight shift running into vacation
+        for s in cslots:                             # no overnight shift running into vacation
             if s.end > (s.cal + 1) * DAY and s.cal + 1 in r.vacation:
                 self._goal("nights into vacation", X(s), day=s.day)
         g = P.night_g                                # nights <= 45% of scheduled time
         ex = self._aux("min", 0, 100 * n * DAY, [(
-            [(X(s), -((100 * s.dur if P.is_night(s) else 0) - R.max_night_fraction_pct * s.dur) // g) for s in slots], 0)])
+            [(X(s), -((100 * s.dur if P.is_night(s) else 0) - R.max_night_fraction_pct * s.dur) // g) for s in cslots], 0)])
         self._goal("night share over limit", ex)
         for site, a, b in P.pod_pairs:               # pod balance (e.g. T/M, GP/CC)
             if all(any(s.site == site and s.pod == p and r.pgy >= s.min_pgy and (r.sites is None or site in r.sites)
                        and (r.only_refs is None or s.ref in r.only_refs)
                        for s in P.slot_list) for p in (a, b)):
-                diff = [(X(s), 1 if s.pod == a else -1) for s in slots if s.site == site and s.pod in (a, b)]
+                diff = [(X(s), 1 if s.pod == a else -1) for s in cslots if s.site == site and s.pod in (a, b)]
                 pt = R.pod_tolerance_shifts
                 self._goal("pod balance", self._aux("min", 0, n, [(diff, -pt), (neg(diff), -pt)]))
         if r.site_share:                             # target split between sites, within the tolerance (x100: percent)
             tol = 100 * R.site_share_tolerance_shifts
             for site, pct in sorted(r.site_share.items()):
-                diff = [(X(s), 100 * (s.site == site) - pct) for s in slots]       # 100 x at site - pct x all
+                diff = [(X(s), 100 * (s.site == site) - pct) for s in cslots]      # 100 x at site - pct x all
                 if any(c for _, c in diff):
                     self._goal("site split", self._aux("min", 0, 100 * n, [(diff, -tol), (neg(diff), -tol)]))
         for d in range(0, n - 1):                    # isolated single days off
-            iso = self._aux("min", 0, 1, [(neg(work(d - 1)) + neg(work(d + 1)) + work(d), -1)])
+            iso = self._aux("min", 0, 1, [(neg(dwork(d - 1)) + neg(dwork(d + 1)) + dwork(d), -1)])
             self._goal("isolated days off", iso, day=d)
         extra = self._aux("min", 0, max(R.max_night_runs, 1), [([(v, -1) for v in start.values()], -1)])
         self._goal("extra / over-long night runs", extra)
@@ -327,20 +354,22 @@ class Block:
                 if low <= 0:
                     return
                 v = self._aux("min", 0, low, [(self._merge(terms), low)])
-                if q["hard"]:
+                if q["hard"] and P.required_rule(q):          # a required exam: first of all the goals
+                    self._goal(REQUIRED_STAGE, v, 1 / scale, day)
+                elif q["hard"]:
                     self._goal("contract shortfall", v, 1 / scale, day)
                 else:
                     self._prule_goal(q, v, day, scale)
 
             k = q["kind"]
             if k == "max_shifts":
-                limit([t for d in cur_days for t in work(d)], q["n"])
+                limit([t for d in cur_days for t in cwork(d)], q["n"])
             elif k == "max_nights":
                 limit([t for d in cur_days for t in night(d)], q["n"])
             elif k == "max_night_runs":
                 limit([(v, 1) for d, v in start.items() if win(d)], q["n"])
             elif k in ("max_days_in_a_row", "max_nights_in_a_row"):
-                L, f = q["n"], (work if k == "max_days_in_a_row" else night)
+                L, f = q["n"], (dwork if k == "max_days_in_a_row" else night)
                 for w in range(-H, n - L):
                     window = range(w, w + L + 1)
                     if w + L >= 0 and any(win(e) for e in window if e >= 0) and all(f(e) for e in window):
@@ -349,7 +378,7 @@ class Block:
                 for w in range(-6, n):
                     window = [e for e in range(w, w + 7) if e >= -H]
                     if any(e >= 0 and e < n and win(e) for e in window):
-                        limit([t for e in window for t in work(e)], q["n"], day=max(w, 0))
+                        limit([t for e in window for t in cwork(e)], q["n"], day=max(w, 0))
             elif k == "no_night_then_day":
                 for d in range(-1, n - 1):
                     if win(d + 1) and d + 1 >= 0:
@@ -381,8 +410,8 @@ class Block:
                 cap = int(round(q["n"] * 60)) if hours else int(q["n"])
                 groups = P.count_groups(q)
 
-                def matching(days, f=f, hours=hours):
-                    return [(X(s), s.dur if hours else 1) for e in days for s in byday.get(e, ()) if P.matches(f, s)]
+                def matching(days, f=f, hours=hours):        # a shift that does not count is counted only when named
+                    return [(X(s), s.dur if hours else 1) for e in days for s in byday.get(e, ()) if P.count_matches(f, s)]
                 if unit in ("shifts", "hours"):
                     for g in groups:
                         (limit if op == "max" else at_least)(matching(g), cap, day=max(g[0], 0), scale=60 if hours else 1)

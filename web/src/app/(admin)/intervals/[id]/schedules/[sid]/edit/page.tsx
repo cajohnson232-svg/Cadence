@@ -63,7 +63,8 @@ export default async function EditSchedule({ params, searchParams }: { params: P
       </div>
       <ScheduleEditor sid={sid} label={sch.label ?? "this schedule"} reviewHref={review} days={days} people={people} initialRows={rows} initialCheck={check} slots={slots}
         colors={colors} codes={codes} sites={Object.fromEntries(insts.map((i) => [i.id, i.shortCode]))} check={checkEdit} explain={explainEdit} save={live ? saveLiveEdit : saveEdit}
-        live={live} historyHref={`/intervals/${id}/schedules/${sid}/history`} />
+        live={live} historyHref={`/intervals/${id}/schedules/${sid}/history`}
+        uncounted={(await db.shift.findMany({ where: { programId: iv.programId, countsTowardTotal: false }, select: { id: true } })).map((x) => x.id)} />
     </>
   );
 }

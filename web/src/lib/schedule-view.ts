@@ -6,6 +6,7 @@ type Any = any;
 
 /** The engine's goals in its own order, in the words the admin screens use. Lower is better; 0 = fully met. */
 export const GOALS: Record<string, { label: string; counts: string }> = {
+  "required shifts missed": { label: "Everyone takes their required shifts (an exam)", counts: "required shifts not taken" },
   "open shifts": { label: "Every shift filled", counts: "shifts left open" },
   "contract shortfall": { label: "Everyone reaches their minimum shifts", counts: "shifts short of a minimum" },
   "extra places used": { label: "Extra people only where needed", counts: "people above a shift's minimum headcount (used to get people to their minimum shifts)" },

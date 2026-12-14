@@ -37,6 +37,8 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
     db.institution.findMany({ where: { ...instOf(programId) }, orderBy: { shortCode: "asc" } }),
   ]);
   const rep = sch.report as Any, snap = sch.inputSnapshot as Any;
+  // shifts that do not count toward anyone's total (an exam): shown, but not in the shift or hours count
+  const uncounted = new Set((await db.shift.findMany({ where: { programId, countsTowardTotal: false }, select: { id: true } })).map((x) => x.id));
 
   const n = dayDiff(iv.startDate, iv.endDate) + 1;
   const days = Array.from({ length: n }, (_, i) => addDays(iv.startDate, i));
@@ -110,12 +112,13 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
         for (let j = 1; j <= 5 + n; j++) rr.getCell(j).fill = fill(GREY);
       }
       const shifts = [...(mine.get(pid)?.values() ?? [])].flat();
-      const count = shifts.length, nights = shifts.filter((r) => catById.get(r.categoryId)?.isNight).length;
+      const counted = shifts.filter((r) => !(r.shiftId && uncounted.has(r.shiftId)));
+      const count = counted.length, nights = counted.filter((r) => catById.get(r.categoryId)?.isNight).length;
       const row = ws.getRow(rn++);
       row.getCell(1).value = `${p.lastName}, ${p.firstName}`;
       row.getCell(2).value = p.role.name;
       const cc = row.getCell(3);
-      const ct = contractOf(sn), hrs = shifts.reduce((a, r) => a + (r.endsAt.getTime() - r.startsAt.getTime()) / 3600000, 0);
+      const ct = contractOf(sn), hrs = counted.reduce((a, r) => a + (r.endsAt.getTime() - r.startsAt.getTime()) / 3600000, 0);
       cc.value = ct ? `${contractValue(ct, count, hrs)} / ${contractRange(ct)}${ct.hours ? " h" : ""}` : count;
       if (isOutside(ct, count, hrs)) { cc.font = { bold: true, color: { argb: RED } }; cc.fill = fill(OPEN); }
       row.getCell(4).value = nights || null;

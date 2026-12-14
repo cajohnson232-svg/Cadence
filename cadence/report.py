@@ -34,7 +34,7 @@ def write_html(P: Problem, assignment, path, title, facts):
         for d in range(P.n_days)) + "</tr>"
     rows = [head]
     for r in P.residents:
-        mine = {P.slots[k].day: P.slots[k] for k in assignment.get(r.id, ())}
+        mine = {P.slots[k].day: P.slots[k] for k in sorted(assignment.get(r.id, ()), key=lambda k: P.slots[k].counts)}
         cells = []
         for d in range(P.n_days):
             s = mine.get(d)
@@ -83,12 +83,13 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
         t = P.templates[s.key[1]]
         slots.append({"day": s.day, "cal": s.cal, "template": s.key[1], "ref": s.ref, "special_ref": t.get("special_ref"),
                       "name": s.name, "site": s.site, "pod": s.pod, "category": s.cat, "start": s.start, "end": s.end,
-                      "need": s.need, "max": s.cap, "assigned": sorted(who.get(s.key, []))})
+                      "need": s.need, "max": s.cap, "assigned": sorted(who.get(s.key, [])),
+                      **({} if s.counts else {"counts": False}), **({"any_site": True} if s.any_site else {})})
     share = P.balance_share()
     people = []
     for r in P.residents:
         shifts = validator.worked(P, r, A)
-        cur = [s for s in shifts if not s.hist]
+        cur = [s for s in shifts if not s.hist and s.counts]     # shifts that count toward the total (not an exam)
         peak = 0
         for t in {s.start for s in shifts} | {s.end - 7 * DAY for s in shifts}:
             if t + 7 * DAY <= 0 or t < -P.rules.history_days * DAY:
@@ -96,6 +97,7 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
             peak = max(peak, sum(max(0, min(s.end, t + 7 * DAY) - max(s.start, t)) for s in shifts))
         people.append({
             "id": r.id, "name": r.name, "shifts": len(cur), "shifts_min": r.shifts_min, "shifts_max": r.shifts_max,
+            **({"not_counted": [s.name for s in shifts if not s.hist and not s.counts]} if any(not s.counts and not s.hist for s in shifts) else {}),
             **({"hours_min": (r.minutes_min or 0) / 60, "hours_max": r.minutes_max / 60} if r.minutes_max is not None else {}),
             "hours": sum(s.dur for s in cur) / 60, "nights": sum(1 for s in cur if s.cat in P.night_cats),
             "weekend_shifts": sum(1 for s in cur if P.weekday(s.cal) >= 5),
@@ -115,7 +117,7 @@ def result(P: Problem, run, violations, opens, short, pre_errors, pre_warnings, 
         "past_notes": past_notes(P),
         "validator": {"hard_violations": list(violations), "open_shifts": sum(n for _, n in opens),
                       "total_shifts": sum(s.need for s in P.slot_list), "under_contract_minimum": list(short),
-                      "optional_places": sum(s.cap - s.need for s in P.slot_list), "extra_places_used": validator.extra_places(P, A)},
+                      "optional_places": sum(s.cap - s.need for s in P.slot_list if s.counts), "extra_places_used": validator.extra_places(P, A)},
         "duty": validator.duty_stats(P, A),
         "goals": goals,
         "open": [{"day": o["shift"].day, "cal": o["shift"].cal, "template": o["shift"].key[1], "name": o["shift"].name,

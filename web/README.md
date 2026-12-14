@@ -465,6 +465,24 @@ administrator. A swap requested before 12 Dec has no other people to wait for an
 `0018_shift_history`; tests `tests/test_hours_contract.py`, `tests/test_stop_early.py`, `tests/hours-check.ts`,
 `e2e/live-edit.cjs`.)
 
+**Exams and other shifts that do not count (14 Dec 2026).** Two settings on a shift (Setup → Shifts): **Counts toward each
+person's shift total** (untick for an exam: it shows on the schedule but is left out of everyone's shift count, contract,
+day/evening/night balance, night share and site split; the review page, editor, spreadsheet, calendar and Equity Dashboard
+leave it out too) and **Open to everyone eligible by role, wherever they are assigned** (anyone whose role is eligible may take it, whatever institutions
+they are assigned to). A shift that does not count is still time the person is busy: it can't overlap another shift, it counts
+as a day worked for days in a row, it is in the hours in 7 days, and a day with it is never the day off in 7. It may share its day
+with a later shift when the rest between them is long enough (the rest as long as the shift; the minimum-rest floor, such as
+UT Houston's 11 hours, is for clinical turnarounds and is not applied on either side of it). A hard "at least" rule on such a
+shift (everyone sits the exam once) is a goal of its own, **Everyone takes their required shifts**, ahead of filling open
+shifts, so nobody is taken out of it to cover a clinical shift. Its places above the minimum headcount are never "extra places
+used", and swaps trade it only for the same shift. Usual use: an inactive shift that runs only where a special staffing day adds
+it. UT Houston's ITE (Block 9, 23-26 Feb 2027) was set up this way by migration `0021_uth_ite_exam`: the ITE Exam shift (8am-1pm,
+8-12 a day), exactly one each, no night or 1600 swing the day before (hard), no evening or Wednesday swing the day before
+(soft, priority 1, weight 10), Conference and Chief Days cancelled that week, and T1, T1-Upper, M1, M1-Upper, Critical Care Day
+and Gold Pod Day - Upper added on Thursday 25 Feb. (`../cadence/problem.py` `counts`, `any_site`, `rest_need`,
+`required_rule`; `../cadence/model.py`; `../cadence/validator.py`; `tests/test_exam_shift.py`, `tests/exam-check.ts`;
+migrations `0020_shift_counts_any_institution`, `0021_uth_ite_exam`.)
+
 **Three more kinds of rule (13 Dec 2026).**
 * **Count rules "only with vacation"**: a count rule (such as "at most 1 Wednesday night per interval") can apply only to
   people with approved vacation during the interval. Other time off (required time off, requests off) does not count.
@@ -640,7 +658,7 @@ with the device:
 | `src/lib/rule-interpreter.ts`, `src/components/assist-panel.tsx` | Plain English -> proposed rule |
 | `src/lib/domain.ts` | Academic sessions, allowance counting, conflict notes |
 | `src/lib/calendar.ts` | The .ics feed |
-| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` and `0016_uth_vacation_wednesday_weekend_dugout` (UT Houston's rules of 13 Dec, added once), `0017_requests_by_date_roles_in_hours` and `0018_shift_history` and `0019_uth_block8_admin_final` (a draft Block 8 run for UT Houston copied from the shift admin's final schedule, rules not applied; added once) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
+| `prisma/migrations/` | `0001_init` (tables), `0002_constraints` (no overlapping assignments or intervals, one published schedule per interval, ...) and `0003_schedule_runs` (engine runs: one at a time per interval, only a finished schedule can be published) and `0004_accounts` (passwords, one-time links, sign-in limits) and `0005_assignments_backup` (assignments per interval, site shares and date windows, required time off, personal academic days, backup shifts, previous-interval shifts; clears old per-assignment counts) and `0006_days_in_a_row` (adds the "Max days worked in a row" rule, 6, to existing programs) and `0007_rule_targets_publish_ai` (several targets per rule, draft/published, who reviewed a rule, the AI conversations; existing rules are published, those needing review become drafts) and `0008_swaps` (swap requests) and `0014_graduation_year_swap_parties` (graduation year; everyone in a swap accepting it) and `0015_uth_wednesday_nights_calendar_day_off` and `0016_uth_vacation_wednesday_weekend_dugout` (UT Houston's rules of 13 Dec, added once), `0017_requests_by_date_roles_in_hours` and `0018_shift_history` and `0020_shift_counts_any_institution` (a shift that does not count, a shift open to every institution) and `0021_uth_ite_exam` (UT Houston's ITE week) and `0019_uth_block8_admin_final` (a draft Block 8 run for UT Houston copied from the shift admin's final schedule, rules not applied; added once) and `0009_systems_notifications` (systems; institutions move to the system; system and company administrators; temporary passwords; notifications; the support log) |
 
 ## Tests
 
@@ -681,6 +699,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
+    npm run db:reset && npx tsx tests/exam-check.ts   # 19 checks: an exam shift on four special days, exactly one each, compiled, scheduled, saved (about 2 minutes)
     npm run db:reset && npx tsx tests/rules-dec13-check.ts  # 11 checks: vacation-only Wednesday nights, whole weekend off, filling a surplus shift: read, compiled, scheduled
     npm run db:reset && npx tsx tests/equity-check.ts  # 20 checks: mean/median/mode, counts and class figures by hand, the two new rules read and compiled
     npm run db:reset && node e2e/upload.cjs           # download a run, edit shifts and backup days in the workbook / CSV, upload, publish; every refusal (about 2 minutes)

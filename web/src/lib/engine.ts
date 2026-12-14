@@ -74,6 +74,7 @@ export async function eligibilityMismatches(intervalId: string, cfg: Any): Promi
     db.participant.findMany({ where: { programId: iv.programId } }),
   ]);
   const instOf = new Map(shifts.map((x) => [x.id, x.institutionId])), nameOf = new Map(shifts.map((x) => [x.id, x.name]));
+  const anyInst = new Set(shifts.filter((x) => x.anyInstitution).map((x) => x.id));       // open to every institution's people
   const g = new Map(grid.map((x) => [x.shiftId + "|" + x.roleId, x.eligible]));
   const role = new Map(people.map((x) => [x.id, x.roleId])), who = new Map(people.map((x) => [x.id, `${x.firstName} ${x.lastName}`]));
   const out: string[] = [];
@@ -84,7 +85,7 @@ export async function eligibilityMismatches(intervalId: string, cfg: Any): Promi
       const told = r.only_shifts ? r.only_shifts.includes(t.ref) : r.pgy >= (t.min_pgy ?? 1);
       if (!told) continue;                                             // refusing more than the grid would is never unsafe
       const inst = instOf.get(t.ref);
-      const ok = !!inst && (g.get(t.ref + "|" + role.get(r.id)) ?? true) && (!places || places.has(inst));
+      const ok = !!inst && (g.get(t.ref + "|" + role.get(r.id)) ?? true) && (!places || places.has(inst) || anyInst.has(t.ref));
       if (!ok) out.push(`${who.get(r.id) ?? r.id} on ${nameOf.get(t.ref) ?? t.name}`);
     }
   }
@@ -331,7 +332,7 @@ export async function cancelRun(id: string): Promise<boolean> {
 }
 
 const GOAL: Record<string, string> = {
-  "open shifts": "filling open shifts", "contract shortfall": "contract minimums", "backward rotations": "forward rotation",
+  "required shifts missed": "required shifts (an exam)", "open shifts": "filling open shifts", "contract shortfall": "contract minimums", "backward rotations": "forward rotation",
   "day/evening/night balance": "balance across shift types", "night runs too close": "spacing between runs of nights",
   "nights into vacation": "nights before vacation", "night share over limit": "share of nights", "pod balance": "balance between areas",
   "isolated days off": "keeping days off together", "extra / over-long night runs": "runs of nights", "requests off missed": "requests off",

@@ -69,7 +69,7 @@ async function context(s: Session, sch: Any): Promise<ScheduleContext> {
   const open = rows.filter((r) => !r.participantId).length;
   return {
     ai, days, people: ppl, slots,
-    goals: ((rep?.goals ?? []) as Any[]).filter((g) => !["open shifts", "contract shortfall", "extra places used"].includes(g.name)).map((g) => ({ stage: g.name, label: GOALS[g.name]?.label ?? g.name, score: Math.round(g.score * 10) / 10 })),
+    goals: ((rep?.goals ?? []) as Any[]).filter((g) => !["required shifts missed", "open shifts", "contract shortfall", "extra places used"].includes(g.name)).map((g) => ({ stage: g.name, label: GOALS[g.name]?.label ?? g.name, score: Math.round(g.score * 10) / 10 })),
     problems: [...((rep?.validator?.hard_violations ?? []) as string[]).slice(0, 15), ...(open ? [`${open} shift place(s) open`] : [])],
     pastReasons: reasons.map((r) => r.content.slice(0, 300)),
     rules: compiled.compiledRules.filter((c) => c.origin === "Rule" && c.engine === "enforced").map((c) => `${c.text} (${c.appliesTo}, ${c.level === "HARD" ? "hard" : `soft p${c.priority}`})`),

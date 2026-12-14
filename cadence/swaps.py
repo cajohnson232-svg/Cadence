@@ -33,7 +33,7 @@ from . import validator, backup
 WEIGHTS = {"simplicity": 30, "equivalence": 25, "balance": 20, "preferences": 15, "history": 10}
 # the built-in goals in words, for listing what a swap makes worse
 GOAL_WORDS = {
-    "contract shortfall": "shifts below their contract minimum", "backward rotations": "forward rotation (a backward rotation)",
+    "required shifts missed": "a required shift (an exam) missed", "contract shortfall": "shifts below their contract minimum", "backward rotations": "forward rotation (a backward rotation)",
     "day/evening/night balance": "day / evening / night balance", "night runs too close": "days between runs of nights",
     "nights into vacation": "no night shift heading into vacation", "night share over limit": "share of nights",
     "isolated days off": "days off kept together (an isolated day off)", "extra / over-long night runs": "one run of nights (an extra or over-long run)",
@@ -189,7 +189,7 @@ class Swaps:
             s = P.slots[it.key]
             if P.static_block_reason(r, s) is not None:
                 return False
-            if any(x.start < s.end + P.rest_after(x, r) and s.start < x.end + P.rest_after(s, r) for x in keep if x.key != s.key):
+            if any(x.start < s.end + P.rest_need(x, s, r) and s.start < x.end + P.rest_need(s, x, r) for x in keep if x.key != s.key):
                 return False
             return not any(it.day == d for _, d in self.B.get(rid, []))       # nobody works a shift on their backup day
         held = [b for b in self.B.get(rid, []) if not (giving is not None and giving.kind == "backup" and giving.key == b)]
@@ -202,7 +202,12 @@ class Swaps:
         P, t0 = self.P, time.time()
         late = lambda: time.time() - t0 > seconds                                   # noqa: E731
         others = [r.id for r in P.residents if r.id != requester]
-        near = lambda it: abs(it.day - target.day) <= window and it.key != target.key   # noqa: E731
+        def alike(it):              # an exam (a shift that does not count) trades only for the same exam, and the reverse
+            if it.kind != "shift" or target.kind != "shift":
+                return True
+            a, b = P.slots[it.key], P.slots[target.key]
+            return a.counts == b.counts and (b.counts or a.ref == b.ref)
+        near = lambda it: abs(it.day - target.day) <= window and it.key != target.key and alike(it)   # noqa: E731
         found, seen = [], set()
 
         def add(kind, moves):
@@ -356,9 +361,10 @@ class Swaps:
         bal, net = 0.0, {}
         for rid in people:
             r = P.by_id[rid]
-            dn = sum(1 for it in gets[rid] if it.kind == "shift") - sum(1 for it in gives[rid] if it.kind == "shift")
-            dh = sum(it.hours for it in gets[rid] if it.kind == "shift") - sum(it.hours for it in gives[rid] if it.kind == "shift")
-            n0 = len([k for k in self.A[rid] if not P.slots[k].hist])
+            counted = lambda it: it.kind == "shift" and P.slots[it.key].counts          # noqa: E731
+            dn = sum(1 for it in gets[rid] if counted(it)) - sum(1 for it in gives[rid] if counted(it))
+            dh = sum(it.hours for it in gets[rid] if counted(it)) - sum(it.hours for it in gives[rid] if counted(it))
+            n0 = len([k for k in self.A[rid] if not P.slots[k].hist and P.slots[k].counts])
             dist = lambda n: max(0, r.shifts_min - n) + max(0, n - r.shifts_max)    # noqa: E731
             bal += dist(n0) - dist(n0 + dn)
             net[rid] = {"shifts": dn, "hours": round(dh, 2), "now": n0 + dn, "min": r.shifts_min, "max": r.shifts_max}

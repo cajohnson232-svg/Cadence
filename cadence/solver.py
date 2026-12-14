@@ -28,7 +28,7 @@ WEEK = 7 * DAY
 # ---------------------------------------------------------------------------
 def precheck(P: Problem):
     errors, warnings = [], []
-    R, S, rules = P.residents, P.slot_list, P.rules
+    R, S, rules = P.residents, [s for s in P.slot_list if s.counts], P.rules     # an exam and the like are not capacity
     # days (the day a shift belongs to) on which each resident could work at least one shift
     can = {r.id: defaultdict(int) for r in R}
     for s in S:
@@ -126,7 +126,25 @@ def greedy(P: Problem):
         for s in P.slot_list:
             if P.pinned_on(r, s) and s.key in ok_static[r.id] and s.day not in byday[r.id]:
                 assignment[r.id].append(s.key); load[r.id].append(s); byday[r.id][s.day] = s
-                count[r.id] += 1; nights[r.id] += P.is_night(s); taken[s.key] += 1
+                count[r.id] += s.counts; nights[r.id] += P.is_night(s) and s.counts; taken[s.key] += 1
+    # a hard rule that asks for at least n of a named shift that does not count (everyone sits the exam once): placed
+    # first, on the day with the fewest people so far, so the clinical shifts are then fitted around it
+    for r in R:
+        for q in r.prules:
+            f = q.get("match") or {}
+            if not (q["kind"] == "count" and q["hard"] and q.get("op") == "min" and q.get("unit", "shifts") == "shifts"
+                    and f.get("refs")):
+                continue
+            pool = [s for s in P.slot_list if not s.counts and s.ref in f["refs"] and in_window(q, s.day)]
+            got = sum(1 for k in assignment[r.id] if P.slots[k] in pool)
+            for s in sorted(pool, key=lambda s: (taken[s.key] / max(s.cap, 1), rng.random())):
+                if got >= int(q["n"]):
+                    break
+                if taken[s.key] >= s.cap or s.key not in ok_static[r.id] or s.day in byday[r.id]:
+                    continue
+                if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
+                    assignment[r.id].append(s.key); load[r.id].append(s); byday[r.id][s.day] = s
+                    taken[s.key] += 1; got += 1
     units = [s for s in P.slot_list for _ in range(max(0, s.need - taken[s.key]))]
     units.sort(key=lambda s: (0 if P.is_night(s) else 1, s.day, -s.min_pgy, s.start))
     # each resident's fair number of nights: aim to work them as ONE run
@@ -138,14 +156,14 @@ def greedy(P: Problem):
         cands = []
         for r in R:
             bd = byday[r.id]
-            if s.key not in ok_static[r.id] or s.day in bd or count[r.id] >= r.shifts_max:
+            if s.key not in ok_static[r.id] or s.day in bd or (s.counts and count[r.id] >= r.shifts_max):
                 continue
             if is_n and nights[r.id] >= P.R(r).max_nights:
                 continue
             prev, nxt = bd.get(s.day - 1), bd.get(s.day + 1)
-            if prev and s.start - prev.end < P.rest_after(prev, r):
+            if prev and s.start - prev.end < P.rest_need(prev, s, r):
                 continue
-            if nxt and nxt.start - s.end < P.rest_after(s, r):
+            if nxt and nxt.start - s.end < P.rest_need(s, nxt, r):
                 continue
             back = int(bool(prev and P.cat_order[s.cat] < P.cat_order[prev.cat])
                        or bool(nxt and P.cat_order[nxt.cat] < P.cat_order[s.cat]))
@@ -161,14 +179,14 @@ def greedy(P: Problem):
             if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
                 assignment[r.id].append(s.key)
                 load[r.id].append(s); byday[r.id][s.day] = s
-                count[r.id] += 1; nights[r.id] += is_n
+                count[r.id] += s.counts; nights[r.id] += is_n and s.counts
                 break
     # anyone still under their contract minimum may take an optional place (a shift with room above its minimum)
     filled = defaultdict(int)
     for keys in assignment.values():
         for k in keys:
             filled[k] += 1
-    spare = [s for s in P.slot_list if s.cap > s.need]
+    spare = [s for s in P.slot_list if s.cap > s.need and s.counts]
     for r in sorted(R, key=lambda r: count[r.id] - r.shifts_min):
         for s in rng.sample(spare, len(spare)):
             if count[r.id] >= r.shifts_min:
@@ -210,18 +228,20 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0, stop=lambda: False):
     share = P.balance_share()
     ids = [r.id for r in P.residents]
     ok = {r.id: {s.key for s in P.slot_list if P.static_block_reason(r, s) is None} for r in P.residents}
-    cur = {rid: {P.slots[k].day: P.slots[k] for k in assignment[rid]} for rid in ids}
+    # shifts that do not count toward the total (an exam) stay where they are: the moves below work around them
+    keep = {rid: [P.slots[k] for k in assignment[rid] if not P.slots[k].counts] for rid in ids}
+    cur = {rid: {P.slots[k].day: P.slots[k] for k in assignment[rid] if P.slots[k].counts} for rid in ids}
     filled = defaultdict(int)
     for rid in ids:
-        for s in cur[rid].values():
+        for s in list(cur[rid].values()) + keep[rid]:
             filled[s.key] += 1
 
     def vec(rid, bd):
-        m = validator.soft_resident(P, P.by_id[rid], P.hist[rid] + list(bd.values()), share)
+        m = validator.soft_resident(P, P.by_id[rid], P.hist[rid] + keep[rid] + list(bd.values()), share)
         return tuple(m[s] for s in P.block_stages)
 
     def feas(rid, bd):
-        return not validator.check_resident(P, P.by_id[rid], P.hist[rid] + list(bd.values()), check_min=False)
+        return not validator.check_resident(P, P.by_id[rid], P.hist[rid] + keep[rid] + list(bd.values()), check_min=False)
 
     involves = defaultdict(list)
     for q in P.pairs:
@@ -232,8 +252,9 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0, stop=lambda: False):
         qs = {id(q): q for rid in changes for q in involves[rid]}.values()
         soft_old = soft_new = 0
         for q in qs:
-            old = P.pair_breaches(q, list(cur[q["a"]].values()), list(cur[q["b"]].values()))
-            new = P.pair_breaches(q, list(changes.get(q["a"], cur[q["a"]]).values()), list(changes.get(q["b"], cur[q["b"]]).values()))
+            old = P.pair_breaches(q, list(cur[q["a"]].values()) + keep[q["a"]], list(cur[q["b"]].values()) + keep[q["b"]])
+            new = P.pair_breaches(q, list(changes.get(q["a"], cur[q["a"]]).values()) + keep[q["a"]],
+                                  list(changes.get(q["b"], cur[q["b"]]).values()) + keep[q["b"]])
             if q["hard"] and new > old:
                 return False
             if not q["hard"]:
@@ -311,14 +332,14 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0, stop=lambda: False):
         return False
 
     V = {rid: vec(rid, cur[rid]) for rid in ids}
-    spare = [s for s in P.slot_list if s.cap > s.need]
+    spare = [s for s in P.slot_list if s.cap > s.need and s.counts]
     moves, improved = 0, True
     while improved and time.time() - t0 < seconds and not stop():
         improved = False
         got = compound(1500 * len(ids)) if moves else 0
         moves += got
-        for s in P.slot_list:                                # fill anything still open
-            while filled[s.key] < s.need:
+        for s in P.slot_list:                                # fill anything still open (not an exam: left to the exact model)
+            while s.counts and filled[s.key] < s.need:
                 for rid in rng.sample(ids, len(ids)):
                     if s.key in ok[rid] and s.day not in cur[rid] and len(cur[rid]) < P.by_id[rid].shifts_max:
                         nb = with_(cur[rid], s.day, s)
@@ -372,7 +393,7 @@ def polish(P: Problem, assignment, seconds=60.0, seed=0, stop=lambda: False):
         if got:
             improved = True
     moves += compound(1500 * len(ids))
-    return {rid: [s.key for s in cur[rid].values()] for rid in ids}, moves
+    return {rid: [s.key for s in cur[rid].values()] + [s.key for s in keep[rid]] for rid in ids}, moves
 
 
 def _gap(s, filled):
@@ -393,11 +414,12 @@ def trim_extras(P: Problem, assignment):
     for s in P.slot_list:
         if filled[s.key] <= s.want:                       # places to fill when possible are not given back
             continue
-        holders = sorted((rid for rid, keys in A.items() if s.key in keys), key=lambda rid: P.by_id[rid].shifts_min - len(A[rid]))
+        counted = lambda rid: sum(P.slots[k].counts for k in A[rid])                       # noqa: E731
+        holders = sorted((rid for rid, keys in A.items() if s.key in keys), key=lambda rid: P.by_id[rid].shifts_min - counted(rid))
         for rid in holders:
             if filled[s.key] <= s.want:
                 break
-            if len(A[rid]) > P.by_id[rid].shifts_min:
+            if counted(rid) > P.by_id[rid].shifts_min:
                 trial = dict(A); trial[rid] = [k for k in A[rid] if k != s.key]
                 if any(P.pair_breaches(q, [P.slots[k] for k in trial[q["a"]]], [P.slots[k] for k in trial[q["b"]]])
                        > P.pair_breaches(q, [P.slots[k] for k in A[q["a"]]], [P.slots[k] for k in A[q["b"]]])
@@ -713,7 +735,7 @@ class Scheduler:
         P, rng, n = self.P, self.rng, self.P.n_days
         ids = [r.id for r in P.residents]
         stage = self.P.stages[j]
-        if stage == self.P.stages[0]:
+        if stage == "open shifts":
             opens = [s for s in P.slot_list if self.filled[s.key] < s.need]
             s = rng.choice(opens)
             m, w = [(16, 2), (10, 4), (22, 1), (6, 10), (12, 3)][it % 5]
@@ -809,18 +831,18 @@ class Scheduler:
                 raise ValueError(f"the schedule to start from breaks {len(V)} hard rule(s), e.g. {V[0]}")
             g = {r.id: list(initial.get(r.id, [])) for r in P.residents}
             self.load(g)
-            self.log(f"Starting from the given schedule: {int(self.total(self.P.stages[0]))} of {total_need} shifts open")
+            self.log(f"Starting from the given schedule: {int(self.total("open shifts"))} of {total_need} shifts open")
         else:
             self.progress("first schedule")
             g = greedy(P)
             self.load(g)
-            self.log(f"Greedy warm start: {int(self.total(self.P.stages[0]))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
+            self.log(f"Greedy warm start: {int(self.total("open shifts"))} of {total_need} shifts open ({time.time() - t0:.0f}s)")
         if polish_seconds:
             tp = time.time()
-            self.progress("swaps", open=int(self.total(self.P.stages[0])))
+            self.progress("swaps", open=int(self.total("open shifts")))
             g, moves = polish(P, g, polish_seconds, seed=self.rng.randrange(10 ** 6), stop=self.stopped)
             self.load(g)
-            self.log(f"Swap polish: {moves} improving moves, {int(self.total(self.P.stages[0]))} shifts open ({time.time() - tp:.0f}s)")
+            self.log(f"Swap polish: {moves} improving moves, {int(self.total("open shifts"))} shifts open ({time.time() - tp:.0f}s)")
         g, dropped = trim_extras(P, self.assignment())
         if dropped:
             self.load(g)
@@ -843,7 +865,7 @@ class Scheduler:
                 left = 0.0 if self.stopped() else deadline - time.time()
                 if left < 1.0 or status[stage] == "optimal":
                     continue
-                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total(self.P.stages[0])))
+                self.progress("goal", goal=stage, value=v0 / self.scale[stage], open=int(self.total("open shifts")))
                 todo = [l for l in range(j, len(self.P.stages)) if self.total(self.P.stages[l]) > 1e-9]
                 budget = left * weight.get(j, 1.0) / sum(weight.get(l, 1.0) for l in todo)
                 if strategy == "full":

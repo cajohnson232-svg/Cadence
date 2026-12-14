@@ -30,7 +30,7 @@ const hm = (m: number) => `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60
 const issuesOf = (c: CheckResult) => [...c.violations, ...c.backup, ...c.over.map((o) => ({ resident: null, text: o.text }))];
 const keyOf = (i: { resident: string | null; text: string }) => `${i.resident ?? ""}|${i.text}`;
 
-export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, slots = [], colors, codes, sites, check, explain, save, live = false, historyHref }: {
+export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRows, initialCheck, slots = [], colors, codes, sites, check, explain, save, live = false, historyHref, uncounted = [] }: {
   sid: string; label: string; reviewHref: string; days: Day[]; people: Person[]; initialRows: EditRow[]; initialCheck: CheckResult; slots?: EditSlot[];
   colors: Record<string, { color: string; night: boolean }>; codes: Record<string, string>; sites: Record<string, string>;
   check: (sid: string, rows: EditRow[]) => Promise<CheckResult | { error: string }>;
@@ -38,6 +38,8 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
   save: (sid: string, rows: EditRow[], changes: string[], anyway?: boolean) => Promise<{ id?: string; url: string } | { error: string } | { confirm: string[] }>;
   /** editing the published schedule itself (14 Dec 2026): saving changes it for everyone, at once */
   live?: boolean; historyHref?: string;
+  /** shifts that do not count toward anyone's total (an exam): shown, not in the count beside each name */
+  uncounted?: string[];
 }) {
   const [confirm, setConfirm] = useState<string[] | null>(null);
   const router = useRouter();
@@ -372,7 +374,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
               ))}
             </tr>
             {people.flatMap((p) => {
-              const mine = rows.filter((r) => r.participantId === p.id && !r.backup);
+              const mine = rows.filter((r) => r.participantId === p.id && !r.backup && !(r.shiftId && uncounted.includes(r.shiftId)));
               const val = p.hours ? Math.round(mine.reduce((a, r) => a + (r.end - r.start) / 60, 0) * 10) / 10 : mine.length;     // hours for roles counted in hours
               const out = p.min !== null && (val < p.min || (p.max !== null && val > p.max));
               const head = p.role !== lastRole ? [<tr key={"r" + p.role}><td colSpan={n + 2} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role}</td></tr>] : [];

@@ -43,7 +43,8 @@ export async function equityPeople(scope: EquityScope): Promise<EquityPerson[]> 
 export async function workedShifts(scope: EquityScope, emails: string[], through: Date | null): Promise<Worked[]> {
   if (!emails.length) return [];
   const rows = await db.scheduledShift.findMany({
-    where: { backup: false, participant: { email: { in: emails, mode: "insensitive" }, programId: { in: scope.programIds } },
+    where: { backup: false, NOT: { shift: { is: { countsTowardTotal: false } } },          // an exam is not a shift worked here
+      participant: { email: { in: emails, mode: "insensitive" }, programId: { in: scope.programIds } },
       schedule: { status: "PUBLISHED", interval: { programId: { in: scope.programIds } } }, ...(through ? { dutyDate: { lte: through } } : {}) },
     select: { dutyDate: true, name: true, startsAt: true, endsAt: true, category: { select: { name: true } }, institution: { select: { name: true, shortCode: true } },
       participant: { select: { email: true } }, schedule: { select: { interval: { select: { name: true, program: { select: { name: true } } } } } } },

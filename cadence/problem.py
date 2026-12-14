@@ -48,6 +48,11 @@ class Shift:
     ext: bool = False        # worked in another group (hist=True too): fixed, counts only toward the safety limits
     want: int = 0            # places to fill when possible (13 Dec 2026): need <= want <= cap; the places between need
     want_stage: str = ""     # and want are a goal of their own (this stage), not "extra places used"
+    # 14 Dec 2026: a shift that does not count toward anyone's shift total (an exam, say). It is still time the person is
+    # busy: rest, days in a row, hours in 7 days and the 24h off all see it. A later shift the same day is allowed when
+    # the rest after it is long enough. Its places above the minimum are never "extra places used".
+    counts: bool = True
+    any_site: bool = False   # open to residents at any institution (it still belongs to its own site for display)
 
     def __post_init__(self):
         self.cap = max(self.cap, self.need)
@@ -222,17 +227,27 @@ class Problem:
                 if cap <= 0:
                     continue
                 base = (d + prev) * DAY + st
+                counts = t.get("counts", True) is not False
                 self.slots[(d, k)] = Shift((d, k), t["name"], d, base, base + dur,
                                            t["category"], t.get("site", ""), t.get("pod", ""),
                                            int(t.get("min_pgy", 1)), need,
-                                           ref=str(t.get("ref", t["name"])), cap=cap)
+                                           ref=str(t.get("ref", t["name"])), cap=cap,
+                                           counts=counts, any_site=bool(t.get("any_site")))
                 ws = wanted.get(str(t.get("ref", t["name"])))
-                if ws and cap > need:
+                if not counts:                    # every place up to the maximum may be used at no cost
+                    self.slots[(d, k)].want = cap
+                elif ws and cap > need:
                     self.slots[(d, k)].want, self.slots[(d, k)].want_stage = cap, ws
         self.slot_list = sorted(self.slots.values(), key=lambda s: (s.day, s.start, s.key))
+        # a hard minimum on a named shift that does not count (everyone sits the exam): its shortfall goes first, above
+        # open shifts, so nobody is taken out of it to cover a clinical shift (14 Dec 2026). Only when such a rule exists.
+        if any(self.required_rule(q) for r in self.residents for q in r.prules):
+            self.stages.insert(0, REQUIRED_STAGE)
+            self.block_stages = [g for g in self.stages if g not in self.cover_stages]
         # hours contracts: loose shift counts for the heuristics (the exact limit is in minutes)
-        if self.slot_list:
-            lo_len, hi_len = min(s.dur for s in self.slot_list), max(s.dur for s in self.slot_list)
+        counted = [s for s in self.slot_list if s.counts]
+        if counted:
+            lo_len, hi_len = min(s.dur for s in counted), max(s.dur for s in counted)
             for r in self.residents:
                 if r.minutes_max is not None:
                     r.shifts_max = min(r.shifts_max, r.minutes_max // lo_len)      # a hard shift cap, if any, still holds
@@ -330,6 +345,20 @@ class Problem:
     def is_night(self, s: Shift) -> bool:
         return s.cat in self.night_cats
 
+    def same_day_ok(self, a: Shift, b: Shift, r=None) -> bool:
+        """Two shifts belonging to one day (one of them not counted toward the total, say an exam, then a night):
+        allowed only when one ends, with its full rest after it, before the other starts."""
+        return b.start >= a.end + self.rest_need(a, b, r) or a.start >= b.end + self.rest_need(b, a, r)
+
+    def rest_need(self, a: Shift, b: Shift, r=None) -> int:
+        """Rest needed after a before b. Between two shifts that count: the full rule (at least the shift's length,
+        and never less than the minimum rest). With a shift that does not count (an exam) on either side, only the
+        rest as long as the shift: the minimum-rest floor is for clinical turnarounds (14 Dec 2026)."""
+        if a.counts and b.counts:
+            return self.rest_after(a, r)
+        R = self.R(r) if r is not None else self.rules
+        return int(-(-a.dur * R.rest_ratio // 1))
+
     def rest_after(self, s: Shift, r=None) -> int:
         R = self.R(r) if r is not None else self.rules
         return max(int(-(-s.dur * R.rest_ratio // 1)), R.min_rest_minutes)
@@ -341,7 +370,7 @@ class Problem:
             return True
         if f.get("categories") and s.cat not in f["categories"]:
             return False
-        if f.get("sites") and s.site not in f["sites"]:
+        if f.get("sites") and (s.site not in f["sites"] or s.any_site):
             return False
         if f.get("refs") and s.ref not in f["refs"]:
             return False
@@ -455,7 +484,7 @@ class Problem:
         leaves out matches everything."""
         if u.get("categories") and s.cat not in u["categories"]:
             return False
-        if u.get("sites") and s.site not in u["sites"]:
+        if u.get("sites") and (s.site not in u["sites"] or s.any_site):     # a site rule never reaches an any-site shift
             return False
         lo, hi, wd = u.get("from_day"), u.get("to_day"), u.get("weekdays")
         if u.get("start_min") is None:
@@ -469,11 +498,21 @@ class Problem:
                 return True
         return False
 
+    def required_rule(self, q: dict) -> bool:
+        """A hard "at least n" count of shifts named by id, where those shifts do not count toward the total (an exam)."""
+        f = q.get("match") or {}
+        return (q["kind"] == "count" and q["hard"] and q.get("op", "max") == "min" and q.get("unit", "shifts") == "shifts"
+                and bool(f.get("refs")) and any(not t.counts and t.ref in f["refs"] for t in getattr(self, "slot_list", ())))
+
+    def count_matches(self, f: dict, s: Shift) -> bool:
+        """For counting rules: a shift that does not count toward the total is counted only when the rule names it."""
+        return self.matches(f, s) and (s.counts or s.ref in (f.get("refs") or ()))
+
     def static_block_reason(self, r: Resident, s: Shift):
         """Why r can never take s, whatever the rest of the schedule looks like."""
         if r.pgy < s.min_pgy:
             return f"needs PGY-{s.min_pgy}+"
-        if r.sites is not None and s.site not in r.sites:
+        if r.sites is not None and s.site not in r.sites and not s.any_site:
             return "not assigned to site"
         if r.only_refs is not None and s.ref not in r.only_refs:
             return "not eligible for this shift"
@@ -495,9 +534,9 @@ class Problem:
         for e in self.ext.get(r.id, ()):            # their shifts in another group: that day, and the rest around them
             if e.day == s.day or (s.start < e.end and e.start < s.end):
                 return f"works {e.name} in {e.site}"
-            if s.end <= e.start < s.end + self.rest_after(s, r):
+            if s.end <= e.start < s.end + self.rest_need(s, e, r):
                 return f"needs rest before {e.name} in {e.site}"
-            if e.end <= s.start < e.end + self.rest_after(e, r):
+            if e.end <= s.start < e.end + self.rest_need(e, s, r):
                 return f"needs rest after {e.name} in {e.site}"
         return None
 
@@ -506,6 +545,8 @@ class Problem:
         tot = sum(r.shifts_max for r in self.residents)
         n = {}
         for s in self.slot_list:
+            if not s.counts:
+                continue
             g = self.balance_group[s.cat]
             n[g] = n.get(g, 0) + s.need
         return {(r.id, g): int(round(10 * n[g] * r.shifts_max / tot)) for r in self.residents for g in n}
@@ -520,6 +561,7 @@ STAGES = ["open shifts", "contract shortfall", "extra places used", "site split"
 # headcount, and optional places used above it (kept to what the goals above need: reaching contract minimums)
 COVER_STAGES = ("open shifts", "extra places used")
 HEAD_STAGES = ("open shifts", "contract shortfall", "extra places used")
+REQUIRED_STAGE = "required shifts missed"      # see Problem.required_rule
 # built-in goals that can be switched off, kept soft or made hard for one person
 GOAL_KINDS = ("backward rotations", "day/evening/night balance", "night runs too close", "nights into vacation",
               "night share over limit", "isolated days off", "extra / over-long night runs")

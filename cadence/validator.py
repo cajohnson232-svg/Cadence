@@ -8,7 +8,7 @@ times, so a modelling bug in the solver cannot hide here.
 """
 from __future__ import annotations
 from math import gcd
-from .problem import Problem, Resident, DAY, WEEKEND_DAYS, GOAL_KINDS, clock, in_window
+from .problem import Problem, Resident, DAY, WEEKEND_DAYS, GOAL_KINDS, REQUIRED_STAGE, clock, in_window
 
 WEEK = 7 * DAY
 
@@ -60,7 +60,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
         tag = f"{s.name} {P.label(s.cal)}"
         if r.pgy < s.min_pgy:
             V.append(f"{tag}: requires PGY-{s.min_pgy}+")
-        if r.sites is not None and s.site not in r.sites:
+        if r.sites is not None and s.site not in r.sites and not s.any_site:
             V.append(f"{tag}: not assigned to {s.site}")
         if r.only_refs is not None and s.ref not in r.only_refs:
             V.append(f"{tag}: not eligible for this shift")
@@ -74,7 +74,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
         if r.chief_days and any(s.start < b and a < s.end for a, b in P.chief_windows):
             V.append(f"{tag}: overlaps chief time")
         for u in r.unavailable:                      # personal "cannot work" rules, checked from scratch
-            if (u.get("categories") and s.cat not in u["categories"]) or (u.get("sites") and s.site not in u["sites"]):
+            if (u.get("categories") and s.cat not in u["categories"]) or (u.get("sites") and (s.site not in u["sites"] or s.any_site)):
                 continue
             first = s.start // DAY
             dates = [first] if u.get("start_min") is None else range(first - 1, (s.end - 1) // DAY + 1)
@@ -101,7 +101,10 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
         per_day.setdefault(s.day, []).append(s)
     for d, group in per_day.items():
         if len(group) > 1 and any(not s.hist for s in group):
-            V.append(f"two shifts on {P.label(d)}")
+            # a shift that does not count (an exam) may share the day with one that does, with full rest between them
+            c, nc = [s for s in group if s.counts], [s for s in group if not s.counts]
+            if len(c) > 1 or len(nc) > 1 or any(not P.same_day_ok(a, b, r) for a in nc for b in c):
+                V.append(f"two shifts on {P.label(d)}")
     # days worked in a row (a day counts when a shift belongs to it; the previous block's last week counts too)
     # an academic session named in the rule counts as a day worked, unless a night shift was worked the day before
     L = P.max_run(r)
@@ -123,7 +126,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     for a, b in zip(every, every[1:]):
         if (b.hist and not b.ext) or (a.hist and b.hist) or a.day == b.day:
             continue
-        need = max(-(-a.dur * R.rest_ratio // 1), R.min_rest_minutes)
+        need = P.rest_need(a, b, r)
         if b.start - a.end < need:
             V.append(f"only {(b.start - a.end) / 60:g}h rest after the {a.dur / 60:g}h shift on {P.label(a.cal)}")
 
@@ -159,7 +162,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
 
     # nights
     night_days = {s.day for s in shifts if s.cat in P.night_cats}
-    n_cur = sum(1 for s in cur if s.cat in P.night_cats)
+    n_cur = sum(1 for s in cur if s.cat in P.night_cats and s.counts)
     if n_cur > R.max_nights:
         V.append(f"{n_cur} night shifts (limit {R.max_nights})")
     runs = sum(1 for d in night_days if d >= 0 and d - 1 not in night_days)
@@ -184,6 +187,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                 V.append(f"breaks '{q['label']}': {over:g} time(s)")
             if short and check_min:
                 V.append(f"{short:g} short of the rule minimum '{q['label']}'")
+    cur = [s for s in cur if s.counts]          # the contract counts only shifts that count toward the total
     if r.minutes_max is not None:               # a contract in hours
         m = sum(s.dur for s in cur)
         if m > r.minutes_max:
@@ -274,9 +278,12 @@ def _pod_pairs_for(P, r, _cache={}):
 def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     """Soft-goal scores for one resident, recomputed from scratch (lower is better)."""
     R = P.R(r)
+    every = shifts
+    shifts = [s for s in shifts if s.counts]       # shifts that count toward the total (an exam does not)
     cur = [s for s in shifts if not s.hist]
     byday = {s.day: s for s in shifts}
-    nights = {d for d, s in byday.items() if s.cat in P.night_cats}
+    nights = {s.day for s in every if s.cat in P.night_cats}
+    days_on = {s.day for s in every}
     M = {}
     M["contract shortfall"] = (max(0, (r.minutes_min or 0) - sum(s.dur for s in cur)) / 60 if r.minutes_max is not None
                                else max(0, r.shifts_min - len(cur)))
@@ -303,11 +310,11 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     M["site split"] = sum(max(0, abs(100 * sum(s.site == site for s in cur) - pct * len(cur)) - tol)
                           for site, pct in r.site_share.items())
     M["isolated days off"] = sum(1 for d in range(0, P.n_days - 1)
-                                 if d not in byday and d - 1 in byday and d + 1 in byday)
+                                 if d not in days_on and d - 1 in days_on and d + 1 in days_on)
     k = R.soft_max_nights_in_run + 1
     M["extra / over-long night runs"] = max(0, len(starts) - 1) + sum(
         1 for d in range(-(k - 1), P.n_days - k + 1) if all(e in nights for e in range(d, d + k)))
-    M["requests off missed"] = sum(r.requests_off.get(s.cal, 0) for s in cur)   # by calendar date of the shift
+    M["requests off missed"] = sum(r.requests_off.get(s.cal, 0) for s in every if not s.hist)   # by calendar date of the shift
     for gk in GOAL_KINDS:                          # switched off, or made hard, for this person: not a soft score
         if not raw and P.goal_mode(r, gk) != "soft":
             M[gk] = 0
@@ -315,9 +322,11 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
         M.setdefault(st, 0)
     for q in r.prules:
         if not q["hard"]:
-            M[q["stage"]] += q["weight"] * personal_breaches(P, r, shifts, q)
+            M[q["stage"]] += q["weight"] * personal_breaches(P, r, every, q)
+        elif P.required_rule(q):              # a required exam missed: its own goal, first of all
+            M[REQUIRED_STAGE] = M.get(REQUIRED_STAGE, 0) + personal_over_short(P, r, every, q)[1]
         else:                                 # a hard rule's minimum: counted with the contract shortfall
-            M["contract shortfall"] += personal_over_short(P, r, shifts, q)[1]
+            M["contract shortfall"] += personal_over_short(P, r, every, q)[1]
     return M
 
 
@@ -370,15 +379,15 @@ def _count(P, shifts, q):
         over = short = 0
         for g in groups:
             gs = set(g)
-            got = sum(size(s) for s in shifts if s.day in gs and P.matches(f, s))
+            got = sum(size(s) for s in shifts if s.day in gs and P.count_matches(f, s))
             if op == "max":
-                c = max(cap, sum(size(s) for s in shifts if s.hist and s.day in gs and P.matches(f, s))) if q["hard"] else cap
+                c = max(cap, sum(size(s) for s in shifts if s.hist and s.day in gs and P.count_matches(f, s))) if q["hard"] else cap
                 over += max(0, got - c)
             else:
                 short += max(0, cap - got)
         return (over / 60, short / 60) if hours else (over, short)
     G, cap = len(groups), int(q["n"])
-    on = sum(1 for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts))
+    on = sum(1 for g in groups if any(s.day in set(g) and P.count_matches(f, s) for s in shifts))
     if unit == "periods_on":
         return (max(0, on - cap), 0) if op == "max" else (0, max(0, cap - on))
     # periods off: at most n off = at least G-n worked (a minimum); at least n off = at most G-n worked (a maximum)
@@ -396,7 +405,7 @@ def _over(P: Problem, r: Resident, shifts, q):
     nights = {d for d, g in days.items() if any(s.cat in P.night_cats for s in g)}
     k = q["kind"]
     if k == "max_shifts":
-        return max(0, sum(1 for s in cur if win(s.day)) - q["n"])
+        return max(0, sum(1 for s in cur if win(s.day) and s.counts) - q["n"])
     if k == "max_nights":
         return max(0, sum(1 for s in cur if win(s.day) and s.cat in P.night_cats) - q["n"])
     if k == "max_night_runs":
@@ -408,7 +417,8 @@ def _over(P: Problem, r: Resident, shifts, q):
         return sum(max(0, sum(e in on for e in range(w, w + L + 1)) - cap(L, range(w, w + L + 1), on))
                    for w in range(-H, n - L) if w + L >= 0 and any(win(e) for e in range(w, w + L + 1) if e >= 0))
     if k == "max_shifts_per_week":
-        return sum(max(0, sum(e in days for e in range(max(w, -H), w + 7)) - cap(q["n"], range(max(w, -H), w + 7), days))
+        cdays = {s.day for s in shifts if s.counts}
+        return sum(max(0, sum(e in cdays for e in range(max(w, -H), w + 7)) - cap(q["n"], range(max(w, -H), w + 7), cdays))
                    for w in range(-6, n) if any(0 <= e < n and win(e) for e in range(w, w + 7)))
     if k == "no_night_then_day":
         return sum(1 for d in range(-1, n - 1) if d + 1 >= 0 and win(d + 1) and d in nights

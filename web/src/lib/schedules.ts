@@ -31,6 +31,7 @@ export async function eligibilityProblems(sid: string): Promise<string[]> {
     if (!at.length) return `is assigned only to ${[...new Set(mine.flatMap((a) => a.institutions.map((i) => i.institution.name)))].join(" and ")} in this interval`;
     return at.some((i) => (!i.startDate || i.startDate <= d) && (!i.endDate || d <= i.endDate)) ? null : `is outside the dates set for ${at[0].institution.name}`;
   };
+  const anyInst = new Set((await db.shift.findMany({ where: { id: { in: gridIds }, anyInstitution: true }, select: { id: true } })).map((x) => x.id));
   const instName = new Map((await db.institution.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.institutionId))] } } })).map((i) => [i.id, i.name]));
 
   // what the engine was actually told, from the inputs stored with the run: settles whether a mismatch came from the
@@ -53,7 +54,7 @@ export async function eligibilityProblems(sid: string): Promise<string[]> {
   for (const r of rows) {
     const p = r.participant!, gid = r.shiftId ?? r.specialShift?.shiftId ?? null;
     const when = `${r.name}${r.backup ? " (backup)" : ""} on ${r.dutyDate.toISOString().slice(0, 10)}`;
-    if (!r.backup) {
+    if (!r.backup && !(gid && anyInst.has(gid))) {            // a shift open to every institution (an exam) is never out of place
       const startDay = new Date(Date.UTC(r.startsAt.getUTCFullYear(), r.startsAt.getUTCMonth(), r.startsAt.getUTCDate()));   // as the engine does: the date a shift starts on
       const where = placeProblem(p.id, r.institutionId, r.dutyDate, startDay);
       if (where) { out.push(`Institution: ${p.firstName} ${p.lastName} is on ${when} at ${instName.get(r.institutionId) ?? "an institution"}, but ${where}.`); why.set(old ? "old" : "unknown", ""); }

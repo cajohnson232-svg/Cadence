@@ -316,6 +316,8 @@ model Shift {
   isBackup            Boolean   @default(false) // a backup (on-call) shift: someone each day, at home, ready to come in
   backupRules         Json? // its rules, structured (see lib/backup-rules.ts)
   backupRulesText     String? // the administrator's own words for those rules
+  countsTowardTotal   Boolean   @default(true) // false: an exam or the like, shown as a shift, not in anyone's shift count (14 Dec 2026)
+  anyInstitution      Boolean   @default(false) // true: open to people at any institution of the group, whatever they are assigned to
 
   program         Program                @relation(fields: [programId], references: [id])
   institution     Institution            @relation(fields: [institutionId], references: [id])

@@ -190,6 +190,8 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       name: g.name, ref: s.id ?? g.name, site: site(g.institutionId), pod: g.areaId ? areas[g.areaId].shortCode : "", category: cat(g.categoryId),
       start: hhmm(g.startMinute), hours: g.durationMinutes / 60, headcount: g.minParticipants, max_headcount: Math.max(g.maxParticipants ?? 0, g.minParticipants), min_pgy: s.id ? minLevel(s.id) : 1,
       counts_as_previous_day: !!g.countsAsPreviousDay, weekdays: [...(g.daysOfWeek ?? [])], except_days: [] as number[],
+      // an exam or the like: shown as a shift, not in anyone's shift count; open to people at every institution (14 Dec 2026)
+      ...(g.countsTowardTotal === false ? { counts: false } : {}), ...(g.anyInstitution ? { any_site: true } : {}),
     } as Any;
   };
   const tmpl: Record<string, Any> = Object.fromEntries(shiftList.map((s) => [s.id, template(s)]));
@@ -265,7 +267,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     // the role grid, sent explicitly for every person and every shift (inactive ones too: a special day can copy one).
     // The engine treats it as a hard rule; min_pgy is only a summary used by its capacity pre-check.
     // ... and only at the institutions this person is assigned to for the interval (by id, so short codes cannot blur it)
-    const allowed = shiftsAll.filter((s) => isElig(s.id, p.roleId) && sites.has(s.institutionId)).map((s) => s.id);
+    const allowed = shiftsAll.filter((s) => isElig(s.id, p.roleId) && (sites.has(s.institutionId) || s.anyInstitution)).map((s) => s.id);
     const res: Any = {
       id: p.id, name: pname(p.id), pgy: level,
       ...(hoursRole ? { hours_min: lo, hours_max: hi, ...(caps.length ? { shifts_max: Math.min(...caps) } : {}) } : { shifts_min: lo, shifts_max: hi }), sites: [...sites].map((i) => site(i)).sort(),

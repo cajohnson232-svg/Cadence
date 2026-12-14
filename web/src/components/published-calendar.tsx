@@ -68,7 +68,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
       const k = `${x.backup ? 1 : 0}|${String(x.start).padStart(4, "0")}|${x.site}|${x.name}`;
       const l = m.get(k) ?? { key: k, name: x.name, site: x.site, cat: x.cat, start: x.start, end: x.end, backup: x.backup, people: [], open: 0, groups: new Set<string>() };
       l.groups.add(x.group);
-      if (x.pid) { l.people.push(x.pid); shown++; if (!x.backup) counts.set(x.pid, (counts.get(x.pid) ?? 0) + 1); } else l.open++;
+      if (x.pid) { l.people.push(x.pid); shown++; if (!x.backup && !x.nc) counts.set(x.pid, (counts.get(x.pid) ?? 0) + 1); } else l.open++;
       m.set(k, l);
     }
     for (const m of byDay.values()) for (const l of m.values()) l.people.sort((a, b) => (person.get(a)?.name ?? "").localeCompare(person.get(b)?.name ?? ""));

@@ -10,7 +10,8 @@ export type CalView = "group" | "system";
 export type CalMode = "month" | "interval";
 
 /** One person on one shift (or an open place: pid null). Times are minutes after midnight on the duty date. */
-export type CalShift = { d: string; start: number; end: number; name: string; site: string; cat: string; backup: boolean; pid: string | null; group: string };
+export type CalShift = { d: string; start: number; end: number; name: string; site: string; cat: string; backup: boolean; pid: string | null; group: string;
+  nc?: boolean };   // nc: does not count toward anyone's shift total (an exam)
 export type CalPerson = { id: string; name: string; short: string; role: string; group: string };
 export type CalData = {
   view: CalView; mode: CalMode;
@@ -71,7 +72,7 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
   const [rows, cats, everyone] = await Promise.all([
     db.scheduledShift.findMany({
       where: { schedule: { status: "PUBLISHED", interval: { programId: { in: ids } } }, dutyDate: { gte: parseYmd(from), lte: parseYmd(to) } },
-      select: { dutyDate: true, startsAt: true, endsAt: true, name: true, backup: true, participantId: true, categoryId: true,
+      select: { dutyDate: true, startsAt: true, endsAt: true, name: true, backup: true, participantId: true, categoryId: true, shift: { select: { countsTowardTotal: true } },
         institution: { select: { shortCode: true, name: true } },
         participant: { select: { firstName: true, lastName: true, programId: true, role: { select: { name: true, level: true } } } },
         schedule: { select: { interval: { select: { programId: true } } } } },
@@ -101,7 +102,7 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     if (!sites.has(code)) sites.set(code, r.institution.name);
     if (r.participant && r.participantId) addPerson(r.participantId, r.participant);   // archived since, still on the schedule
     return { d: ymd(r.dutyDate), start: minute(r.startsAt), end: minute(r.endsAt), name: r.name, site: code, cat: catName.get(r.categoryId) ?? "",
-      backup: r.backup, pid: r.participantId, group: gname.get(r.schedule.interval.programId) ?? "" };
+      backup: r.backup, pid: r.participantId, group: gname.get(r.schedule.interval.programId) ?? "", ...(r.shift?.countsTowardTotal === false ? { nc: true } : {}) };
   });
 
   return {

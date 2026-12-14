@@ -152,6 +152,8 @@ const list: Entity[] = [
       { name: "durationMinutes", label: "Length (hours)", type: "hours", required: true, min: 0.25, max: 24, step: 0.25 },
       { name: "daysOfWeek", label: "Days of week active", type: "weekdays", required: true, default: ["0", "1", "2", "3", "4", "5", "6"], help: "The days the shift belongs to" },
       { name: "countsAsPreviousDay", label: "Starts after midnight but belongs to the evening before", type: "checkbox", help: "For overnight shifts that start at, say, 00:30" },
+      { name: "countsTowardTotal", label: "Counts toward each person's shift total", type: "checkbox", default: "on", help: "Untick for an exam or the like: it shows on the schedule but is left out of everyone's shift count, contract and balance. It is still time they are busy: rest, days in a row, hours in 7 days and the day off in 7 all count it" },
+      { name: "anyInstitution", label: "Open to everyone eligible by role, wherever they are assigned", type: "checkbox", help: "Anyone whose role is eligible may take it, whichever institutions they are assigned to for the interval (an exam, say)" },
       { name: "minParticipants", label: "Min participants", type: "number", required: true, min: 0, default: "1" },
       { name: "maxParticipants", label: "Max participants", type: "number", required: true, min: 0, default: "1" },
       active,
@@ -163,7 +165,7 @@ const list: Entity[] = [
       { name: "category", label: "Category", options: opts.categories, where: (v) => ({ categoryId: v }) },
     ],
     columns: [
-      { label: "Name", cell: (r) => <>{r.name}{r.isBackup && <Badge tone="blue" className="ml-2">Backup</Badge>}</> }, { label: "Where", cell: (r) => `${r.institution.shortCode}${r.area ? " · " + r.area.shortCode : ""}` },
+      { label: "Name", cell: (r) => <>{r.name}{r.isBackup && <Badge tone="blue" className="ml-2">Backup</Badge>}{r.countsTowardTotal === false && <Badge tone="gray" className="ml-2" data-testid="not-counted">Not counted</Badge>}</> }, { label: "Where", cell: (r) => `${r.institution.shortCode}${r.area ? " · " + r.area.shortCode : ""}` },
       { label: "Category", cell: (r) => r.category.name }, { label: "Time", cell: (r) => shiftTimes(r.startMinute, r.durationMinutes) },
       { label: "Length", cell: (r) => fmtHours(r.durationMinutes) },
       { label: "Days", cell: (r) => (r.daysOfWeek.length === 7 ? "Every day" : r.daysOfWeek.map((d: number) => DOW[d]).join(" ")) },
