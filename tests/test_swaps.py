@@ -102,7 +102,8 @@ assert nh == sorted(nh) and any(nh), nh[:10]
 assert len([n for n in nh if n == 0]) >= min(len(out["suggestions"]), 1)
 print(f"2b. allowing broken hard rules: {len(wide)} suggestions, {sum(1 for n in nh if n)} break a hard rule (listed, ranked last)")
 
-# 2c. off two shifts at once: packages, each covering both, checked as a whole
+# 2c. off several shifts at once (a joint search since 14 Dec 2026): every package covers them all and, applied to the
+# whole schedule, adds no hard breach anywhere and keeps every headcount
 S = Swaps(P, A, bdays)
 two = [S.shift_item(k) for k in sorted(pa, key=lambda k: P.slots[k].day)[:2]]
 many = S.suggest_many(R[0]["id"], two, top=10, seconds=8)
@@ -112,6 +113,30 @@ for sg in many["suggestions"]:
     assert {(i.day, i.name) for i in two} <= gone, (gone, two)
     assert not sg["hard"]
 print(f"2c. off two shifts at once: {len(many['suggestions'])} packages covering both, none breaking a hard rule")
+pk, joint, sameday = 0, 0, 0
+for n in (2, 3, 2, 3, 2):
+    rid = rng.choice([r.id for r in P.residents if len(A[r.id]) >= 4])
+    ks = sorted(A[rid], key=lambda k: P.slots[k].day)
+    i = rng.randrange(len(ks) - n + 1)
+    S = Swaps(P, A, bdays)
+    items = [S.shift_item(k) for k in ks[i:i + n]]                       # shifts close together: the hard case
+    out = S.suggest_many(rid, items, top=15, seconds=8)
+    for sg in out["suggestions"]:
+        A2, B2 = apply(A, bdays, sg)
+        new = full_breaches(A2, B2) - base
+        assert not new, (sg["transfers"], list(new))
+        assert headcount(A2) == headcount(A) and not set(ks[i:i + n]) & set(A2[rid])
+        pk += 1
+        for t in sg["transfers"]:
+            if t["to"] == rid:                                           # the requester takes y: only possible jointly?
+                y = S.find_item(t["from"], t["item"])
+                if not any(S.can_take(rid, y, giving=it) for it in items):
+                    joint += 1
+            if t["from"] != rid and t["to"] and any(t["item"]["day"] == it.day for it in items):
+                sameday += 1
+assert pk > 0
+print(f"2d. 2 and 3 shifts at once: {pk} packages checked on the whole schedule ({joint} take a shift that only fits once "
+      f"all of them are given up; {sameday} same-day trades)")
 
 # backup days
 btot, bk = 0, Counter()

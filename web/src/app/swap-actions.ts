@@ -228,7 +228,7 @@ export async function applySwap(input: { requestId?: string; rowId?: string; row
   }
 
   // a swap chosen by the administrator: made now
-  let scheduleId: string, chosen: Suggestion | null, owner: string;
+  let scheduleId: string, chosen: Suggestion | null, owner: string, several: Any[] | undefined;
   if (req) {
     scheduleId = req.scheduleId; owner = req.participantId;
     chosen = cleanChoice(input.choice, req.participantId, people);
@@ -237,6 +237,12 @@ export async function applySwap(input: { requestId?: string; rowId?: string; row
     if (error || !rows) return { error };
     scheduleId = rows[0].scheduleId; owner = rows[0].participantId!;
     chosen = cleanChoice(input.choice, owner, people);
+    if (rows.length > 1) {
+      // a package for several: it must take the person off every one of them
+      several = rows.map((r) => itemOf(r, rows[0].schedule.interval.startDate));
+      const given = new Set(chosen?.transfers.filter((t) => t.from === owner).map((t) => `${t.item.day}|${t.item.name}`) ?? []);
+      if (chosen && several.some((it) => !given.has(`${it.day}|${it.name}`))) return { error: "That swap does not take them off every shift chosen. Search again." };
+    }
   }
   if (!chosen) return { error: "Choose a swap first (Find swaps lists them)." };
   const pre = await checkTransfers(scheduleId, chosen.transfers).catch(() => null);
@@ -253,7 +259,7 @@ export async function applySwap(input: { requestId?: string; rowId?: string; row
       } else {
         const p = chosen!.transfers[0];
         id = (await tx.swapRequest.create({ data: {
-          programId: s.programId, scheduleId, participantId: p.from, target: p.item as Any, chosen: chosen as Any, status: "APPLIED", createdById: s.userId,
+          programId: s.programId, scheduleId, participantId: p.from, target: (several?.[0] ?? p.item) as Any, targets: several as Any, chosen: chosen as Any, status: "APPLIED", createdById: s.userId,
           approvedById: s.userId, approvedAt: new Date(), ...decided,
         } })).id;
       }

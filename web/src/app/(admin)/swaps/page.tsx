@@ -28,10 +28,15 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
   const names = new Map(people.map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
   const allNames = new Map((await db.participant.findMany({ where: { programId: s.programId } })).map((p) => [p.id, `${p.lastName}, ${p.firstName}`]));
   const nameRec = Object.fromEntries(allNames);
+  // the published rows a waiting request is about (several for a request to be off several at once), joined for the finder's link
   const rowOf = async (r: (typeof waiting)[number]) => {
-    const t = r.target as Any;
-    const row = await db.scheduledShift.findFirst({ where: { scheduleId: r.scheduleId, participantId: r.participantId, dutyDate: addDays(r.schedule.interval.startDate, t.day), name: t.name } });
-    return row?.id;
+    const ids: string[] = [];
+    for (const t of ((r.targets as Any[] | null) ?? [r.target]) as Any[]) {
+      const row = await db.scheduledShift.findFirst({ where: { scheduleId: r.scheduleId, participantId: r.participantId, dutyDate: addDays(r.schedule.interval.startDate, t.day), name: t.name } });
+      if (!row) return undefined;
+      ids.push(row.id);
+    }
+    return ids.join(",");
   };
   const rows = await Promise.all(waiting.map(rowOf));
   const who = sp.participant && names.has(sp.participant) ? sp.participant : "";
@@ -68,12 +73,15 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
         <Button size="sm" variant="outline">Show their shifts</Button>
       </form>
       {who && (
-        <Card className="mb-8 overflow-x-auto">
+        <form method="get" action="/swaps/find" className="mb-8 space-y-2">
+        <p className="text-sm text-muted">Find swaps for one shift, or tick up to 4 and find packages that take {names.get(who)} off all of them at once, each checked as a whole.</p>
+        <Card className="overflow-x-auto">
           <table className="rtable w-full" data-testid="their-shifts">
-            <thead className="border-b border-line bg-surface"><tr>{["Date", "Shift", "Time", "Where", ""].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
+            <thead className="border-b border-line bg-surface"><tr>{["", "Date", "Shift", "Time", "Where", ""].map((x, i) => <th key={i} className={th}>{x}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
               {theirs.map((x) => (
                 <tr key={x.id}>
+                  <td className={td}><input type="checkbox" name="r" value={x.id} aria-label={`Choose ${x.name} on ${fmtDate(x.dutyDate)}`} data-testid="pick-shift" /></td>
                   <td className={td}>{fmtDate(x.dutyDate)}</td>
                   <td className={td}>{x.name}{x.backup && <span className="ml-1 text-xs text-muted">(backup)</span>}</td>
                   <td className={td}>{shiftTimes(x.startsAt.getUTCHours() * 60 + x.startsAt.getUTCMinutes(), Math.round((x.endsAt.getTime() - x.startsAt.getTime()) / 60000))}</td>
@@ -81,10 +89,12 @@ export default async function Swaps({ searchParams }: { searchParams: Promise<Re
                   <td className={td}><Link href={`/swaps/find/${x.id}`} className="text-brand hover:underline">Find swaps</Link></td>
                 </tr>
               ))}
-              {!theirs.length && <tr><td colSpan={5} className="px-3 py-4 text-sm text-muted">No published shifts coming up for {names.get(who)}.</td></tr>}
+              {!theirs.length && <tr><td colSpan={6} className="px-3 py-4 text-sm text-muted">No published shifts coming up for {names.get(who)}.</td></tr>}
             </tbody>
           </table>
         </Card>
+        {theirs.length > 0 && <Button size="sm" data-testid="find-several">Find swaps for the ticked shifts</Button>}
+        </form>
       )}
 
       <h2 className="mb-2 text-base font-semibold">Decided</h2>

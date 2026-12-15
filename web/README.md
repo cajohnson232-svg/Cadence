@@ -431,6 +431,20 @@ administrator. A swap requested before 12 Dec has no other people to wait for an
 `src/components/swap-finder.tsx`, `swap-planner.tsx`, `swap-grid.tsx`, `swap-request-card.tsx`, `src/app/(admin)/swaps/`,
 `src/app/me/swaps/`; migrations `0008_swaps`, `0014_graduation_year_swap_parties`.)
 
+**Several shifts at once, searched together (14 Dec 2026).** Choosing up to 4 shifts (a resident on Shift swaps, or an
+administrator ticking them under **Swaps** → "Find a swap for someone" → **Find swaps for the ticked shifts**) now runs a
+joint search instead of combining each shift's best few options. Each shift's options are found with the person's other
+chosen shifts taken as given up too, so they may take a shift in exchange that would only have clashed with one of the
+others (rest, one shift a day). The options are then combined into packages, best combinations first, and each package
+is checked as a whole on the schedule as it would be with every part made: it is made in one go, never pieced together
+from swaps checked one at a time. Each shift's own options (checked on their own) are shown only when no package covers
+them all without breaking a hard rule. Also new: someone who works that day can be the other side of a trade, handing
+over that very shift (a same-day trade: my day for your night). On Block 9 for UT Houston, 8 people off two shifts in a
+row went from 67 clean packages (two of them with none) to 120 (15 each, under 4 seconds); 25 people off 2, 3 or 4
+shifts gave 341 clean packages, every one checked on the whole schedule with the full independent checker. A package an
+administrator makes directly keeps every shift it covers on its record. (`cadence/swaps.py` `suggest_many`, `_combine`;
+`src/components/find-swap-page.tsx`, `src/app/(admin)/swaps/find/page.tsx`.)
+
 **Editing a published schedule, shift history, stopping early, hours, rule settings, requests by date (14 Dec 2026).**
 * **Editing the published schedule in place.** The Calendar shows **Edit** and **History** for each published schedule
   in view that the viewer may change: a group administrator their group's, a system administrator any group of their
@@ -695,7 +709,7 @@ Everything signs in through the real sign-in form.
     node e2e/audit.cjs                                 # 4 checks: tampered form choices refused, archived values kept, the not-found page
     npm run db:reset && python tests/verify_stored.py  # the stored schedule passes the independent rule check
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
-    npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once; one declines; backup days; cover declined; approve anyway (about 5 minutes)
+    npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once (packages covering both, from the resident's grid and from an administrator ticking two and making one); one declines; backup days; cover declined; approve anyway (about 5 minutes)
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled

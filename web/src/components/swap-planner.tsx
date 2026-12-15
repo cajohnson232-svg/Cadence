@@ -23,7 +23,7 @@ export function SwapPlanner({ start, mine, fromDay, lastDay, names, you, pick }:
   const chosen = mine.filter((s) => s.key && sel.includes(s.key)).sort((a, b) => a.start - b.start);
   return (
     <div className="space-y-3" data-testid="swap-planner">
-      <p className="text-sm text-muted">Tap the shifts you want off, or tap a day to choose everything you work that day (up to 4 at once). Then look for swaps.</p>
+      <p className="text-sm text-muted">Tap the shifts you want off, or tap a day to choose everything you work that day (up to 4 at once). Then look for swaps: with several, every option takes you off all of them together and is checked as a whole, so no rule breaks once every part is made.</p>
       <SwapGrid start={start} people={[{ id: you, name: "You" }]} rows={{ [you]: mine }} range={[fromDay, lastDay]} testid="planner-grid"
         select={{ selected: sel, toggle, toggleDay, fromDay }} />
       <div className="flex flex-wrap items-center gap-3">

@@ -117,15 +117,16 @@ export function SwapFinder({ rowIds, mode, names, you, done, onReset, requestId 
     <div className="space-y-4" data-testid="swap-finder">
       <p className="text-sm text-muted">
         {mode === "resident" ? "Your" : `${names[owner]}'s`} {T.map((t, i) => <span key={i}>{i ? ", " : ""}<b>{t.name}{t.kind === "backup" ? " (backup)" : ""}</b> on <b>{t.label}</b></span>)}.
-        {" "}{S.length ? `${S.length} option${S.length === 1 ? "" : "s"}${multi ? " covering all of them" : ""}, best first: ${clean} break${clean === 1 ? "s" : ""} no hard rule.` : ""}
+        {" "}{S.length ? `${S.length} option${S.length === 1 ? "" : "s"}${multi ? " covering all of them together (each a package checked as a whole, with every part made)" : ""}, best first: ${clean} break${clean === 1 ? "s" : ""} no hard rule.` : ""}
         {" "}Options are ordered by the hard rules they break, then the soft goals they make worse for the people in them, then how good a match they are.
         {!res.current && " Checked against the inputs this schedule was built from: the current ones no longer fit it."}
         {!res.complete && " The search stopped at its time limit, so there may be more."}
       </p>
       {msg && <Notice tone="red">{msg}</Notice>}
-      {!S.length && <Notice tone="amber">{multi ? "No package covers all of these shifts at once. The options for each one are below; send them one at a time." : "No swap was found for this one."} {mode === "resident" ? "You can still ask your administrators to find cover." : ""}</Notice>}
+      {!S.length && <Notice tone="amber">{multi ? "No package covers all of these shifts at once. Each one's own options are below, checked on their own: sent one at a time, a later one may no longer fit once an earlier one is made." : "No swap was found for this one."} {mode === "resident" ? "You can still ask your administrators to find cover." : ""}</Notice>}
+      {multi && S.length > 0 && !clean && <Notice tone="amber">Every package covering all of these breaks a hard rule. Each one&apos;s own options are further down, checked on their own.</Notice>}
       <div className="space-y-2">{list(S, "all", rowIds)}</div>
-      {multi && !S.length && (res.perTarget as Any[]).map((p, k) => (
+      {multi && !clean && (res.perTarget as Any[]).some((p) => p.suggestions.length) && (res.perTarget as Any[]).map((p, k) => (
         <div key={k} className="space-y-2" data-testid="per-target">
           <h3 className="text-sm font-semibold">{p.target.name} on {p.target.label}</h3>
           {p.suggestions.length ? list(p.suggestions, k, [rowIds[k]]) : <p className="text-sm text-muted">No options for this one.</p>}

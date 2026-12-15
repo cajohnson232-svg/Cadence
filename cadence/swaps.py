@@ -21,12 +21,15 @@ swapped before (10). Each carries plain-English tags.
 Since 12 Dec 2026 a search can also keep suggestions that break rules (allow_hard): each suggestion lists the hard
 rules it would break and the soft goals it would make worse for the people in it, and the list is ordered by those
 first (fewest hard breaches, then fewest soft ones), and by the score after. A person can also ask to be off several
-shifts at once (suggest_many): the best suggestions for each are combined into packages, each checked as a whole.
+shifts at once (suggest_many). Since 14 Dec 2026 that is a joint search: each shift's options are found with the others
+taken as given up too (so the person may take a shift that would only clash with one of them), then combined into
+packages, best combinations first, each checked as a whole on the schedule as it would be with every part made.
+Also since 14 Dec, someone who works that day can trade: they hand over that very shift (a same-day trade).
 """
 from __future__ import annotations
+import heapq
 import time
 from collections import Counter, defaultdict
-from itertools import product
 from .problem import Problem, DAY, GOAL_KINDS
 from . import validator, backup
 
@@ -130,11 +133,13 @@ class Swaps:
         self.checks += 1
         return out
 
-    def adds_breach(self, people, moves):
+    def adds_breach(self, people, moves, ctx=()):
+        """The hard-rule breaches these moves add for these people. ctx: moves taken as already made (the requester's
+        other shifts given up, in a search for several at once); a breach they would remove is not credited."""
         key = tuple(sorted(people))
         if key not in self._base:
             self._base[key] = self.breaches(people)
-        after = self.breaches(people, moves)
+        after = self.breaches(people, list(ctx) + list(moves))
         new = after - self._base[key]
         return list(new.elements())
 
@@ -182,9 +187,13 @@ class Swaps:
 
     # ---- quick filters (never decide alone: every suggestion is checked in full) -----------------------------------
     def can_take(self, rid, it, giving=None):
-        """Could rid take it at all (eligibility, vacation, academic time, overlap with what they keep)?"""
+        """Could rid take it at all (eligibility, vacation, academic time, overlap with what they keep)? giving: the
+        item, or items, rid gives up at the same time."""
         P, r = self.P, self.P.by_id[rid]
-        keep = [P.slots[k] for k in self.A[rid] if giving is None or giving.kind != "shift" or k != giving.key]
+        gone = [giving] if isinstance(giving, Item) else list(giving or ())
+        gone_shifts = {g.key for g in gone if g.kind == "shift"}
+        gone_backup = {g.key for g in gone if g.kind == "backup"}
+        keep = [P.slots[k] for k in self.A[rid] if k not in gone_shifts]
         if it.kind == "shift":
             s = P.slots[it.key]
             if P.static_block_reason(r, s) is not None:
@@ -192,16 +201,23 @@ class Swaps:
             if any(x.start < s.end + P.rest_need(x, s, r) and s.start < x.end + P.rest_need(s, x, r) for x in keep if x.key != s.key):
                 return False
             return not any(it.day == d for _, d in self.B.get(rid, []))       # nobody works a shift on their backup day
-        held = [b for b in self.B.get(rid, []) if not (giving is not None and giving.kind == "backup" and giving.key == b)]
+        held = [b for b in self.B.get(rid, []) if b not in gone_backup]
         if any(d == it.day for _, d in held):
             return False
         return backup.static_reason(P, self.lines[it.ref], r, it.day, keep) is None
 
     # ---- search -----------------------------------------------------------------------------------------------------
-    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0, allow_hard=False):
+    def _search(self, requester, target: Item, window, depth, seconds, away=(), allow_hard=False):
+        """Every way found to take the requester off target: [(suggestion, moves)], unsorted, with stats.
+        away: the requester's other targets in a search for several at once. They are taken as given up too, so the
+        requester may take a shift that would clash with one of them, and each option's breaches are counted as if
+        they were gone (the packages are checked as a whole afterwards)."""
         P, t0 = self.P, time.time()
         late = lambda: time.time() - t0 > seconds                                   # noqa: E731
         others = [r.id for r in P.residents if r.id != requester]
+        gone = [target, *away]
+        ctx = [(t, requester, None) for t in away]
+        away_keys = {str(t.key) for t in away}
         def alike(it):              # an exam (a shift that does not count) trades only for the same exam, and the reverse
             if it.kind != "shift" or target.kind != "shift":
                 return True
@@ -216,10 +232,10 @@ class Swaps:
                 return
             seen.add(sig)
             people = sorted({x for _, a, b in moves for x in (a, b) if x})
-            hard = self.adds_breach(people, moves)
+            hard = self.adds_breach(people, moves, ctx)
             if hard and not allow_hard:
                 return
-            found.append(self.judge(self.describe(kind, moves, requester), people, moves, hard))
+            found.append((self.judge(self.describe(kind, moves, requester), people, moves, hard), moves))
 
         takers = [b for b in others if self.can_take(b, target)]
         # give away
@@ -227,16 +243,16 @@ class Swaps:
             if late():
                 break
             add("give away", [(target, requester, b)])
-        # 2-way
-        for b in takers:
+        # 2-way: anyone, including people who work that day and would hand over that very shift (a same-day trade)
+        for b in others:
             if late():
                 break
             for x in self.items_of(b, target.kind):
-                if near(x) and self.can_take(requester, x, giving=target) and self.can_take(b, target, giving=x):
+                if near(x) and self.can_take(requester, x, giving=gone) and self.can_take(b, target, giving=x):
                     add("2-way swap", [(target, requester, b), (x, b, requester)])
         # 3-way: closed chains, then open covers
         if depth >= 3:
-            for b in takers:
+            for b in others:
                 if late():
                     break
                 for x in self.items_of(b, target.kind):
@@ -246,12 +262,17 @@ class Swaps:
                         if c == b or late() or not self.can_take(c, x):
                             continue
                         for y in self.items_of(c, target.kind):
-                            if near(y) and self.can_take(requester, y, giving=target) and self.can_take(c, x, giving=y):
+                            if near(y) and str(y.key) not in away_keys and self.can_take(requester, y, giving=gone) and self.can_take(c, x, giving=y):
                                 add("3-way chain", [(target, requester, b), (x, b, c), (y, c, requester)])
                         add("3-way cover", [(target, requester, b), (x, b, c)])
-        found.sort(key=self.rank)
-        return {"suggestions": found[:top], "considered": len(seen), "checks": self.checks,
-                "seconds": round(time.time() - t0, 2), "complete": not late(), "takers": len(takers)}
+        return found, {"considered": len(seen), "complete": not late(), "takers": len(takers)}
+
+    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0, allow_hard=False):
+        t0 = time.time()
+        found, st = self._search(requester, target, window, depth, seconds, allow_hard=allow_hard)
+        found.sort(key=lambda f: self.rank(f[0]))
+        return {"suggestions": [sg for sg, _ in found[:top]], "considered": st["considered"], "checks": self.checks,
+                "seconds": round(time.time() - t0, 2), "complete": st["complete"], "takers": st["takers"]}
 
     def judge(self, sg, people, moves, hard):
         """Add the hard rules a suggestion breaks and the soft goals it makes worse."""
@@ -266,29 +287,82 @@ class Swaps:
         """Best first: fewest hard breaches, then the least soft harm, then the highest score."""
         return (len(sg.get("hard", [])), sg.get("soft_total", 0), -sg["score"], len(sg["transfers"]), sg["transfers"][0]["to"] or "")
 
-    def suggest_many(self, requester, targets, window=14, depth=3, top=10, seconds=6.0, allow_hard=False):
-        """Off several shifts at once: the best few suggestions for each, combined into packages checked as a whole.
-        Returns the packages (best first) and each shift's own suggestions."""
+    POOL = {2: 30, 3: 14, 4: 9}
+
+    def suggest_many(self, requester, targets, window=14, depth=3, top=10, seconds=8.0, allow_hard=False):
+        """Off several shifts at once (since 14 Dec 2026 a joint search). Each shift's options are found with the
+        others taken as given up too (so taking a shift that would only clash with one of them is allowed), and the
+        options are then combined into packages, best combinations first, each checked as a whole on the schedule as
+        it would be with every part made: nothing is pieced together from swaps checked one at a time.
+        Returns the packages (best first) and, for when none covers them all, each shift's own options, checked on
+        their own (to send one at a time)."""
         if len(targets) == 1:
             out = self.suggest(requester, targets[0], window, depth, top, seconds, allow_hard)
             out["per_target"] = [{"target": self.item_json(targets[0]), "suggestions": out["suggestions"]}]
             return out
-        t0, each = time.time(), seconds * 0.7 / len(targets)
-        keep = 5 if len(targets) == 2 else 3
-        per = [self.suggest(requester, t, window, depth, max(top, keep), each, allow_hard) for t in targets]
-        packs, seen = [], set()
-        for combo in product(*[p["suggestions"][:keep] for p in per]):
+        t0, n = time.time(), len(targets)
+        each = seconds * 0.45 / n
+        size = self.POOL.get(n, 7)
+        pools, stats = [], []
+        for i, t in enumerate(targets):
+            away = [x for j, x in enumerate(targets) if j != i]
+            found, st = self._search(requester, t, window, depth, each, away=away, allow_hard=True)
+            found.sort(key=lambda f: self.rank(f[0]))
+            if not allow_hard:
+                found = [f for f in found if not f[0]["hard"]]
+            pools.append(found[:size])
+            stats.append(st)
+        packs, checked, complete = self._combine(requester, pools, t0, seconds, top, allow_hard)
+        packs.sort(key=self.rank)
+        per = []
+        if not any(not p["hard"] for p in packs):
+            # nothing clean covers them all: each shift's own options, checked as the schedule is now (with the
+            # requester still on the other shifts), to be sent one at a time
+            for t, pool in zip(targets, pools):
+                own = []
+                for sg, moves in pool:
+                    people = sorted({x for _, a, b in moves for x in (a, b) if x})
+                    hard = self.adds_breach(people, moves)
+                    if hard and not allow_hard:
+                        continue
+                    own.append(self.judge(dict(sg), people, moves, hard))
+                own.sort(key=self.rank)
+                per.append({"target": self.item_json(t), "suggestions": own[:top]})
+        else:
+            per = [{"target": self.item_json(t), "suggestions": []} for t in targets]
+        return {"suggestions": packs[:top], "considered": checked + sum(s["considered"] for s in stats), "checks": self.checks,
+                "seconds": round(time.time() - t0, 2), "complete": complete and all(s["complete"] for s in stats),
+                "per_target": per}
+
+    def _combine(self, requester, pools, t0, seconds, top, allow_hard):
+        """Packages from one option per shift, visiting combinations in order of how good their parts are (the sum of
+        their places in each list), each checked as a whole. Stops at the time limit, or once there are plenty."""
+        n = len(pools)
+        if any(not p for p in pools):
+            return [], 0, True
+        start = (0,) * n
+        heap, queued = [(0, start)], {start}
+        packs, seen, checked, clean = [], set(), 0, 0
+        while heap:
             if time.time() - t0 > seconds:
+                return packs, checked, False
+            if clean >= max(2 * top, 20) or len(packs) >= 6 * top:
                 break
+            _, idx = heapq.heappop(heap)
+            for i in range(n):
+                nxt = idx[:i] + (idx[i] + 1,) + idx[i + 1:]
+                if nxt[i] < len(pools[i]) and nxt not in queued:
+                    queued.add(nxt)
+                    heapq.heappush(heap, (sum(nxt), nxt))
             moves, used, clash = [], set(), False
-            for sg in combo:
-                for tr in sg["transfers"]:
-                    it = self.find_item(tr["from"], tr["item"])
-                    if it is None or (str(it.key), tr["from"]) in used:
+            for i, j in enumerate(idx):
+                for it, a, b in pools[i][j][1]:
+                    k = (str(it.key), a)
+                    if k in used:
                         clash = True
                         break
-                    used.add((str(it.key), tr["from"]))
-                    moves.append((it, tr["from"], tr["to"]))
+                    used.add(k)
+                    moves.append((it, a, b))
                 if clash:
                     break
             if clash:
@@ -297,15 +371,14 @@ class Swaps:
             if sig in seen:
                 continue
             seen.add(sig)
+            checked += 1
             people = sorted({x for _, a, b in moves for x in (a, b) if x})
             hard = self.adds_breach(people, moves)
             if hard and not allow_hard:
                 continue
+            clean += not hard
             packs.append(self.judge(self.describe("combined", moves, requester), people, moves, hard))
-        packs.sort(key=self.rank)
-        return {"suggestions": packs[:top], "considered": len(seen) + sum(p["considered"] for p in per), "checks": self.checks,
-                "seconds": round(time.time() - t0, 2), "complete": all(p["complete"] for p in per),
-                "per_target": [{"target": self.item_json(t), "suggestions": p["suggestions"][:top]} for t, p in zip(targets, per)]}
+        return packs, checked, True
 
     def find_item(self, rid, x):
         """The item rid holds that x (an item as JSON) describes, or None."""

@@ -154,7 +154,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.getByTestId("find-swaps").click();
   await waitFinder();
   const multi = await p.getByTestId("swap-finder").innerText();
-  ok((await p.getByTestId("swap-suggestion").count()) > 0 && (/Package/.test(multi) || /one at a time/.test(multi)), `options come back for both (${/Package/.test(multi) ? "packages covering both" : "each one's own options"})`);
+  ok((await p.getByTestId("swap-suggestion").count()) > 0 && /Package/.test(multi) && /covering all of them together/.test(multi), "packages come back covering both shifts together (the joint search)");
 
   // ── 3c. someone in a swap declines it: nothing changes ──
   await go("/me");
@@ -194,6 +194,21 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok((await owner(bId)) !== someone, "the chief made it directly: the backup day changed hands");
   const after2 = await breaches(sid);
   ok(JSON.stringify(after2) === JSON.stringify(before), "still no new hard-rule breach (backup rules included)");
+
+  // ── 3d. the chief ticks two of someone's shifts and makes a package covering both ──
+  const two = (await pg.query(`select "participantId" pid, array_agg(id order by "startsAt") ids from "ScheduledShift" where "scheduleId" = $1 and not backup and "participantId" is not null and "startsAt" > now() group by 1 having count(*) >= 3 limit 1`, [sid])).rows[0];
+  await go(`/swaps?participant=${two.pid}`);
+  for (const id of two.ids.slice(0, 2)) await p.locator(`[data-testid="pick-shift"][value="${id}"]`).check();
+  await p.getByTestId("find-several").click();
+  await p.locator('[data-testid="swap-finder"]').waitFor({ timeout: 90000 });
+  const pk = p.locator('[data-testid="swap-suggestion"][data-hard="0"]');
+  ok((await pk.count()) > 0 && (await pk.first().innerText()).includes("Package"), `ticking two shifts gives packages covering both (${await pk.count()} with no hard rule broken)`);
+  await pk.first().getByRole("button", { name: "Make this swap…" }).click();
+  await pk.first().getByRole("button", { name: "Make this swap now" }).click();
+  await p.waitForURL(/\/swaps\?notice=/, { timeout: 60000 }); await p.waitForLoadState("networkidle");
+  ok((await owner(two.ids[0])) !== two.pid && (await owner(two.ids[1])) !== two.pid, "the package was made: both shifts changed hands in one go");
+  const after3 = await breaches(sid);
+  ok(JSON.stringify(after3) === JSON.stringify(before), "and the schedule breaks no hard rule it did not break before (independent check)");
 
   // ── 4. a request for cover, declined with a note ──
   await signIn(p, BASE, "Dr. Adams"); await go("/me");
@@ -237,7 +252,13 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await go(h6); await waitFinder();
   const c6 = p.locator('[data-testid="swap-suggestion"][data-hard="0"]');
   if (await c6.count()) {
-    await c6.first().getByRole("button", { name: "Choose this one" }).click();
+    // not a same-day trade: there the person taking it already works that day, so the second shift given below would
+    // not add a breach the schedule did not already have
+    const i6 = Math.max(0, await c6.evaluateAll((cs) => cs.findIndex((c) => {
+      const ds = [...c.querySelectorAll("ul li")].flatMap((l) => l.textContent.match(/(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d{1,2}/g) || []);
+      return ds.length < 2 || new Set(ds).size > 1;
+    })));
+    await c6.nth(i6).getByRole("button", { name: "Choose this one" }).click();
     await p.getByTestId("send-swap").click();
     await p.waitForURL(/\/me\/swaps\?notice=/, { timeout: 30000 });
     const r6 = (await pg.query(`select id, chosen from "SwapRequest" where "participantId" = $1 and status = 'REQUESTED' order by "createdAt" desc limit 1`, [adamsId])).rows[0];
