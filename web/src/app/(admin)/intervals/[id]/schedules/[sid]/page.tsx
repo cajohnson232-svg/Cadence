@@ -1,5 +1,6 @@
 // Review one schedule: who works what, what is still open, whether every hard rule holds,
 // how the goals came out, and the publish / unpublish / discard decisions.
+import { peopleWithRoles } from "@/lib/roles";
 import { contractOf, contractRange, contractText, contractValue, outside as isOutside } from "@/lib/contract";
 import Link from "next/link";
 import { uploadSchedule } from "@/app/schedule-edit-actions";
@@ -44,7 +45,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
     db.program.findUniqueOrThrow({ where: { id: s.programId } }),
     db.scheduledShift.findMany({ where: { scheduleId: sid, backup: false }, include: { institution: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId: s.programId } }),
-    db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }),
+    peopleWithRoles(s.programId, sch.interval.startDate, sch.interval.endDate),
     sch.createdById ? db.user.findUnique({ where: { id: sch.createdById } }) : null,
     db.schedule.findFirst({ where: { intervalId: id, status: "PUBLISHED", id: { not: sid } } }),
     db.institution.findMany({ where: { ...instOf(s.programId) }, orderBy: { shortCode: "asc" } }),

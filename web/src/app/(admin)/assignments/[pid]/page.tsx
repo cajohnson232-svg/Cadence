@@ -5,8 +5,9 @@ import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
   addAdjustment, addRequiredOff, addShiftOnOff, assignToInterval, deleteAdjustment, deletePersonalAcademic, deleteShiftOnOff, deleteTimeOff,
-  removeFromInterval, saveInstitutions, savePreferences,
+  removeFromInterval, saveInstitutions, savePreferences, saveRole,
 } from "@/app/assignment-actions";
+import { roleSites } from "@/lib/role-institutions";
 import { InstitutionsForm } from "@/components/institutions-form";
 import { ShiftOnOffForm } from "@/components/shift-on-off-form";
 import { offWhen } from "@/lib/time-off-words";
@@ -36,16 +37,18 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   const s = await requireAdmin();
   const { pid } = await params;
   const sp = await searchParams;
-  const p = await db.participant.findFirst({ where: { id: pid, programId: s.programId }, include: { role: true } });
+  const p = await db.participant.findFirst({ where: { id: pid, programId: s.programId } });
   if (!p) notFound();
-  const intervals = await db.interval.findMany({ where: { programId: s.programId }, orderBy: { startDate: "desc" } });
+  // archived intervals are left out of the list, unless one is asked for by its link
+  const intervals = (await db.interval.findMany({ where: { programId: s.programId }, orderBy: { startDate: "desc" } })).filter((i) => !i.archivedAt || i.id === sp.interval);
   const iv = intervals.find((i) => i.id === sp.interval) ?? intervals.find((i) => i.status !== "PUBLISHED") ?? intervals[0];
   const name = `${p.firstName} ${p.lastName}`;
+  const a = iv ? await db.assignment.findFirst({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, include: { institutions: true, role: true }, orderBy: { startDate: "asc" } }) : null;
   const head = (
     <div className="mb-4">
       <Link href="/assignments" className="text-sm text-brand hover:underline">← Assignments</Link>
       <h1 className="mt-1 text-xl font-semibold tracking-tight">{name}</h1>
-      <p className="mt-0.5 text-sm text-muted">{p.role.name}{p.email ? ` · ${p.email}` : ""} · <Link href={`/participants/${p.id}`} className="text-brand hover:underline">Participant record</Link></p>
+      <p className="mt-0.5 text-sm text-muted">{a ? `${a.role.name} in ${iv!.name}` : "No role (not assigned)"}{p.email ? ` · ${p.email}` : ""} · <Link href={`/participants/${p.id}`} className="text-brand hover:underline">Participant record</Link></p>
     </div>
   );
   if (!iv) return <>{head}<Notice tone="amber">There are no intervals yet. Create one under Intervals first.</Notice></>;
@@ -57,31 +60,48 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
       <Button variant="outline">Open</Button>
     </form>
   );
-  const a = await db.assignment.findFirst({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, include: { institutions: true }, orderBy: { startDate: "asc" } });
+  // the roles to choose from (their current one stays in the list even if it has been archived since)
+  const roles = await db.role.findMany({ where: { programId: s.programId, OR: [{ archivedAt: null }, ...(a ? [{ id: a.roleId }] : [])] }, orderBy: [{ level: "asc" }, { name: "asc" }] });
+  // the role they start with: the one from their nearest earlier assignment (else the nearest later one)
+  const theirs = !a ? await db.assignment.findMany({ where: { participantId: pid }, select: { roleId: true, startDate: true } }) : [];
+  const before = theirs.filter((x) => x.startDate < iv.startDate).sort((x, y) => y.startDate.getTime() - x.startDate.getTime())[0];
+  const after = theirs.filter((x) => x.startDate >= iv.startDate).sort((x, y) => x.startDate.getTime() - y.startDate.getTime())[0];
+  const suggested = (before ?? after)?.roleId ?? "";
   if (!a) return (
     <>{head}{pick}<Flash sp={sp} />
       <Card className="p-5" data-testid="not-assigned">
         <p className="text-sm">{name} is not assigned to <strong>{iv.name}</strong> ({fmtRange(iv.startDate, iv.endDate)}).</p>
-        <p className="mt-1 text-sm text-muted">Assigning them covers the whole interval, with the {p.role.name} number of shifts and every institution; you can narrow it down next.</p>
-        <form action={assignToInterval.bind(null, pid, iv.id)} className="mt-3"><Button>Assign to {iv.name}</Button></form>
+        <p className="mt-1 text-sm text-muted">Choose their role for this interval. Assigning them covers the whole interval, with the role&apos;s number of shifts (or hours), its institutions and its rules; you can adjust it next.</p>
+        <form action={assignToInterval.bind(null, pid, iv.id)} className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="text-sm"><span className="mb-1 block font-medium">Role for {iv.name}</span>
+            <Select name="roleId" defaultValue={suggested} required className="w-56" data-testid="assign-role">
+              <option value="" disabled>Choose a role</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
+          <Button>Assign to {iv.name}</Button>
+        </form>
+        {!roles.length && <p className="mt-2 text-sm text-amber-800">There are no roles yet. <Link href="/roles/new" className="underline">Add one under Roles</Link>.</p>}
       </Card>
     </>
   );
 
-  const [insts, adjustments, offs, personal, shifts, roleRows, onOff] = await Promise.all([
+  const [insts, adjustments, offs, personal, shifts, roleRows, onOff, sites, roleRules] = await Promise.all([
     db.institution.findMany({ where: { ...instOf(s.programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.shiftAdjustment.findMany({ where: { participantId: pid, intervalId: iv.id }, orderBy: { createdAt: "asc" } }),
     db.timeOff.findMany({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, orderBy: { startDate: "asc" } }),
     db.academicDay.findMany({ where: { participantId: pid, archivedAt: null, OR: [{ startDate: null }, { startDate: { lte: iv.endDate } }], AND: [{ OR: [{ endDate: null }, { endDate: { gte: iv.startDate } }] }] }, include: { occurrences: true }, orderBy: { dayOfWeek: "asc" } }),
     db.shift.findMany({ where: { programId: s.programId, active: true, archivedAt: null }, include: { institution: true, category: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }),
-    db.shiftRole.findMany({ where: { roleId: p.roleId } }),
+    db.shiftRole.findMany({ where: { roleId: a.roleId } }),
     db.shiftOnOff.findMany({ where: { participantId: pid, intervalId: iv.id }, include: { shift: { include: { institution: true } } }, orderBy: [{ date: "asc" }, { works: "desc" }] }),
+    roleSites(a.roleId),
+    db.rule.count({ where: { programId: s.programId, scope: "ROLE", archivedAt: null, targets: { some: { roleId: a.roleId } } } }),
   ]);
+  const role = a.role;
+  const siteIds = new Set(sites.map((x) => x.institutionId)), rolePct = new Map(sites.map((x) => [x.institutionId, x.sharePercent]));
+  const instRows = insts.filter((i) => !sites.length || siteIds.has(i.id) || a.institutions.some((x) => x.institutionId === i.id));
   const at = new Map(a.institutions.map((i) => [i.institutionId, i]));
   const delta = adjustments.reduce((t, x) => t + x.delta, 0);
-  const inHours = p.role.contractUnit === "HOURS";
+  const inHours = role.contractUnit === "HOURS";
   const unit = inHours ? "hours" : "shifts";
-  const baseMin = inHours ? p.role.defaultMinHours : a.minShifts ?? p.role.defaultMinShifts, baseMax = inHours ? p.role.defaultMaxHours : a.maxShifts ?? p.role.defaultMaxShifts;
+  const baseMin = inHours ? role.defaultMinHours : a.minShifts ?? role.defaultMinShifts, baseMax = inHours ? role.defaultMaxHours : a.maxShifts ?? role.defaultMaxShifts;
   const range = (lo: number | null, hi: number | null) => (lo == null || hi == null ? "not set" : lo === hi ? `${lo}` : `${lo}–${hi}`);
   const eligibleRole = new Map(roleRows.map((r) => [r.shiftId, r.eligible]));
   const eligible = shifts.filter((x) => (eligibleRole.get(x.id) ?? true) && at.has(x.institutionId));
@@ -98,10 +118,10 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 text-sm">
             <p><span className="font-medium">{iv.name}:</span> {partial ? `${fmtRange(a.startDate, a.endDate)} (an older assignment covering part of the interval)` : `the whole interval, ${fmtRange(iv.startDate, iv.endDate)}`}</p>
-            <p data-testid="shift-count"><span className="font-medium">{inHours ? "Hours" : "Shifts"}:</span> {range(baseMin, baseMax)} {inHours || a.minShifts == null ? `(the ${p.role.name} default)` : "(set on this assignment before shift counts came from the role)"}
+            <p data-testid="shift-count"><span className="font-medium">{inHours ? "Hours" : "Shifts"}:</span> {range(baseMin, baseMax)} {inHours || a.minShifts == null ? `(the ${role.name} default)` : "(set on this assignment before shift counts came from the role)"}
               {delta !== 0 && baseMin != null && baseMax != null && <> {delta > 0 ? "+" : "−"} {Math.abs(delta)} adjustment = <strong>{range(Math.max(0, baseMin + delta), Math.max(0, baseMax + delta))}</strong></>}</p>
-            {baseMin == null && <p className="text-amber-800">The {p.role.name} role has no default number of shifts. <Link href={`/roles/${p.roleId}`} className="underline">Set it under Roles</Link>.</p>}
-            <p><span className="font-medium">Can work:</span> {clinical.length} shift type{clinical.length === 1 ? "" : "s"} ({p.role.name} at {a.institutions.map((i) => insts.find((x) => x.id === i.institutionId)?.shortCode).join(", ")}{a.noNights ? ", no nights" : ""}){backups.length ? `, and ${backups.map((b) => b.name).join(", ")} (on call)` : ""}.</p>
+            {baseMin == null && <p className="text-amber-800">The {role.name} role has no default number of {unit}. <Link href={`/roles/${role.id}`} className="underline">Set it under Roles</Link>.</p>}
+            <p><span className="font-medium">Can work:</span> {clinical.length} shift type{clinical.length === 1 ? "" : "s"} ({role.name} at {a.institutions.map((i) => insts.find((x) => x.id === i.institutionId)?.shortCode).join(", ")}{a.noNights ? ", no nights" : ""}){backups.length ? `, and ${backups.map((b) => b.name).join(", ")} (on call)` : ""}.</p>
           </div>
           <form action={removeFromInterval.bind(null, pid, iv.id)}><Button variant="outline" size="sm">Remove from {iv.name}</Button></form>
         </div>
@@ -111,9 +131,21 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
       </Card>
 
       <div className="space-y-6">
-        <Section id="institutions" title="Institutions" hint="Where they may work in this interval.">
-          <InstitutionsForm action={saveInstitutions.bind(null, pid, iv.id)} min={ymd(iv.startDate)} max={ymd(iv.endDate)}
-            rows={insts.map((i) => ({ id: i.id, name: i.name, code: i.shortCode, on: at.has(i.id), pct: at.get(i.id)?.sharePercent ?? null, from: ymd(at.get(i.id)?.startDate), until: ymd(at.get(i.id)?.endDate) }))} />
+        <Section id="role" title="Role" hint="Their role for this interval. It sets their number of shifts or hours, the shifts they can work, their institutions and the role's rules.">
+          <form action={saveRole.bind(null, pid, iv.id)} className="flex flex-wrap items-end gap-3" data-testid="role-form">
+            <label className="text-sm"><span className="mb-1 block font-medium">Role for {iv.name}</span>
+              <Select name="roleId" defaultValue={role.id} className="w-56" data-testid="interval-role">{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
+            <Button size="sm" variant="outline">Save role</Button>
+          </form>
+          <p className="mt-2 text-sm text-muted" data-testid="role-summary">
+            {role.name}: {range(baseMin, baseMax)} {unit} per interval · {sites.length === 0 ? "any institution" : sites.length === 1 ? `institution defined by role (${insts.find((i) => i.id === sites[0].institutionId)?.shortCode})` : sites.map((x) => `${insts.find((i) => i.id === x.institutionId)?.shortCode} ${x.sharePercent ?? "?"}%`).join(" / ")} · {roleRules} rule{roleRules === 1 ? "" : "s"} of its own. <Link href={`/roles/${role.id}`} className="text-brand hover:underline">Open the role</Link>
+          </p>
+        </Section>
+
+        <Section id="institutions" title="Institutions"
+          hint={sites.length === 1 ? `Defined by the ${role.name} role. Dates can still limit when they work there.` : sites.length ? `Where they may work in this interval, among ${role.name}'s institutions. The role's shares are filled in; change them here for this person.` : "Where they may work in this interval."}>
+          <InstitutionsForm action={saveInstitutions.bind(null, pid, iv.id)} min={ymd(iv.startDate)} max={ymd(iv.endDate)} locked={sites.length === 1}
+            rows={instRows.map((i) => ({ id: i.id, name: i.name, code: i.shortCode, on: at.has(i.id), pct: at.get(i.id)?.sharePercent ?? null, from: ymd(at.get(i.id)?.startDate), until: ymd(at.get(i.id)?.endDate), rolePct: sites.length > 1 ? rolePct.get(i.id) ?? null : null }))} />
         </Section>
 
         <Section id="adjustments" title="Adjustments" hint={`Extra ${unit} or a reduction for this interval, on top of the role's number.`}>

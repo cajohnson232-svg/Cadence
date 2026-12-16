@@ -270,6 +270,19 @@ export async function setRequestsOpen(id: string, open: boolean) {
   back(`/intervals/${id}`, "notice", open ? "Requests are open for this interval." : "Requests are closed for this interval.");
 }
 
+/** Archive an interval (16 Dec 2026): it leaves the admin's Intervals list and the interval pickers, and nothing else
+ *  changes: its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. */
+export async function setIntervalArchived(id: string, archived: boolean) {
+  const s = await requireAdmin();
+  const iv = await db.interval.findFirst({ where: { id, programId: s.programId } });
+  if (!iv) back("/intervals", "error", "That interval does not exist.");
+  await db.interval.update({ where: { id }, data: { archivedAt: archived ? new Date() : null } });
+  await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Interval", entityId: id, action: archived ? "archive" : "restore" } });
+  revalidatePath("/", "layout");
+  if (archived) back("/intervals", "notice", `${iv!.name} is archived. Its schedule stays on the calendar. Show archived intervals to open it again.`);
+  back(`/intervals/${id}`, "notice", `${iv!.name} is back on the Intervals list.`);
+}
+
 export async function saveSettings(fd: FormData) {
   const s = await requireAdmin();
   if (!str(fd, "name")) back("/settings", "error", "Enter a name.");

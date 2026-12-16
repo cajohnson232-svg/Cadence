@@ -1,6 +1,7 @@
 // What the Calendar page shows: published shifts only, for one group or every group in the system, over a calendar
 // month or one interval. Everyone in a system may see the whole system's published shifts (Cade, 8 Dec 2026).
 // Hospitals are matched across groups by short code: every group's LBJ is one LBJ.
+import { currentRoleIds, roleOnDate, rolesInSpan } from "@/lib/roles";
 import type { Session } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { categoryColors } from "@/lib/schedule-view";
@@ -11,7 +12,7 @@ export type CalMode = "month" | "interval";
 
 /** One person on one shift (or an open place: pid null). Times are minutes after midnight on the duty date. */
 export type CalShift = { d: string; start: number; end: number; name: string; site: string; cat: string; backup: boolean; pid: string | null; group: string;
-  nc?: boolean };   // nc: does not count toward anyone's shift total (an exam)
+  nc?: boolean; role?: string };   // nc: does not count toward anyone's shift total (an exam); role: the person's role that day
 export type CalPerson = { id: string; name: string; short: string; role: string; group: string };
 export type CalData = {
   view: CalView; mode: CalMode;
@@ -69,18 +70,24 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     from = `${month}-01`; to = ymd(addDays(parseYmd(`${shiftMonth(month, 1)}-01`), -1));
   }
 
-  const [rows, cats, everyone] = await Promise.all([
+  const [rows, cats, everyone, asg, roleRows] = await Promise.all([
     db.scheduledShift.findMany({
       where: { schedule: { status: "PUBLISHED", interval: { programId: { in: ids } } }, dutyDate: { gte: parseYmd(from), lte: parseYmd(to) } },
       select: { dutyDate: true, startsAt: true, endsAt: true, name: true, backup: true, participantId: true, categoryId: true, shift: { select: { countsTowardTotal: true } },
         institution: { select: { shortCode: true, name: true } },
-        participant: { select: { firstName: true, lastName: true, programId: true, role: { select: { name: true, level: true } } } },
+        participant: { select: { firstName: true, lastName: true, programId: true } },
         schedule: { select: { interval: { select: { programId: true } } } } },
     }),
     db.shiftCategory.findMany({ where: { programId: { in: ids } }, select: { id: true, name: true, color: true, isNight: true, sortOrder: true, programId: true } }),
     // everyone who could be on these schedules, so a person can be chosen or highlighted in a month they don't work
-    db.participant.findMany({ where: { programId: { in: ids }, archivedAt: null }, select: { id: true, firstName: true, lastName: true, programId: true, role: { select: { name: true, level: true } } } }),
+    db.participant.findMany({ where: { programId: { in: ids }, archivedAt: null }, select: { id: true, firstName: true, lastName: true, programId: true } }),
+    // roles are set per interval on assignments (16 Dec 2026): a person's role in this view, and on each shift's date
+    db.assignment.findMany({ where: { programId: { in: ids } }, select: { participantId: true, roleId: true, startDate: true, endDate: true } }),
+    db.role.findMany({ where: { programId: { in: ids } }, select: { id: true, name: true, level: true } }),
   ]);
+  const roleById = new Map(roleRows.map((r) => [r.id, r]));
+  const inView = rolesInSpan(asg, parseYmd(from), parseYmd(to)), now = currentRoleIds(asg);
+  const roleIn = (pid: string) => roleById.get(inView.get(pid) ?? now.get(pid) ?? "") ?? { name: "No role", level: 9999 };
 
   // categories are each group's own; the calendar knows them by name, coloured as the first group that has one
   const colorOf = new Map<string, string>();
@@ -90,18 +97,22 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
   for (const c of [...cats].sort((a, b) => a.sortOrder - b.sortOrder)) if (!catList.has(c.name)) catList.set(c.name, { name: c.name, color: colorOf.get(c.id)!, night: c.isNight, order: c.sortOrder });
 
   const sites = new Map<string, string>(), people = new Map<string, CalPerson & { level: number }>(), roles = new Map<string, number>();
-  type P = { firstName: string; lastName: string; programId: string; role: { name: string; level: number } };
+  type P = { firstName: string; lastName: string; programId: string };
+  const addRole = (r: { name: string; level: number }) => roles.set(r.name, Math.max(roles.get(r.name) ?? -1, r.level));
   const addPerson = (id: string, p: P) => {
     if (people.has(id)) return;
-    people.set(id, { id, name: `${p.lastName}, ${p.firstName}`, short: `${p.firstName.slice(0, 1)}. ${p.lastName}`, role: p.role.name, group: gname.get(p.programId) ?? "", level: p.role.level });
-    roles.set(p.role.name, Math.max(roles.get(p.role.name) ?? -1, p.role.level));
+    const role = roleIn(id);
+    people.set(id, { id, name: `${p.lastName}, ${p.firstName}`, short: `${p.firstName.slice(0, 1)}. ${p.lastName}`, role: role.name, group: gname.get(p.programId) ?? "", level: role.level });
+    addRole(role);
   };
   for (const p of everyone) addPerson(p.id, p);
   const shifts: CalShift[] = rows.map((r) => {
     const code = r.institution.shortCode.toUpperCase();
     if (!sites.has(code)) sites.set(code, r.institution.name);
     if (r.participant && r.participantId) addPerson(r.participantId, r.participant);   // archived since, still on the schedule
-    return { d: ymd(r.dutyDate), start: minute(r.startsAt), end: minute(r.endsAt), name: r.name, site: code, cat: catName.get(r.categoryId) ?? "",
+    const onDay = r.participantId ? roleById.get(roleOnDate(asg, r.participantId, r.dutyDate) ?? "") : undefined;   // their role that day
+    if (onDay) addRole(onDay);
+    return { d: ymd(r.dutyDate), ...(onDay ? { role: onDay.name } : {}), start: minute(r.startsAt), end: minute(r.endsAt), name: r.name, site: code, cat: catName.get(r.categoryId) ?? "",
       backup: r.backup, pid: r.participantId, group: gname.get(r.schedule.interval.programId) ?? "", ...(r.shift?.countsTowardTotal === false ? { nc: true } : {}) };
   });
 

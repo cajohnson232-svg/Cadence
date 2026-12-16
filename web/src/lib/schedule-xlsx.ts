@@ -1,5 +1,6 @@
 // A schedule as an Excel workbook with the same four views as the review page:
 // "By person", "By shift", "Calendar" and "Goals & checks".
+import { peopleWithRoles } from "@/lib/roles";
 import { contractOf, contractRange, contractText, contractValue, outside as isOutside } from "./contract";
 import ExcelJS from "exceljs";
 import { db } from "@/lib/db";
@@ -33,7 +34,7 @@ export async function scheduleWorkbook(sid: string, programId: string): Promise<
     db.scheduledShift.findMany({ where: { scheduleId: sid, backup: false }, include: { institution: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
     db.scheduledShift.findMany({ where: { scheduleId: sid, backup: true }, include: { institution: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId } }),
-    db.participant.findMany({ where: { programId }, include: { role: true } }),
+    peopleWithRoles(programId, iv.startDate, iv.endDate),
     db.institution.findMany({ where: { ...instOf(programId) }, orderBy: { shortCode: "asc" } }),
   ]);
   const rep = sch.report as Any, snap = sch.inputSnapshot as Any;

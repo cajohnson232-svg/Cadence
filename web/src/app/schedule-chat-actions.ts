@@ -2,6 +2,7 @@
 
 // The schedule conversation: ask for a fix or an improvement, say why, save the rule the reason suggests, and run the
 // fix (a new engine run that starts from this schedule; every hard rule still holds; this schedule is not changed).
+import { peopleWithRoles } from "@/lib/roles";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireAdmin, type Session } from "@/lib/auth";
@@ -48,7 +49,7 @@ async function context(s: Session, sch: Any): Promise<ScheduleContext> {
   const n = dayDiff(iv.startDate, iv.endDate) + 1;
   const [rows, people, compiled, reasons, ai] = await Promise.all([
     db.scheduledShift.findMany({ where: { scheduleId: sch.id, backup: false }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] }),
-    db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }),
+    peopleWithRoles(s.programId, iv.startDate, iv.endDate),
     compileInterval(iv.id),
     db.aiMessage.findMany({ where: { programId: s.programId, kind: "why" }, orderBy: { createdAt: "desc" }, take: 15 }),
     interpreterContext(s.programId),

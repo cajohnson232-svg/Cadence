@@ -122,9 +122,29 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                 run = []
             if d is not None:
                 run.append(d)
-    # rest after a shift >= (ratio x) its own length
+    # a role before or after this one with a lower limit: windows reaching into that side that take in a shift worked
+    # there (16 Dec 2026)
+    nights_all = {s.day for s in shifts if P.is_night(s)}
+    acad_all = {d: name for d, name in P.academic_work_days(r).items() if d - 1 not in nights_all}
+    worked_set = set(per_day) | set(acad_all)
+    for side in ("before", "after"):
+        Ls = P.max_run_side(r, side)
+        if not Ls:
+            continue
+        sdays = {s.day for s in every if P.side_of(s) == side}
+        hit = []
+        for w in range(-P.rules.history_days, P.n_days + P.after_days[r.id] - Ls):
+            window = range(w, w + Ls + 1)
+            if not (w + Ls >= 0 and w < P.n_days) or (side == "before" and w >= 0) or (side == "after" and w + Ls < P.n_days):
+                continue
+            if all(e in worked_set for e in window) and sdays & set(window):
+                hit.append(w)
+        if hit:
+            V.append(f"{Ls + 1} days worked in a row from {P.label(hit[0])}, reaching into the interval "
+                     f"{'before' if side == 'before' else 'after'} (limit {Ls} under the role there)")
+    # rest after a shift >= (ratio x) its own length (the next interval's shifts are fixed too: rest before them counts)
     for a, b in zip(every, every[1:]):
-        if (b.hist and not b.ext) or (a.hist and b.hist) or a.day == b.day:
+        if (b.hist and not b.ext and not b.fol) or (a.hist and b.hist) or a.day == b.day:
             continue
         need = P.rest_need(a, b, r)
         if b.start - a.end < need:
@@ -138,11 +158,12 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
         if t + WEEK <= 0 or t < -R.history_days * DAY or t >= P.n_days * DAY:
             continue
         mins = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in every)
-        limit = max(R.max_week_minutes, sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in past))
+        touch = lambda side: any(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in past if P.side_of(s) == side)   # noqa: E731
+        limit = max(P.week_cap(r, touch("before"), touch("after")), sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in past))
         if mins - limit > worst[0] - worst[2]:
             worst = (mins, t, limit)
     if worst[0] > worst[2]:
-        extra = f"; {worst[2] / 60:g}h already fixed (before this interval or in other groups)" if worst[2] > R.max_week_minutes else ""
+        extra = f"; {worst[2] / 60:g}h already fixed (in the intervals before and after, or in other groups)" if worst[2] > R.max_week_minutes else ""
         V.append(f"{worst[0] / 60:g}h in the 7 days from {P.label(worst[1] // DAY)} {clock(worst[1])} "
                  f"(limit {R.max_week_minutes / 60:g}h{extra})")
 
@@ -155,9 +176,9 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     # time) already leave without a 24h break cannot be fixed now, so it is not counted against this block
     base = sorted([(s.start, s.end) for s in past] + [(a.start, a.end) for a in sessions if a.policy == "blocked"
                   or not any(s.start < a.block_to and a.block_from < s.end for s in past)])
-    for d in range(-(R.history_days - 1), P.n_days - 6):
+    for d in range(-(R.history_days - 1), min(P.n_days, P.n_days + P.after_days[r.id] - 6)):
         best = longest_break(duty, d * DAY, d * DAY + WEEK)
-        if best < DAY and not ((d < 0 or ext) and longest_break(base, d * DAY, d * DAY + WEEK) < DAY):
+        if best < DAY and not ((d < 0 or ext or d + 7 > P.n_days) and longest_break(base, d * DAY, d * DAY + WEEK) < DAY):
             V.append(f"no 24h free of duty in the 7 days from {P.label(d)} (longest break {best / 60:g}h)")
 
     # nights
@@ -165,7 +186,7 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
     n_cur = sum(1 for s in cur if s.cat in P.night_cats and s.counts)
     if n_cur > R.max_nights:
         V.append(f"{n_cur} night shifts (limit {R.max_nights})")
-    runs = sum(1 for d in night_days if d >= 0 and d - 1 not in night_days)
+    runs = sum(1 for d in night_days if 0 <= d < P.n_days and d - 1 not in night_days)
     if runs > R.max_night_runs:
         V.append(f"{runs} separate runs of nights (limit {R.max_night_runs})")
 
@@ -187,6 +208,11 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
                 V.append(f"breaks '{q['label']}': {over:g} time(s)")
             if short and check_min:
                 V.append(f"{short:g} short of the rule minimum '{q['label']}'")
+    for q in P.edge_rules(r):                    # the role before / after: only where its side's shifts are taken in
+        if q["hard"]:
+            over = _over(P, r, shifts, q)
+            if over:
+                V.append(f"breaks '{q['label']}' (a rule of their role in the interval {q['_side']}): {over:g} time(s)")
     cur = [s for s in cur if s.counts]          # the contract counts only shifts that count toward the total
     if r.minutes_max is not None:               # a contract in hours
         m = sum(s.dur for s in cur)
@@ -294,7 +320,7 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
     M["day/evening/night balance"] = sum(
         max(0, abs(10 * sum(P.balance_group[s.cat] == g for s in cur) - sh) - tol)
         for g, sh in ((g, share[r.id, g]) for g in sorted(set(P.balance_group.values())) if (r.id, g) in share))
-    starts = [d for d in nights if d >= 0 and d - 1 not in nights]
+    starts = [d for d in nights if 0 <= d < P.n_days and d - 1 not in nights]
     M["night runs too close"] = sum(
         1 for d in starts if any(e in nights for e in range(d - R.min_gap_between_night_runs, d - 1)))
     M["nights into vacation"] = sum(1 for s in cur if s.end > (s.cal + 1) * DAY and s.cal + 1 in r.vacation)
@@ -327,6 +353,9 @@ def soft_resident(P: Problem, r: Resident, shifts, share, raw=False):
             M[REQUIRED_STAGE] = M.get(REQUIRED_STAGE, 0) + personal_over_short(P, r, every, q)[1]
         else:                                 # a hard rule's minimum: counted with the contract shortfall
             M["contract shortfall"] += personal_over_short(P, r, every, q)[1]
+    for q in P.edge_rules(r):                 # soft rules of the role before / after, where they reach across
+        if not q["hard"]:
+            M[q["stage"]] = M.get(q["stage"], 0) + q["weight"] * _over(P, r, every, q)
     return M
 
 
@@ -404,6 +433,10 @@ def _over(P: Problem, r: Resident, shifts, q):
         days.setdefault(s.day, []).append(s)
     nights = {d for d, g in days.items() if any(s.cat in P.night_cats for s in g)}
     k = q["kind"]
+    # a rule of the role before / after (16 Dec 2026): only the windows or pairs that take in a shift worked on its side
+    side = q.get("_side")
+    on_side = (lambda x: P.side_of(x) == side) if side else (lambda x: True)                   # noqa: E731
+    A = P.after_days[r.id]
     if k == "max_shifts":
         return max(0, sum(1 for s in cur if win(s.day) and s.counts) - q["n"])
     if k == "max_nights":
@@ -411,18 +444,25 @@ def _over(P: Problem, r: Resident, shifts, q):
     if k == "max_night_runs":
         return max(0, sum(1 for d in nights if 0 <= d and d - 1 not in nights and win(d)) - q["n"])
     # a hard rule may not be held against what the previous interval already worked: there the cap is what was worked
-    cap = lambda c, window, on: max(c, sum(1 for e in window if e < 0 and e in on)) if q["hard"] else c   # noqa: E731
+    cap = lambda c, window, on: max(c, sum(1 for e in window if (e < 0 or e >= n) and e in on)) if q["hard"] else c   # noqa: E731
     if k in ("max_days_in_a_row", "max_nights_in_a_row"):
         L, on = q["n"], (set(days) if k == "max_days_in_a_row" else nights)
+        sdays = {x.day for x in shifts if x.hist and (k == "max_days_in_a_row" or x.cat in P.night_cats) and on_side(x)}
         return sum(max(0, sum(e in on for e in range(w, w + L + 1)) - cap(L, range(w, w + L + 1), on))
-                   for w in range(-H, n - L) if w + L >= 0 and any(win(e) for e in range(w, w + L + 1) if e >= 0))
+                   for w in range(-H, n + A - L) if w + L >= 0 and w < n and any(win(e) for e in range(w, w + L + 1) if 0 <= e < n)
+                   and (not side or sdays & set(range(w, w + L + 1))))
     if k == "max_shifts_per_week":
         cdays = {s.day for s in shifts if s.counts}
         return sum(max(0, sum(e in cdays for e in range(max(w, -H), w + 7)) - cap(q["n"], range(max(w, -H), w + 7), cdays))
                    for w in range(-6, n) if any(0 <= e < n and win(e) for e in range(w, w + 7)))
     if k == "no_night_then_day":
-        return sum(1 for d in range(-1, n - 1) if d + 1 >= 0 and win(d + 1) and d in nights
-                   and any(s.cat not in P.night_cats and not s.hist for s in days.get(d + 1, ())))
+        def bad(d):
+            ns = [x for x in days.get(d, ()) if x.cat in P.night_cats]
+            later = [x for x in days.get(d + 1, ()) if x.cat not in P.night_cats]
+            if not ns or not later or not any(not (a.hist and b.hist) for a in ns for b in later):
+                return False
+            return not side or any(on_side(x) for x in ns + later)
+        return sum(1 for d in range(-1, n + A - 1) if d < n and win(d + 1 if d + 1 < n else d) and bad(d))
     if k == "weekends":
         worked = {d - (P.weekday(d) - 5) for d in days if 0 <= d < n and win(d) and P.weekday(d) in WEEKEND_DAYS
                   and any(not s.hist for s in days[d])}
@@ -438,17 +478,22 @@ def _over(P: Problem, r: Resident, shifts, q):
             return sum(1 for e in P.event_days(r, fm["event"]) for j in range(1, within + 1) for b in cur
                        if b.day == e + sign * j and 0 <= b.day < n and win(b.day) and P.matches(then, b))
         return sum(1 for a in shifts if P.matches(fm["match"], a) for j in range(1, within + 1) for b in shifts
-                   if b.day == a.day + sign * j and not (a.hist and b.hist) and win(max(a.day, b.day)) and P.matches(then, b))
+                   if b.day == a.day + sign * j and not (a.hist and b.hist) and win(a.day if b.hist else b.day) and P.matches(then, b)
+                   and (not side or on_side(a) or on_side(b)))
     if k == "max_week_hours":
         cap, out = int(round(q["hours"] * 60)), 0
         for w in range(-6, n):
             if any(0 <= e < n and win(e) for e in range(w, w + 7)):
                 lo, hi = w * DAY, (w + 7) * DAY
+                if side and not any(on_side(x) and min(x.end, hi) > max(x.start, lo) for x in shifts):
+                    continue
                 out += max(0, sum(max(0, min(s.end, hi) - max(s.start, lo)) for s in shifts) - cap)
         return out / 60
     if k == "min_rest_hours":
         gap = int(round(q["hours"] * 60))
-        return sum(1 for a in shifts for b in cur if 1 <= b.day - a.day <= 3 and b.start - a.end < gap and win(b.day))
+        return sum(1 for a in shifts for b in shifts if 1 <= b.day - a.day <= 3 and b.start - a.end < gap
+                   and not (b.hist and not b.fol) and not (a.hist and b.hist) and win(a.day if b.hist else b.day)
+                   and (not side or on_side(a) or on_side(b)))
     raise ValueError(f"unknown personal rule {k}")
 
 

@@ -97,6 +97,8 @@ class Block:
         for e in ext:
             x[e.key] = self._var(1, 1, True)
         fixed = {x[h.key] for h in hist + ext}
+        A = P.after_days[r.id]                        # days after the block holding the next interval's shifts (0 or a week)
+        side_vars = {"before": {x[h.key] for h in hist if not h.fol}, "after": {x[h.key] for h in hist if h.fol}}
         mine = slots + hist
         byday = defaultdict(list)
         for s in mine:
@@ -140,26 +142,38 @@ class Block:
         # An academic session named in the rule counts as a day worked for whoever attends it, unless they worked a
         # night shift the day before: that day is worked = max(its shifts, 1 - night the day before).
         L = P.max_run(r)
-        if L:
-            acad = P.academic_work_days(r)
-            worked = {}
+        acad = P.academic_work_days(r)
+        worked = {}
+        if L or P.max_run_side(r, "before") or P.max_run_side(r, "after"):
             for d in acad:
                 rows = [([(X(s), -1)], 0) for s in byday.get(d, ())] + [(night(d - 1), 1)]
                 worked[d] = [(self._aux("min", 0, 1, rows), 1)]
             for d, v in dayw.items():
                 worked.setdefault(d, [(v, 1)])
-            work_all = lambda d: [(X(s), 1) for s in byday_all.get(d, ())]          # noqa: E731
-            for w in range(-H, n - L):
-                window = range(w, w + L + 1)
-                if w + L >= 0 and all(byday_all.get(e) or e in worked for e in window):
+        work_all = lambda d: [(X(s), 1) for s in byday_all.get(d, ())]              # noqa: E731
+        # windows take in at least one day of this block; with the next interval's shifts, they run past its end.
+        # A role before or after this one with a lower limit holds on the windows reaching into its side that take in a
+        # shift worked there (16 Dec 2026).
+        for side, lim in ((None, L), ("before", P.max_run_side(r, "before")), ("after", P.max_run_side(r, "after"))):
+            if not lim:
+                continue
+            for w in range(-H, n + A - lim):
+                window = range(w, w + lim + 1)
+                if not (w + lim >= 0 and w < n) or (side == "before" and w >= 0) or (side == "after" and w + lim < n):
+                    continue
+                if all(byday_all.get(e) or e in worked for e in window):
                     terms = [t for e in window for t in (worked[e] if e in worked else work_all(e))]
-                    # what is already fixed (the previous block, other groups) may pass L by itself: then nothing more
-                    self._row(terms, hi=max(L, sum(c for v, c in terms if v in fixed)))
+                    if side and not any(v in side_vars[side] for v, _ in terms):
+                        continue
+                    # what is already fixed (the previous block, other groups) may pass the limit by itself: then nothing more
+                    self._row(terms, hi=max(lim, sum(c for v, c in terms if v in fixed)))
 
         # rest after a shift >= its own length (carries across the block boundary)
         for a in mine:
             for d in (a.day + 1, a.day + 2, a.day + 3):
-                clash = [b for b in byday.get(d, ()) if b.start - a.end < P.rest_need(a, b, r) and not b.hist]
+                # the next interval's shifts are fixed too: a shift here too close before one of them cannot be worked
+                clash = [b for b in byday.get(d, ()) if b.start - a.end < P.rest_need(a, b, r) and not (b.hist and not b.fol)
+                         and not (a.hist and b.hist)]
                 c = [b for b in clash if b.counts]              # at most one of these a day: one row for them all
                 if c:
                     self._row([(X(a), 1)] + [(X(b), 1) for b in c], hi=1)
@@ -171,13 +185,13 @@ class Block:
         # start or ends at a possible shift end (the only places a maximum can occur).
         # C[d] = minutes worked up to and including day d keeps the rows short.
         C = {-H - 1: None}
-        for d in days:
+        for d in range(-H, n + A):
             prev = [(C[d - 1], -1)] if C[d - 1] is not None else []
-            C[d] = self._aux("eq", 0, (H + n) * DAY, [(prev + [(X(s), -s.dur) for s in byday_all.get(d, ())], 0)])
+            C[d] = self._aux("eq", 0, (H + n + A) * DAY, [(prev + [(X(s), -s.dur) for s in byday_all.get(d, ())], 0)])
         for t in sorted({s.start for s in mine_all} | {s.end - WEEK for s in mine_all}):
             if t + WEEK <= 0 or t < -H * DAY or t >= n * DAY:
                 continue
-            d0, d1 = t // DAY - 1, min((t + WEEK) // DAY, n - 1)
+            d0, d1 = t // DAY - 1, min((t + WEEK) // DAY, n + A - 1)
             full, part, worst = [], [], 0
             for e in range(max(d0, -H), d1 + 1):
                 ov = [(s, max(0, min(s.end, t + WEEK) - max(s.start, t))) for s in byday_all.get(e, ())]
@@ -186,7 +200,10 @@ class Block:
                     full.append(e)
                 else:
                     part += [(X(s), o) for s, o in ov if o]
-            if worst <= R.max_week_minutes:
+            # where the window takes in shifts worked under another role before or after: the stricter limit
+            touch = lambda side: any(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in hist if P.side_of(s) == side)   # noqa: E731
+            cap = P.week_cap(r, touch("before"), touch("after"))
+            if worst <= cap:
                 continue
             terms = part
             if full:                         # longest contiguous run of fully-inside days -> C difference
@@ -204,7 +221,7 @@ class Block:
                         terms += [(X(s), s.dur) for e in run for s in byday_all.get(e, ())]
             # the previous block's shifts (and other groups') alone may already pass the limit: then nothing more
             past = sum(max(0, min(s.end, t + WEEK) - max(s.start, t)) for s in hist + ext)
-            self._row(terms, hi=max(R.max_week_minutes, past))
+            self._row(terms, hi=max(cap, past))
 
         # one continuous 24h free of all duty (shifts + academic time) in every 7 days.
         # free[c] = 1 means [c, c+24h) is completely free. A free day can always be slid
@@ -215,10 +232,10 @@ class Block:
         # "excused" sessions: attended (so not free) unless the resident works a shift across them
         excused = [(a, [(X(s), -1) for s in mine_all if s.start < a.block_to and a.block_from < s.end])
                    for a in att if a.policy != "blocked"]
-        cands = sorted({s.end for s in mine_all} | {a.end for a in att} | {d * DAY for d in days})
+        cands = sorted({s.end for s in mine_all} | {a.end for a in att} | {d * DAY for d in range(-H, n + A)})
         free = {}
         for c in cands:
-            if c < -H * DAY or c + DAY > n * DAY:
+            if c < -H * DAY or c + DAY > (n + A) * DAY:
                 continue
             if any(c < b and a < c + DAY for a, b in blocked):
                 continue
@@ -239,8 +256,10 @@ class Block:
         fixed_duty = sorted([(s.start, s.end) for s in hist + ext] + [
             (a.start, a.end) for a in att
             if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in hist + ext)])
-        for d in range(-(H - 1), n - 6):
-            if d < 0 or ext:
+        for d in range(-(H - 1), n + A - 6):
+            if d >= n:
+                break
+            if d < 0 or ext or d + 7 > n:
                 lo_, hi_, cur_, gap_ = d * DAY, d * DAY + WEEK, d * DAY, 0
                 for a, b in fixed_duty:
                     if b > lo_ and a < hi_:
@@ -329,14 +348,17 @@ class Block:
                 self._goal("requests off missed", X(s), r.requests_off[s.cal], day=s.day)
 
         # ---------------- personal rules (hard: a row; soft: excess counted in the rule's own stage) ----------------
-        for q in r.prules:
+        # ... and the rules of the role this person has in the interval before / after, when it is another role: only on
+        # the windows (or pairs of shifts) that take in a shift actually worked on that side (16 Dec 2026)
+        for q in r.prules + P.edge_rules(r):
             win = lambda d, q=q: in_window(q, d)                                  # noqa: E731
             cur_days = [d for d in range(n) if win(d)]
+            sv = side_vars[q["_side"]] if q.get("_side") else None
 
-            def limit(terms, cap, day=-99, q=q, scale=1):
+            def limit(terms, cap, day=-99, q=q, scale=1, sv=sv):
                 """sum(terms) <= cap: a row when hard, else the excess over cap is a goal."""
                 terms = self._merge(terms)
-                if not terms:
+                if not terms or (sv is not None and not any(v in sv for v, _ in terms)):
                     return
                 if q["hard"]:                        # what the previous interval already worked is not held against it
                     self._row(terms, hi=max(cap, sum(c for v, c in terms if v in fixed)))
@@ -351,7 +373,7 @@ class Block:
                 """sum(terms) >= low. Never a row, even when hard: like the contract minimum, a shortfall goes in the
                 "contract shortfall" stage (so an impossible minimum never makes the whole schedule impossible) and the
                 checker reports it with the contract shortfalls. Soft: the shortfall is a goal in the rule's stage."""
-                if low <= 0:
+                if low <= 0 or q.get("_side"):          # an adjacent role's minimums belong to its own interval
                     return
                 v = self._aux("min", 0, low, [(self._merge(terms), low)])
                 if q["hard"] and P.required_rule(q):          # a required exam: first of all the goals
@@ -370,21 +392,21 @@ class Block:
                 limit([(v, 1) for d, v in start.items() if win(d)], q["n"])
             elif k in ("max_days_in_a_row", "max_nights_in_a_row"):
                 L, f = q["n"], (dwork if k == "max_days_in_a_row" else night)
-                for w in range(-H, n - L):
+                for w in range(-H, n + A - L):
                     window = range(w, w + L + 1)
-                    if w + L >= 0 and any(win(e) for e in window if e >= 0) and all(f(e) for e in window):
-                        limit([t for e in window for t in f(e)], L, day=max(w, 0))
+                    if w + L >= 0 and w < n and any(win(e) for e in window if 0 <= e < n) and all(f(e) for e in window):
+                        limit([t for e in window for t in f(e)], L, day=min(max(w, 0), n - 1))
             elif k == "max_shifts_per_week":
                 for w in range(-6, n):
                     window = [e for e in range(w, w + 7) if e >= -H]
                     if any(e >= 0 and e < n and win(e) for e in window):
                         limit([t for e in window for t in cwork(e)], q["n"], day=max(w, 0))
             elif k == "no_night_then_day":
-                for d in range(-1, n - 1):
-                    if win(d + 1) and d + 1 >= 0:
+                for d in range(-1, n + A - 1):
+                    if d < n and win(d + 1 if d + 1 < n else d):
                         later = [(X(s), 1) for s in byday.get(d + 1, ()) if not P.is_night(s)]
                         if night(d) and later:
-                            limit(night(d) + later, 1, day=d + 1)
+                            limit(night(d) + later, 1, day=min(d + 1, n - 1))
             elif k == "weekends":
                 weeks = defaultdict(list)                       # Saturday's index -> that weekend's shifts
                 for d in cur_days:
@@ -447,9 +469,9 @@ class Block:
                         for j in range(1, within + 1):
                             d = a.day + j if after else a.day - j
                             for b in byday.get(d, ()):
-                                if (a.hist and b.hist) or not win(max(a.day, b.day)) or not P.matches(then, b):
+                                if (a.hist and b.hist) or not win(a.day if b.hist else b.day) or not P.matches(then, b):
                                     continue
-                                limit([(X(a), 1), (X(b), 1)], 1, day=max(a.day, b.day))
+                                limit([(X(a), 1), (X(b), 1)], 1, day=min(max(a.day, b.day), n - 1))
             elif k == "calendar_weekend_off":            # whole weekends with no shift time and no academic session
                 acad = P.academic_duty_days(r)
                 wk = P.calendar_weekends(q)
@@ -482,6 +504,8 @@ class Block:
                         continue
                     terms = [(X(s), max(0, min(s.end, hi_) - max(s.start, lo_))) for e in range(w - 1, w + 8) for s in byday.get(e, ())]
                     terms = [(v, c) for v, c in terms if c]
+                    if sv is not None and not any(v in sv for v, _ in terms):
+                        continue
                     if sum(c for _, c in terms) > cap:
                         v = self._aux("min", 0, 7 * DAY, [(neg(terms), -cap)])
                         self._prule_goal(q, v, max(w, 0), scale=60)
@@ -490,7 +514,9 @@ class Block:
                 for a in mine:
                     for d in (a.day + 1, a.day + 2, a.day + 3):
                         for b in byday.get(d, ()):
-                            if b.hist or b.start - a.end >= gap or not win(b.day):
+                            if (b.hist and not b.fol) or (a.hist and b.hist) or b.start - a.end >= gap or not win(a.day if b.hist else b.day):
+                                continue
+                            if q.get("_side") and q["_side"] not in (P.side_of(a), P.side_of(b)):
                                 continue
                             v = self._aux("min", 0, 1, [([(X(a), -1), (X(b), -1)], -1)])
                             self._prule_goal(q, v, b.day)

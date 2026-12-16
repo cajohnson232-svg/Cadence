@@ -1,21 +1,23 @@
 // Every simple admin screen is described here once: its fields, its list columns and its
 // validation. The list page, the form and the save/delete actions are generic (see crud.ts).
+import { currentRoleIds, peopleWithCurrentRoles } from "@/lib/roles";
 import Link from "next/link";
 import { BackupRulesSection } from "@/components/backup-rules-section";
 import { db } from "./db";
 import type { Ctx, Entity, Opt, Row, Values } from "./crud";
-import { DOW, dayDiff, fmtDate, fmtHours, fmtRange, overlaps, shiftTimes, hhmm } from "./util";
+import { DOW, addDays, dayDiff, fmtDate, fmtHours, fmtRange, overlaps, shiftTimes, hhmm } from "./util";
 import { TIMEZONES, requestDays, timeOffConflicts } from "./domain";
 import { Badge, type Tone } from "@/components/ui/misc";
 import { AreasSection, EligibilitySection, SpecialLinesSection, AcademicExtras } from "@/components/children";
 import { RequestStatusButtons } from "@/components/request-buttons";
+import { RoleInstitutionsSection, RoleRulesSection } from "@/components/role-sections";
 import { instOf } from "@/lib/scope";
 
 // ---- option lists -------------------------------------------------------------
 const opts = {
   participants: async (c: Ctx): Promise<Opt[]> =>
-    (await db.participant.findMany({ where: { programId: c.programId, archivedAt: null }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }))
-      .map((p) => ({ value: p.id, label: `${p.lastName}, ${p.firstName} (${p.role.name})` })),
+    (await peopleWithCurrentRoles(c.programId, { archivedAt: null }))
+      .map((p) => ({ value: p.id, label: `${p.lastName}, ${p.firstName}${p.roleId ? ` (${p.role.name})` : ""}` })),
   roles: async (c: Ctx): Promise<Opt[]> =>
     (await db.role.findMany({ where: { programId: c.programId, archivedAt: null }, orderBy: { level: "asc" } })).map((r) => ({ value: r.id, label: r.name })),
   institutions: async (c: Ctx): Promise<Opt[]> =>
@@ -26,7 +28,7 @@ const opts = {
   categories: async (c: Ctx): Promise<Opt[]> =>
     (await db.shiftCategory.findMany({ where: { programId: c.programId }, orderBy: { sortOrder: "asc" } })).map((x) => ({ value: x.id, label: x.name })),
   intervals: async (c: Ctx): Promise<Opt[]> =>
-    (await db.interval.findMany({ where: { programId: c.programId }, orderBy: { startDate: "desc" } })).map((i) => ({ value: i.id, label: `${i.name} (${fmtRange(i.startDate, i.endDate)})` })),
+    (await db.interval.findMany({ where: { programId: c.programId, archivedAt: null }, orderBy: { startDate: "desc" } })).map((i) => ({ value: i.id, label: `${i.name} (${fmtRange(i.startDate, i.endDate)})` })),
   shifts: async (c: Ctx): Promise<Opt[]> =>
     (await db.shift.findMany({ where: { programId: c.programId, archivedAt: null }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }))
       .map((s) => ({ value: s.id, label: `${s.institution.shortCode} · ${s.name} (${shiftTimes(s.startMinute, s.durationMinutes)})` })),
@@ -65,7 +67,7 @@ const list: Entity[] = [
   },
   {
     slug: "roles", model: "role", title: "Roles", singular: "role", archivable: true, hasActive: true,
-    description: "Scheduling roles such as PGY-1 or Attending. Level orders them by seniority. Each role is scheduled to a number of shifts per interval, or to a number of hours.",
+    description: "Scheduling roles such as PGY-1 or Attending, chosen for each person per interval on Assignments. Level orders them by seniority. Each role sets a number of shifts or hours per interval, the shifts it can work, its institutions (with default shares) and its own rules.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "level", label: "Level / order", type: "number", required: true, min: 0, help: "Higher = more senior" },
@@ -78,13 +80,16 @@ const list: Entity[] = [
       { name: "defaultMaxHours", label: "Max hours per interval", type: "number", min: 0, help: "When counting in hours" },
       active,
     ],
-    include: { _count: { select: { participants: true } }, shiftSettings: true }, orderBy: { level: "asc" }, search: ["name"],
+    include: { assignments: { select: { participantId: true, startDate: true, endDate: true } }, shiftSettings: true, institutions: { include: { institution: { select: { shortCode: true } } } }, _count: { select: { rules: true } } },
+    orderBy: { level: "asc" }, search: ["name"],
     columns: [
       { label: "Name", cell: (r) => r.name }, { label: "Level", cell: (r) => r.level },
       { label: "Per interval", cell: (r) => (r.contractUnit === "HOURS"
         ? (r.defaultMinHours == null ? "— hours" : `${r.defaultMinHours}–${r.defaultMaxHours ?? "?"} hours`)
         : (r.defaultMinShifts == null ? "—" : `${r.defaultMinShifts}–${r.defaultMaxShifts ?? "?"} shifts`)) },
-      { label: "Participants", cell: (r) => r._count.participants },
+      { label: "People now", cell: (r) => { const t = new Date(); return new Set(r.assignments.filter((a: Row) => a.startDate <= t && t <= new Date(a.endDate.getTime() + 86400000)).map((a: Row) => a.participantId)).size; } },
+      { label: "Institutions", cell: (r) => (!r.institutions.length ? "Any" : r.institutions.length === 1 ? `${r.institutions[0].institution.shortCode} (by role)` : r.institutions.map((x: Row) => `${x.institution.shortCode} ${x.sharePercent ?? "?"}%`).join(" / ")) },
+      { label: "Rules", cell: (r) => r._count.rules },
       { label: "Not eligible for", cell: (r) => `${r.shiftSettings.filter((s: Row) => !s.eligible).length} shift(s)` }, { label: "Status", cell: activeBadge },
     ],
     validate: async (v) => {
@@ -94,11 +99,15 @@ const list: Entity[] = [
       if (v.contractUnit === "HOURS" && (v.defaultMinHours == null || v.defaultMaxHours == null)) errors.defaultMaxHours = "Counting in hours: give a minimum and a maximum number of hours";
       return { errors };
     },
-    extra: async (row, ctx) => <EligibilitySection side="role" id={row.id} programId={ctx.programId} />,
+    extra: async (row, ctx) => (<>
+      <RoleInstitutionsSection id={row.id} programId={ctx.programId} />
+      <RoleRulesSection id={row.id} programId={ctx.programId} />
+      <EligibilitySection side="role" id={row.id} programId={ctx.programId} />
+    </>),
   },
   {
     slug: "participants", model: "participant", title: "Participants", singular: "participant", archivable: true, hasActive: true,
-    description: "The people being scheduled.",
+    description: "The people being scheduled. Their role is chosen for each interval on Assignments.",
     fields: [
       { name: "firstName", label: "First name", type: "text", required: true },
       { name: "lastName", label: "Last name", type: "text", required: true },
@@ -106,14 +115,15 @@ const list: Entity[] = [
       { name: "phone", label: "Phone", type: "tel" },
       { name: "graduationYear", label: "Graduation year", type: "number", min: 1990, max: 2100, step: 1, placeholder: "e.g. 2028",
         help: "Recommended for Data Tracking. The year they finish residency; the Equity Dashboard compares people with the same graduation year." },
-      { name: "roleId", label: "Role", type: "select", required: true, options: opts.roles },
       active,
     ],
-    include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }], search: ["firstName", "lastName", "email"],
-    filters: [{ name: "role", label: "Role", options: opts.roles, where: (v) => ({ roleId: v }) }],
+    // (16 Dec 2026) no role on the profile: it is chosen per interval on Assignments. The list shows the current one.
+    include: { assignments: { select: { participantId: true, roleId: true, startDate: true, endDate: true, role: { select: { id: true, name: true } } } } },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }], search: ["firstName", "lastName", "email"],
+    filters: [{ name: "role", label: "Role (current)", options: opts.roles, where: (v) => ({ assignments: { some: { roleId: v, startDate: { lte: new Date() }, endDate: { gte: addDays(new Date(), -1) } } } }) }],
     columns: [
       { label: "Name", cell: person }, { label: "Email", cell: (r) => r.email }, { label: "Phone", cell: (r) => r.phone || "—" },
-      { label: "Role", cell: (r) => r.role.name }, { label: "Graduates", cell: (r) => r.graduationYear ?? "—" }, { label: "Status", cell: activeBadge },
+      { label: "Role (current)", cell: (r) => { const id = currentRoleIds(r.assignments ?? []).get(r.id); return r.assignments?.find((a: Row) => a.roleId === id)?.role.name ?? "—"; } }, { label: "Graduates", cell: (r) => r.graduationYear ?? "—" }, { label: "Status", cell: activeBadge },
     ],
     extra: async (row) => (
       <section className="mt-6 max-w-4xl text-sm">
@@ -187,8 +197,8 @@ const list: Entity[] = [
 
   // ──────────────────────────── Schedule ────────────────────────────
   {
-    slug: "intervals", model: "interval", title: "Intervals", singular: "interval",
-    description: "Scheduling periods: the date ranges the engine schedules at once. Open one to see its coverage, requests, adjustments and compiled rules.",
+    slug: "intervals", model: "interval", title: "Intervals", singular: "interval", archivable: true,
+    description: "Scheduling periods: the date ranges the engine schedules at once. Open one to see its coverage, requests, adjustments and compiled rules. Archive an old one (on its page) to keep this list short; its schedule stays on the calendar.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true, placeholder: "Block 8" },
       { name: "startDate", label: "Start date", type: "date", required: true },

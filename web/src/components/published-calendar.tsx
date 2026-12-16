@@ -53,7 +53,8 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
 
   // who and what passes the filters
   const has = (list: string[], v: string) => !list.length || list.includes(v);
-  const personOk = (pid: string) => { const p = person.get(pid); return !!p && has(f.people, pid) && has(f.roles, p.role) && has(f.groups, p.group); };
+  // a shift is filtered by the person's role on that day (roles are set per interval); a person alone, by their role in view
+  const personOk = (pid: string, role?: string) => { const p = person.get(pid); return !!p && has(f.people, pid) && has(f.roles, role ?? p.role) && has(f.groups, p.group); };
   const peopleFiltered = f.people.length > 0 || f.roles.length > 0;
   const shiftOk = (x: CalShift) => (!f.site || x.site === f.site) && has(f.cats, x.cat) && has(f.shifts, x.name);
 
@@ -62,7 +63,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
     let shown = 0;
     for (const x of data.shifts) {
       if (!shiftOk(x)) continue;
-      if (x.pid) { if (!personOk(x.pid)) continue; }
+      if (x.pid) { if (!personOk(x.pid, x.role)) continue; }
       else if (!f.open || peopleFiltered || !has(f.groups, x.group)) continue;
       const m = byDay.get(x.d) ?? new Map<string, Line>(); byDay.set(x.d, m);
       const k = `${x.backup ? 1 : 0}|${String(x.start).padStart(4, "0")}|${x.site}|${x.name}`;

@@ -28,13 +28,15 @@ const toDraft = (base: RuleDraft, c: RuleChange): RuleDraft => {
 const NEW_STARTERS = ["PGY-1s shouldn't work more than 2 Sunday nights a block", "Each resident needs at least one full weekend off",
   "Nobody works an evening or night the day before conference", "PGY-2s need at least 3 day shifts at MHH", "No more than 48 hours in any 7 days for interns"];
 
-export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
+export function RuleDescribe({ canPublish, chat, save, examples, existing, forRole }: {
   canPublish: boolean;
   chat: (ruleId: string | null, history: ChatTurn[], message: string, draft: RuleDraft) => Promise<RuleChatAnswer | { error: string }>;
   save: (prev: RuleFormState, fd: FormData) => Promise<RuleFormState>;
   examples: (draft: RuleDraft) => Promise<Examples>;
   /** Changing a saved rule: it, how it reads now, and the conversation so far. */
   existing?: { id: string; draft: RuleDraft; readBack: string; history: Msg[]; starters?: string[] };
+  /** On a role's page: the new rule is for this role (16 Dec 2026). */
+  forRole?: { id: string; name: string };
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(existing?.history ?? []);
   const [text, setText] = useState("");
@@ -54,13 +56,14 @@ export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
     setBusy(true); setError(""); setText("");
     const history = msgs.map(({ role, content }) => ({ role, content }));
     setMsgs((m) => [...m, { role: "user", content: message }]);
-    const base = draft ?? existing?.draft ?? { ...emptyDraft(), originalText: first.current };
+    const fresh = { ...emptyDraft(), originalText: first.current, ...(forRole ? { scope: "ROLE" as const, targetIds: [forRole.id] } : {}) };
+    const base = draft ?? existing?.draft ?? fresh;
     const r = await chat(existing?.id ?? null, history, message, base);
     setBusy(false);
     if ("error" in r) { setError(r.error); return; }
     setMsgs((m) => [...m, { role: "assistant", content: r.reply, change: r.change, readBack: r.readBack, by: r.fellBack ? `${r.by}, because ${r.fellBack}` : r.by }]);
     if (r.change) {
-      setDraft(toDraft(existing?.draft ?? { ...emptyDraft(), originalText: first.current }, r.change));
+      setDraft(toDraft(existing?.draft ?? { ...emptyDraft(), originalText: first.current, ...(forRole ? { scope: "ROLE" as const, targetIds: [forRole.id] } : {}) }, r.change));
       setReadBack(r.readBack ?? ""); setTried(null);
     }
   };
@@ -73,7 +76,8 @@ export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
   };
   const by = [...msgs].reverse().find((m) => m.by)?.by;
   const errs = state.errors ? Object.values(state.errors) : [];
-  const starters = existing ? existing.starters ?? ["Make this a soft goal instead", "Change the number", "Only apply it to PGY-1s", "What does this rule do?"] : NEW_STARTERS;
+  const starters = existing ? existing.starters ?? ["Make this a soft goal instead", "Change the number", "Only apply it to PGY-1s", "What does this rule do?"]
+    : forRole ? [`At most 4 night shifts per interval`, `No more than 48 hours in any 7 days`, `At least one full weekend off each interval`, `No night shift the day before conference`] : NEW_STARTERS;
 
   return (
     <div className="space-y-5">
@@ -86,7 +90,7 @@ export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
 
       <section className="rounded-lg border border-line bg-white" data-testid="describe">
         <div className="border-b border-line px-4 py-3">
-          <h2 className="text-base font-semibold">{existing ? "Change it by telling the AI" : "Describe the rule in your own words"}</h2>
+          <h2 className="text-base font-semibold">{existing ? "Change it by telling the AI" : forRole ? `Add a rule for ${forRole.name}` : "Describe the rule in your own words"}</h2>
           <p className="mt-0.5 text-sm text-muted">
             {existing ? "Say what should be different, or ask what the rule does. " : "Say it the way you would to a colleague. "}
             The AI asks about anything unclear, then reads the rule back for you to check. Nothing is saved until you confirm.
@@ -137,6 +141,7 @@ export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
           <form action={formAction} className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <input type="hidden" name="draft" value={JSON.stringify(draft)} />
             {existing && <input type="hidden" name="then" value="stay" />}
+            {forRole && <input type="hidden" name="forRole" value={forRole.id} />}
             {canPublish && <Button type="submit" name="intent" value="publish" disabled={saving || draft.needsReview} data-testid="confirm-publish">Confirm and publish</Button>}
             <Button type="submit" name="intent" value="draft" variant={canPublish ? "outline" : undefined} disabled={saving}>Confirm as a draft</Button>
             {draft.needsReview && <span className="text-xs text-muted">The AI could not make this into a rule the engine can count; it can be kept as a draft note.</span>}
@@ -144,7 +149,7 @@ export function RuleDescribe({ canPublish, chat, save, examples, existing }: {
           </form>
         </section>
       )}
-      <p className="text-xs text-muted">The engine enforces a rule exactly as read back. <Link href="/rules" className={buttonVariants({ variant: "ghost", size: "sm" })}>Back to all rules</Link></p>
+      {!forRole && <p className="text-xs text-muted">The engine enforces a rule exactly as read back. <Link href="/rules" className={buttonVariants({ variant: "ghost", size: "sm" })}>Back to all rules</Link></p>}
     </div>
   );
 }

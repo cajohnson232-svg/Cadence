@@ -1,4 +1,5 @@
 // Scheduling-domain helpers shared by the forms, the lists and the interval hub.
+import { roleOnDate } from "@/lib/roles";
 import { db } from "./db";
 import { addDays, dayDiff, dow, eachDay, fmtShort, hhmm, overlaps, ymd } from "./util";
 import type { Row } from "./crud";
@@ -38,9 +39,10 @@ export async function academicSessions(programId: string, from: Date, to: Date):
   return out;
 }
 
-export const attends = (s: AcademicSession, p: { id: string; roleId: string }) =>
+/** Does this person attend this session? roleId: their role on the session's date (from their assignment), if any. */
+export const attends = (s: AcademicSession, p: { id: string }, roleId?: string | null) =>
   s.participantId ? s.participantId === p.id
-    : !s.excused.includes(p.id) && (s.roleIds.length === 0 || s.roleIds.includes(p.roleId) || s.also.includes(p.id));
+    : !s.excused.includes(p.id) && (s.roleIds.length === 0 || (!!roleId && s.roleIds.includes(roleId)) || s.also.includes(p.id));
 
 export const sessionLabel = (s: AcademicSession) =>
   `${s.name} ${fmtShort(s.date)} ${hhmm(s.startMinute)}–${hhmm(s.startMinute + s.durationMinutes)}`;
@@ -69,7 +71,7 @@ export async function timeOffConflicts(programId: string, rows: Row[]): Promise<
     const mine = assignments.filter((a) => a.participantId === r.participantId);
     const uncovered = eachDay(r.startDate, r.endDate).filter((d) => !mine.some((a) => a.startDate <= d && d <= a.endDate));
     if (uncovered.length) notes.push(`No assignment covers ${fmtShort(uncovered[0])}${uncovered.length > 1 ? ` (+${uncovered.length - 1} more day(s))` : ""}`);
-    if (p) for (const s of sessions) if (r.startDate <= s.date && s.date <= r.endDate && attends(s, p)) notes.push(`Misses ${sessionLabel(s)}`);
+    if (p) for (const s of sessions) if (r.startDate <= s.date && s.date <= r.endDate && attends(s, p, roleOnDate(mine, p.id, s.date))) notes.push(`Misses ${sessionLabel(s)}`);
     const sites = new Set(mine.flatMap((a) => a.institutions.map((i) => i.institutionId)));
     for (const sd of special)
       if (r.startDate <= sd.date && sd.date <= r.endDate && (sites.size === 0 || sites.has(sd.institutionId)))

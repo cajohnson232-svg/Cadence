@@ -1,4 +1,5 @@
 // Server-side helpers for the Rules screens: choices, validation, display names.
+import { peopleWithCurrentRoles } from "@/lib/roles";
 import { db } from "./db";
 import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors, ruleText } from "./rule-templates";
 import { SCOPE_REF, type RuleDraft, type RuleRefs } from "./rule-types";
@@ -12,7 +13,7 @@ export async function ruleRefs(programId: string): Promise<{ refs: RuleRefs; nam
   const [inst, roles, people, areas, cats, shifts] = await Promise.all([
     db.institution.findMany({ where: { ...instOf(programId), archivedAt: null }, orderBy: { name: "asc" } }),
     db.role.findMany({ where: { programId, archivedAt: null }, orderBy: { level: "asc" } }),
-    db.participant.findMany({ where: { programId, archivedAt: null }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
+    peopleWithCurrentRoles(programId, { archivedAt: null }),
     db.area.findMany({ where: { institution: instOf(programId) }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { name: "asc" }] }),
     db.shiftCategory.findMany({ where: { programId }, orderBy: { sortOrder: "asc" } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }),
@@ -20,7 +21,7 @@ export async function ruleRefs(programId: string): Promise<{ refs: RuleRefs; nam
   const refs: RuleRefs = {
     Institution: inst.map((i) => ({ value: i.id, label: `${i.shortCode} · ${i.name}` })),
     Role: roles.map((r) => ({ value: r.id, label: r.name })),
-    Participant: people.map((p) => ({ value: p.id, label: `${p.lastName}, ${p.firstName} (${p.role.name})` })),
+    Participant: people.map((p) => ({ value: p.id, label: `${p.lastName}, ${p.firstName}${p.roleId ? ` (${p.role.name})` : ""}` })),
     Area: areas.map((a) => ({ value: a.id, label: `${a.institution.shortCode} · ${a.name}` })),
     ShiftCategory: cats.map((c) => ({ value: c.id, label: c.name })),
     Shift: shifts.map((s) => ({ value: s.id, label: `${s.institution.shortCode} · ${s.name} (${shiftTimes(s.startMinute, s.durationMinutes)})` })),
@@ -164,7 +165,7 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
 /** What the plain-English readers may know about the program: names and ids only. */
 export async function interpreterContext(programId: string) {
   const [people, roles, inst, cats, shifts, academic] = await Promise.all([
-    db.participant.findMany({ where: { programId, archivedAt: null } }), db.role.findMany({ where: { programId, archivedAt: null } }),
+    peopleWithCurrentRoles(programId, { archivedAt: null }), db.role.findMany({ where: { programId, archivedAt: null } }),
     db.institution.findMany({ where: { ...instOf(programId), archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
     db.academicDay.findMany({ where: { programId, active: true, archivedAt: null, participantId: null }, select: { name: true } }),

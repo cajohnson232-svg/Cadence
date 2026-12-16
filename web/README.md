@@ -143,6 +143,50 @@ interval picker; below it, for that interval:
 * **Personal academic days** are no longer added (Required time off does the same). Ones made before 12 Dec 2026 still
   apply and are listed under "Earlier personal academic days", where they can be removed.
 
+**Roles on interval assignments, role institutions and rules, the intervals before and after, archived intervals
+(16 Dec 2026).**
+* **A role per interval, on the assignment.** A person's role is no longer on their profile (the participant form, the
+  people import and the profile have none). It is chosen on each interval assignment (**Assignments** → a person → an
+  interval → **Role**), so someone can be PGY-1 in one block and a rotator in the next. Assigning someone asks for the
+  role, starting from the one on their nearest earlier assignment. The role sets the number of shifts or hours, the shifts
+  they can work (the role grid), their institutions and the role's rules for that interval. Everywhere else asks "which
+  role?" the same way (`src/lib/roles.ts`): for an interval, the role on the assignment covering most of it (one role per
+  person per interval; compile warns if assignments in one interval have different roles); on a date (the calendar's role
+  filter, academic days, calendar feeds), the role on that day; and for lists not about one interval (participants,
+  rules, sign-in & access), the current one (today's assignment, else the most recent, else the next). Migration 0022
+  gave every existing assignment the person's role as it was; the old column is kept, unused.
+* **A role's institutions.** On a role's page, **Institutions**: tick its institutions with a default share of shifts at
+  each (adding up to 100% with two or more). **Institution defined by role** sets the one institution where the role grid
+  gives the role eligible shifts (refused when it has shifts at two). New assignments start with the role's institutions
+  and shares; an assignment may change the split, but only among the role's institutions, and a one-institution role
+  fixes it (only dates there can be set). A role with none may be at any institution, as before. Changing a role's
+  institutions says how many assignments in unpublished intervals no longer fit; **Apply to their assignments** resets
+  those to the role's (published intervals are left alone). Compile warns about any assignment outside its role's
+  institutions. (`RoleInstitution`; `src/lib/role-institutions.ts`, `src/app/role-actions.ts`.)
+* **A role's own rules.** On a role's page, **Rules for *role***: its hard and soft rules (rules whose Applies to is that
+  role), each opening the rule's page, and the AI conversation to add one. A rule made there is always for that role,
+  whatever is said (the AI is told so; scope and target are fixed on the answer and again on save), and saving returns
+  to the role's page. Number of shifts or hours per interval stays on the role as before.
+* **The intervals before and after.** Generating an interval now also uses:
+  - **the next interval's published schedule**: its shifts in the first 7 days after the interval are sent as fixed
+    shifts (`following`), like the previous interval's last week. Days in a row, rest (a shift too close before one of
+    them cannot be worked), hours in 7 days, the 24 hours off in 7, and the personal rules that look across days (days or
+    nights in a row, a night then a day, sequences, rest) run across the end of the interval as they already ran across
+    its start;
+  - **the roles people have before and after**, when not their role now: that role's limits (days in a row, hours in 7
+    days, rest) and its personal rules that reach across (days or nights in a row, a night then a day, sequences between
+    shifts, rest between shifts, hours in 7 days; hard or soft) hold, on top of this role's, on the windows or pairs of
+    shifts that take in a shift actually worked on that side (`edge` in the engine input). Rules about a whole interval
+    (counts, weekends, nights per interval, minimums) stay with their own interval.
+  The compiled rules list both ("Next interval", "Roles before and after"). Neither is part of the "inputs changed"
+  fingerprint (like other groups' shifts), so publishing the next interval does not make this one look out of date.
+  The engine and its independent checker agree on 4,270 random schedules with shifts and roles on both sides
+  (`tests/test_cross_interval.py`). (Engine: `Problem.after_days`, `R_side`, `week_cap`, `max_run_side`, `edge_rules`,
+  `rest_need`; `model.py`; `validator.py`.)
+* **Archiving an interval.** **Archive** on an interval's page takes it off the Intervals list (Show archived lists it
+  again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
+  its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
+
 **Academic days** now have "Dates it does not happen" (holidays and so on), and the overlap question is the same
 yes/no: yes means a shift that overlaps cannot be worked (a hard rule).
 
@@ -713,6 +757,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
+    npm run db:reset && npx tsx tests/roles-check.ts  # 21 checks: roles from the assignment, role institutions, the next interval's shifts and the roles before and after in the engine input, a real run across both boundaries
+    npm run db:reset && node e2e/roles.cjs            # 29 checks: no role on the profile, the role on the assignment, role institutions and "defined by role", a role's rules by AI chat, archiving an interval
     npm run db:reset && npx tsx tests/exam-check.ts   # 19 checks: an exam shift on four special days, exactly one each, compiled, scheduled, saved (about 2 minutes)
     npm run db:reset && npx tsx tests/rules-dec13-check.ts  # 11 checks: vacation-only Wednesday nights, whole weekend off, filling a surplus shift: read, compiled, scheduled
     npm run db:reset && npx tsx tests/equity-check.ts  # 20 checks: mean/median/mode, counts and class figures by hand, the two new rules read and compiled

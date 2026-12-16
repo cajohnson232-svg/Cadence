@@ -36,14 +36,14 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.waitForURL(/notice=/, { timeout: 15000 }).catch(() => {});
   ok((await count()) === before + 1, "a choice from the list saves as before");
 
-  // editing a participant whose role is no longer offered (archived) still saves unchanged
-  const part = (await pg.query(`select id, "roleId" from "Participant" where "archivedAt" is null limit 1`)).rows[0];
-  await pg.query(`update "Role" set "archivedAt" = now() where id = $1`, [part.roleId]);
-  await go(`/participants/${part.id}`);
-  await p.getByRole("button", { name: /save/i }).click();
+  // editing a shift whose institution is no longer offered (archived) still saves unchanged
+  const sh = (await pg.query(`select id, "institutionId" from "Shift" where "archivedAt" is null and "programId" = 'prog_demo' limit 1`)).rows[0];
+  await pg.query(`update "Institution" set "archivedAt" = now() where id = $1`, [sh.institutionId]);
+  await go(`/shifts/${sh.id}`);
+  await p.getByRole("button", { name: /save/i }).first().click();
   await p.waitForLoadState("networkidle");
-  ok(!(await p.locator("body").innerText()).includes("Choose from the list"), "a form saved unchanged keeps a value that is no longer offered (an archived role)");
-  await pg.query(`update "Role" set "archivedAt" = null where id = $1`, [part.roleId]);
+  ok(!(await p.locator("body").innerText()).includes("Choose from the list"), "a form saved unchanged keeps a value that is no longer offered (an archived institution)");
+  await pg.query(`update "Institution" set "archivedAt" = null where id = $1`, [sh.institutionId]);
 
   await go("/no-such-page-here");
   ok((await p.locator("body").innerText()).includes("That page does not exist"), "an unknown address shows the site's own page");

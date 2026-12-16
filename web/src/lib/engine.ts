@@ -14,6 +14,7 @@
 //
 // This file is the one place to change when the engine moves to its own service or a job queue:
 // keep the three functions above, replace the process handling inside them.
+import { rolesInSpan } from "@/lib/roles";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -46,6 +47,15 @@ class Busy extends Error { constructor(public busy: number) { super("busy"); } }
 /** How many engine runs may run at once on this server: ENGINE_MAX_RUNS, default 2 (fits the 2 GB plan with room). */
 const maxRuns = () => Math.max(1, Number(process.env.ENGINE_MAX_RUNS) || 2);
 
+/** The inputs that make a schedule "out of date" when they change: everything but the neighbouring intervals (the next
+ *  interval's published shifts and the roles people have before and after, 16 Dec 2026), which change when those
+ *  intervals are scheduled, not when this one's setup does (as with other groups' shifts). */
+export function ownInputs(config: Any): Any {
+  if (!config || typeof config !== "object") return config;
+  const { following: _f, ...rest } = config;
+  return { ...rest, residents: (rest.residents ?? []).map(({ edge: _e, ...r }: Any) => r) };
+}
+
 /** The same inputs always give the same fingerprint, whatever order the database returned rows in. */
 export function fingerprint(config: unknown): string {
   const canon = (x: unknown): unknown => {
@@ -76,7 +86,7 @@ export async function eligibilityMismatches(intervalId: string, cfg: Any): Promi
   const instOf = new Map(shifts.map((x) => [x.id, x.institutionId])), nameOf = new Map(shifts.map((x) => [x.id, x.name]));
   const anyInst = new Set(shifts.filter((x) => x.anyInstitution).map((x) => x.id));       // open to every institution's people
   const g = new Map(grid.map((x) => [x.shiftId + "|" + x.roleId, x.eligible]));
-  const role = new Map(people.map((x) => [x.id, x.roleId])), who = new Map(people.map((x) => [x.id, `${x.firstName} ${x.lastName}`]));
+  const role = rolesInSpan(asg, iv.startDate, iv.endDate), who = new Map(people.map((x) => [x.id, `${x.firstName} ${x.lastName}`]));
   const out: string[] = [];
   for (const r of (cfg.residents ?? []) as Any[]) {
     const mine = asg.filter((a) => a.participantId === r.id);
@@ -141,7 +151,7 @@ export async function startRun(intervalId: string, userId: string | null, budget
       return tx.schedule.create({
         data: { intervalId, source: "SOLVER", status: "DRAFT", runStatus: "QUEUED", label: from ? `Run ${n + 1} (${from.kind === "AI fix" ? "AI fix of" : "optimized from"} ${from.label})` : `Run ${n + 1}`, createdById: userId,
           inputSnapshot: { ...cfg, ...(external.length ? { external } : {}), ...(otherInfo ? { _other_groups: otherInfo } : {}), _compiler: COMPILER_VERSION },
-          inputHash: fingerprint(cfg), timeBudget: b.seconds + b.polish },
+          inputHash: fingerprint(ownInputs(cfg)), timeBudget: b.seconds + b.polish },
       });
     });
   } catch (e) {

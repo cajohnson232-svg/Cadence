@@ -22,9 +22,11 @@ const day = (d: Date) => Math.round(d.getTime() / 86400000);
 
 /** Every stored row against the grid in the database, written here from scratch (no app code). */
 async function gridBreaks(sid: string) {
-  const rows = await db.scheduledShift.findMany({ where: { scheduleId: sid, participantId: { not: null } }, include: { participant: true, specialShift: true } });
+  const rows = await db.scheduledShift.findMany({ where: { scheduleId: sid, participantId: { not: null } }, include: { specialShift: true, schedule: { include: { interval: true } } } });
   const grid = new Map((await db.shiftRole.findMany()).map((g) => [g.shiftId + "|" + g.roleId, g.eligible]));
-  return rows.filter((r) => { const g = r.shiftId ?? r.specialShift?.shiftId; return !g || grid.get(g + "|" + r.participant!.roleId) === false; });
+  const asg = await db.assignment.findMany();                // each person's role in that interval, from their assignment
+  const roleOf = (pid: string, iv: { startDate: Date; endDate: Date }) => asg.find((a) => a.participantId === pid && a.startDate <= iv.endDate && a.endDate >= iv.startDate)?.roleId;
+  return rows.filter((r) => { const g = r.shiftId ?? r.specialShift?.shiftId; return !g || grid.get(g + "|" + roleOf(r.participantId!, r.schedule.interval)) === false; });
 }
 
 /** Longest run of days worked per person: this schedule's clinical shifts plus the previous published schedule's. */
@@ -51,8 +53,7 @@ async function main() {
   const c = await compileInterval(IV);
   const R = c.config.residents as { id: string; only_shifts?: string[]; max_consecutive_days?: number }[];
   ok(R.every((r) => Array.isArray(r.only_shifts) && r.only_shifts.length > 0), "every person is sent their own list of allowed shifts");
-  const p = await db.participant.findMany({ where: { id: { in: R.map((r) => r.id) } } });
-  const role = new Map(p.map((x) => [x.id, x.roleId]));
+  const role = new Map((await db.assignment.findMany({ where: { intervalId: IV } })).map((x) => [x.participantId, x.roleId]));
   const atMHH = new Set((await db.assignment.findMany({ where: { intervalId: IV, institutions: { some: { institution: { shortCode: "MHH" } } } } })).map((a) => a.participantId));
   ok(R.filter((r) => role.get(r.id) === "role_pgy3").every((r) => !r.only_shifts!.includes("s_ft")) && R.filter((r) => role.get(r.id) === "role_pgy1").every((r) => r.only_shifts!.includes("s_ft") === atMHH.has(r.id) && !r.only_shifts!.includes("s_em")),
     "the lists follow the grid and institutions (no Fast track for PGY-3s; PGY-1s at MHH get Fast track; no PGY-1 gets Evening M)");
@@ -86,7 +87,9 @@ async function main() {
 
   // a grid change after generating: the review lists it as a broken hard rule, naming the person and the shift; since
   // 9 Dec 2026 publishing then needs Publish anyway
-  const victim = await db.scheduledShift.findFirstOrThrow({ where: { scheduleId: o.scheduleId, shiftId: "s_dm", backup: false, participantId: { not: null } }, include: { participant: { include: { role: true } } } });
+  const victimRow = await db.scheduledShift.findFirstOrThrow({ where: { scheduleId: o.scheduleId, shiftId: "s_dm", backup: false, participantId: { not: null } }, include: { participant: true } });
+  const victimAsg = await db.assignment.findFirstOrThrow({ where: { participantId: victimRow.participantId!, startDate: { lte: victimRow.dutyDate }, endDate: { gte: victimRow.dutyDate } }, include: { role: true } });
+  const victim = { ...victimRow, participant: { ...victimRow.participant!, roleId: victimAsg.roleId, role: victimAsg.role } };
   await set("s_dm", [victim.participant!.roleId], false);
   const chk = await publishChecks(o.scheduleId, "prog_demo");
   ok(!!chk && chk.violations.some((v) => v.startsWith(`Role grid: ${victim.participant!.firstName} ${victim.participant!.lastName} (${victim.participant!.role.name}) is on Day M`)),

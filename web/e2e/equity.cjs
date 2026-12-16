@@ -49,7 +49,6 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok(await p.getByText("Recommended for Data Tracking").first().isVisible(), "the import's graduation year box says Recommended for Data Tracking");
   await years.nth(2).fill("2030");
   await p.getByLabel(/^Graduation year/).last().fill("2027");
-  await p.getByLabel("Role", { exact: true }).selectOption({ label: "PGY-2" });
   await p.getByRole("button", { name: "Add 3 people" }).click();
   await p.waitForURL(/\/participants\?notice=/);
   const got = Object.fromEntries((await pg.query(`select email, "graduationYear" g from "Participant" where email in ('wren@hospital.org','ash@hospital.org','kit@hospital.org')`)).rows.map((r) => [r.email, r.g]));

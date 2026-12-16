@@ -1,5 +1,6 @@
 "use client";
-// Import people from a spreadsheet: read a file or pasted rows, choose the tab, check the preview, choose the role, add.
+// Import people from a spreadsheet: read a file or pasted rows, choose the tab, check the preview, add. (Roles are chosen
+// per interval on Assignments since 16 Dec 2026.)
 // Both forms submit by hand rather than through the form's action: React resets a form after its action runs, which
 // put the Role list back to its first choice while the page still showed "New role…" (and kept the file out of a re-read).
 import { startTransition, useActionState, useState } from "react";
@@ -7,11 +8,10 @@ import { addPeople, readPeople, type AddState, type ReadState } from "@/app/impo
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/util";
 
-export function ImportPeople({ roles, group }: { roles: { id: string; name: string }[]; group: string }) {
+export function ImportPeople({ group }: { group: string }) {
   const [read, readAction, reading] = useActionState<ReadState, FormData>(readPeople, {});
   const [added, addAction, adding] = useActionState<AddState, FormData>(addPeople, {});
   const [pick, setPick] = useState(0);
-  const [role, setRole] = useState(roles.length ? "" : "new");
   const rosters = read.rosters ?? [];
   const r = rosters[Math.min(pick, rosters.length - 1)];
   const already = new Set(r?.already ?? []);
@@ -94,27 +94,13 @@ export function ImportPeople({ roles, group }: { roles: { id: string; name: stri
           <input type="hidden" name="people" value={JSON.stringify(toAdd)} />
           <div className="flex flex-wrap items-start gap-3">
             <div>
-              <label htmlFor="imp-role" className="mb-1 block text-sm font-medium">Role</label>
-              <select id="imp-role" name="roleId" value={role} onChange={(e) => setRole(e.target.value)} className="h-9 rounded-md border border-line bg-white px-2 text-sm">
-                {roles.length > 0 && <option value="" disabled>Choose a role</option>}
-                {roles.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                <option value="new">New role…</option>
-              </select>
-            </div>
-            <div>
               <label htmlFor="imp-grad" className="mb-1 block text-sm font-medium">Graduation year <span className="font-normal text-muted">(optional)</span></label>
               <input id="imp-grad" inputMode="numeric" maxLength={4} placeholder="e.g. 2028" value={allYear} onChange={(e) => setAllYear(e.target.value.replace(/\D/g, ""))}
                 className={cn("h-9 w-28 rounded-md border px-2 text-sm tabular-nums", allYear && !okYear(allYear) ? "border-red-400" : "border-line")} />
               <p className="mt-1 text-xs text-muted">Recommended for Data Tracking. Used for everyone above without a year of their own.</p>
             </div>
-            {role === "new" && (
-              <div>
-                <label htmlFor="imp-newrole" className="mb-1 block text-sm font-medium">New role&apos;s name</label>
-                <input id="imp-newrole" name="newRole" placeholder="Attending" maxLength={60} className="h-9 rounded-md border border-line px-2 text-sm" />
-              </div>
-            )}
           </div>
-          <p className="text-sm text-muted">They are added as participants only. No sign-ins are made and nobody is notified; give sign-ins from Sign-in &amp; access when you&apos;re ready.</p>
+          <p className="text-sm text-muted">They are added as participants only. No sign-ins are made and nobody is notified; give sign-ins from Sign-in &amp; access when you&apos;re ready. Each person&apos;s role is chosen for each interval on Assignments.</p>
           <Button disabled={adding || !toAdd.length}>{adding ? "Adding…" : toAdd.length ? `Add ${toAdd.length} ${toAdd.length === 1 ? "person" : "people"}` : "Nobody new to add"}</Button>
           {added.error && <p className="text-sm text-red-700" role="alert">{added.error}</p>}
         </form>

@@ -1,4 +1,6 @@
 // Rules about publishing a schedule, shared by the review page (to explain) and the publish action (to enforce).
+import { rolesInSpan } from "@/lib/roles";
+import { ownInputs } from "@/lib/engine";
 import { recordPublished } from "./shift-history";
 import { db } from "./db";
 import { compileInterval } from "./compile";
@@ -15,7 +17,7 @@ import { COMPILER_VERSION, fingerprint } from "./engine";
  *  a shift (or a backup day) their role is eligible for. A special-day shift uses the grid of the shift it copies. */
 export async function eligibilityProblems(sid: string): Promise<string[]> {
   const rows = await db.scheduledShift.findMany({ where: { scheduleId: sid, participantId: { not: null } },
-    include: { participant: { include: { role: true } }, specialShift: true }, orderBy: [{ startsAt: "asc" }, { id: "asc" }] });
+    include: { participant: true, specialShift: true }, orderBy: [{ startsAt: "asc" }, { id: "asc" }] });
   const gridIds = [...new Set(rows.map((r) => r.shiftId ?? r.specialShift?.shiftId).filter((x): x is string => !!x))];
   const grid = new Map((await db.shiftRole.findMany({ where: { shiftId: { in: gridIds } } })).map((g) => [g.shiftId + "|" + g.roleId, g.eligible]));
   // institutions: a clinical shift must be at an institution the person is assigned to for that day (no institutions
@@ -23,6 +25,9 @@ export async function eligibilityProblems(sid: string): Promise<string[]> {
   const sch = await db.schedule.findUniqueOrThrow({ where: { id: sid }, select: { interval: { select: { startDate: true, endDate: true } } } });
   const asg = await db.assignment.findMany({ where: { participantId: { in: [...new Set(rows.map((r) => r.participantId!))] }, startDate: { lte: sch.interval.endDate }, endDate: { gte: sch.interval.startDate } },
     include: { institutions: { include: { institution: true } } } });
+  // each person's role for this interval comes from their assignment
+  const roleRows = new Map((await db.role.findMany({ where: { id: { in: [...new Set(asg.map((a) => a.roleId))] } } })).map((x) => [x.id, x]));
+  const roleIn = rolesInSpan(asg, sch.interval.startDate, sch.interval.endDate);
   const placeProblem = (pid: string, instId: string, duty: Date, d: Date): string | null => {
     const mine = asg.filter((a) => a.participantId === pid && a.startDate <= duty && duty <= a.endDate);
     if (!mine.length) return "is not assigned to the interval on that day";
@@ -60,8 +65,10 @@ export async function eligibilityProblems(sid: string): Promise<string[]> {
       if (where) { out.push(`Institution: ${p.firstName} ${p.lastName} is on ${when} at ${instName.get(r.institutionId) ?? "an institution"}, but ${where}.`); why.set(old ? "old" : "unknown", ""); }
     }
     if (!gid) { out.push(`Role grid: ${p.firstName} ${p.lastName} is on ${when}, which has no role grid (a special-day shift that copies no normal shift).`); continue; }
-    if (grid.get(gid + "|" + p.roleId) !== false) continue;
-    out.push(`Role grid: ${p.firstName} ${p.lastName} (${p.role.name}) is on ${when}, but ${p.role.name} is not eligible for it.`);
+    const rid = roleIn.get(p.id), rname = roleRows.get(rid ?? "")?.name;
+    if (!rid) { out.push(`Role: ${p.firstName} ${p.lastName} is on ${when} but has no assignment (and so no role) in this interval.`); continue; }
+    if (grid.get(gid + "|" + rid) !== false) continue;
+    out.push(`Role grid: ${p.firstName} ${p.lastName} (${rname}) is on ${when}, but ${rname} is not eligible for it.`);
     const t = toldAllowed(p.id, gid, r.backup);
     why.set(t === false ? "engine" : old ? "old" : t ? "changed" : "unknown", "");
   }
@@ -81,7 +88,7 @@ export async function publishChecks(sid: string, programId: string) {
   const causes = grid.filter((v) => v.startsWith("Cause: ")).map((v) => v.slice(7));
   const open = await db.scheduledShift.count({ where: { scheduleId: sid, participantId: null, backup: false } });
   const backupOpen = await db.scheduledShift.count({ where: { scheduleId: sid, participantId: null, backup: true } });
-  const stale = !!sch.inputHash && sch.inputHash !== fingerprint((await compileInterval(sch.intervalId)).config);
+  const stale = !!sch.inputHash && sch.inputHash !== fingerprint(ownInputs((await compileInterval(sch.intervalId)).config));
   const blocked = sch.runStatus !== "DONE" ? "Only a finished schedule can be published." : null;
   const caveats = [
     ...(open ? [`${open} shift${open === 1 ? " is" : "s are"} still open`] : []),

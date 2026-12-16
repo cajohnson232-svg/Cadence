@@ -1,4 +1,5 @@
 // Sign-in & access: administrators only.
+import { peopleWithCurrentRoles } from "@/lib/roles";
 import { requireOwner } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { AccessManager, type Person, type Waiting } from "@/components/access-manager";
@@ -9,7 +10,7 @@ export default async function Access() {
   const [program, members, participants, sysAdmins] = await Promise.all([
     db.program.findUniqueOrThrow({ where: { id: s.programId } }),
     db.membership.findMany({ where: { programId: s.programId }, include: { user: { include: { accessLinks: { where: { usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" }, take: 1 } } }, participant: true } }),
-    db.participant.findMany({ where: { programId: s.programId, archivedAt: null, active: true }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
+    peopleWithCurrentRoles(s.programId, { archivedAt: null, active: true }),
     db.systemAdmin.findMany({ where: { systemId: s.systemId, OR: [{ allGroups: true }, { groups: { some: { programId: s.programId } } }] }, include: { user: true } }),
   ]);
   // System Administrators of this system who look after this group, whether or not they are members of it.
@@ -30,7 +31,7 @@ export default async function Access() {
     })),
   ].sort((a, b) => order[a.level] - order[b.level] || a.name.localeCompare(b.name));
   const linked = new Set(members.map((m) => m.participantId).filter(Boolean));
-  const waiting: Waiting[] = participants.filter((p) => !linked.has(p.id)).map((p) => ({ participantId: p.id, name: `${p.firstName} ${p.lastName}`, role: p.role.name, email: p.email }));
+  const waiting: Waiting[] = participants.filter((p) => !linked.has(p.id)).map((p) => ({ participantId: p.id, name: `${p.firstName} ${p.lastName}`, role: p.roleId ? p.role.name : "", email: p.email }));
   return (
     <>
       <PageHeader title="Sign-in & access" description="Nobody can sign in unless they are given access here. New participants get a sign-in with a temporary password when they are added; they choose their own the first time they sign in. You can also make a one-time link instead." />

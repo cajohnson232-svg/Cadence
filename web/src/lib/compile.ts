@@ -10,6 +10,7 @@
 //
 // Started as a port of datamodel/compile_interval.py; since 17 Nov 2026 it does more (splits, backup shifts,
 // required time off, personal academic days, entered prior shifts) and is the one the app uses.
+import { rolesInSpan } from "@/lib/roles";
 import { cleanBackupRules, describeBackupRules } from "./backup-rules";
 import { db } from "./db";
 import { academicSessions } from "./domain";
@@ -55,6 +56,10 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
 export const PERSONAL_TEMPLATES = new Set(Object.keys(PERSONAL));
 // the general rules: each one is its own rule, so they add up instead of the most specific one winning
 const GENERAL = ["count", "sequence"];
+// (16 Dec 2026) what reaches across into the interval before or after: the rules of the role a person has there that look
+// at days in a row, pairs of shifts or 7-day windows (the engine's EDGE_KINDS), and its limits of the same kind
+const EDGE_KINDS = new Set(["max_days_in_a_row", "max_nights_in_a_row", "no_night_then_day", "sequence", "min_rest_hours", "max_week_hours"]);
+const EDGE_LIMITS = new Set(["max_week_hours", "rest_ratio", "min_rest_hours", "max_consecutive_days"]);
 
 /** `extra`: a rule being written, compiled as if published (to show where it would apply); its personal rules are
  *  labelled DRAFT_LABEL so the checker can find them. */
@@ -231,10 +236,89 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   ]);
   const pending = off.filter((t) => t.status === "PENDING").length;
   if (pending) warn.push(`${pending} time-off request(s) are still pending and are NOT included.`);
-  const residents: Any[] = [];
+  // each person's role for this interval comes from their assignment (16 Dec 2026): one role per person per interval,
+  // the one on the assignment covering most of it
+  const roleOf = rolesInSpan(asg, start, end);
+  const roleSitesOf = new Map<string, Set<string>>();
+  for (const x of await db.roleInstitution.findMany({ where: { roleId: { in: [...new Set(roleOf.values())] } } }))
+    roleSitesOf.set(x.roleId, (roleSitesOf.get(x.roleId) ?? new Set()).add(x.institutionId));
   for (const p of peopleList) {
-    const mine = asg.filter((a) => a.participantId === p.id);
+    const used = [...new Set(asg.filter((a) => a.participantId === p.id).map((a) => a.roleId))];
+    if (used.length > 1) warn.push(`${pname(p.id)}: assignments in this interval have different roles (${used.map((r) => roles[r]?.name).join(", ")}); ${roles[roleOf.get(p.id)!]?.name} is used for the whole interval.`);
+  }
+  /** The rules for one person with this role at these institutions: engine limits, goal settings and personal rules
+   *  (the most specifically set ones of each kind). quiet: for a role they have in a neighbouring interval, so no notes. */
+  const personRules = (p: Any, sites: Set<string>, onVacation: boolean, quiet: boolean) => {
+    const limits: Any = {}, prules: Any[] = [], goals: Any = {};
+    const add = (r: Any, hard: boolean) => {
+      const w = span(r), q: Any = { ...PERSONAL[r.template](r.params), hard, weight: r.weight ?? 1, rule_id: r.id, label: r.id === DRAFT_LABEL ? DRAFT_LABEL : ruleText(r.template, r.params, names).slice(0, 120) };
+      if (!hard) q.stage = stageOf.get(r.priority ?? 99);
+      if (w.from_day !== null) q.from_day = w.from_day;
+      if (w.to_day !== null) q.to_day = w.to_day;
+      const engineMatch = (m: Any) => {               // ids -> the engine's names for categories and sites (shift ids are refs)
+        if (!m) return {};
+        const o: Any = {};
+        if (m.category_ids?.length) o.categories = m.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
+        if (m.institution_ids?.length) o.sites = m.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
+        if (m.shift_ids?.length) o.refs = m.shift_ids;
+        for (const k of ["nights", "weekdays", "weekend", "start_from", "start_to", "min_hours", "max_hours"]) if (m[k] !== undefined && m[k] !== null) o[k] = m[k];
+        return o;
+      };
+      if (q.kind === "count") q.match = engineMatch(q.match);
+      if (q.kind === "sequence") { q.then = engineMatch(q.then); if (q.first?.match) q.first = { match: engineMatch(q.first.match) }; }
+      if (r.template === "unavailable") {
+        const u = r.params;
+        if (u.weekdays !== undefined && u.weekdays !== null) q.weekdays = u.weekdays;
+        if (u.start) { q.start = u.start; q.hours = u.hours; }
+        if (u.category_ids?.length) q.categories = u.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
+        if (u.institution_ids?.length) q.sites = u.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
+      }
+      prules.push(q);
+    };
+    const wholeOnly = quiet ? (() => undefined) : wholeOnlyNote;
+    // ACGME limits: the program's stay for everyone; rules for fewer people only add stricter limits (hard) or goals (soft)
+    for (const r of rulesFor(p, sites, ["max_hours_rolling_week"], true).filter((r) => r.scope !== "PROGRAM")) {
+      if (r.level === "HARD") { wholeOnly(r); limits.max_week_hours = Math.min(limits.max_week_hours ?? cfgRules.max_week_hours, r.params.hours); } else add(r, false);
+    }
+    for (const r of rulesFor(p, sites, ["rest_equal_to_shift_length"], true).filter((r) => r.scope !== "PROGRAM" && r.level === "HARD")) {
+      wholeOnly(r); limits.rest_ratio = Math.max(limits.rest_ratio ?? cfgRules.rest_ratio, r.params.ratio);
+    }
+    // limits the engine holds per person: a more specific rule replaces the program's, even a looser one
+    for (const [family, field, pick, none] of LIMIT_FAMILIES) {
+      const tier = rulesFor(p, sites, family);
+      const hardWhole = tier.filter((r) => r.level === "HARD" && (span(r).whole || field === "min_rest_hours"));
+      if (tier.length && tier[0].scope !== "PROGRAM") limits[field] = hardWhole.length ? pick(...hardWhole.map((r) => Number(r.params.n ?? r.params.hours))) : none(cfgRules);
+      hardWhole.filter((r) => field === "min_rest_hours").forEach(wholeOnly);
+      for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
+    }
+    for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
+    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off", "calendar_weekend_off"])
+      for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
+    for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
+    // a count rule "only with vacation" applies to people with approved vacation during the interval
+    for (const r of rulesFor(p, sites, GENERAL, true)) if (!(r.template === "count" && r.params?.only_with_vacation && !onVacation)) add(r, r.level === "HARD");
+    if (!quiet && draft && PERSONAL[draft.template] && (draft.scope === "PROGRAM" || (draft.scope === "PARTICIPANT" && draft.ids.has(p.id))
+      || (draft.scope === "ROLE" && draft.ids.has(p.roleId)) || (draft.scope === "INSTITUTION" && [...draft.ids].some((i) => sites.has(i as string)))))
+      add(draft, false);                              // a rule being written: counted (never enforced) to show where it applies
+    // built-in goals: off when no rule asks for them; hard when the rule for this person is hard; its numbers from that rule
+    for (const [tpl, stage] of ENGINE_GOALS) {
+      const tier = rulesFor(p, sites, [tpl]);
+      goals[stage] = !tier.length ? "off" : tier.some((r) => r.level === "HARD") ? "hard" : "soft";
+      if (tier.length && tier[0].scope !== "PROGRAM" && GOAL_LIMIT[tpl]) limits[GOAL_LIMIT[tpl][1]] = Number(tier[0].params[GOAL_LIMIT[tpl][0]]);
+    }
+    return { limits, prules, goals };
+  };
+  // assignments touching the day before and the day after the interval: the roles people have there
+  const around = await db.assignment.findMany({ where: { programId: pid, OR: [
+    { startDate: { lte: addDays(start, -1) }, endDate: { gte: addDays(start, -1) } }, { startDate: { lte: addDays(end, 1) }, endDate: { gte: addDays(end, 1) } }] },
+    include: { institutions: true } });
+  const aroundOf = (pid0: string, d: Date) => around.find((a) => a.participantId === pid0 && a.startDate <= d && d <= a.endDate);
+  const edgeNotes: string[] = [];
+  const residents: Any[] = [];
+  for (const p0 of peopleList) {
+    const mine = asg.filter((a) => a.participantId === p0.id);
     if (!mine.length) continue;
+    const p = { ...p0, roleId: roleOf.get(p0.id)! };
     const here = new Set<number>(), sites = new Set<string>(), extra: Any[] = [], shares: Record<string, number> = {}, notes: string[] = [];
     let lo = 0, hi = 0, noNights = false;
     const role = roles[p.roleId];
@@ -249,6 +333,9 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       if (aMin == null || aMax == null) warn.push(`${pname(p.id)}: the role ${role.name} has no default number of ${hoursRole ? "hours" : "shifts"}, so 0 is used. Set it under Roles.`);
       lo += Math.round((aMin ?? 0) * share); hi += Math.round((aMax ?? aMin ?? 0) * share);
       (a.institutions.length ? a.institutions.map((i) => i.institutionId) : instList.map((i) => i.id)).forEach((i) => sites.add(i));
+      const own = roleSitesOf.get(a.roleId);                // the role's institutions (16 Dec 2026): an assignment outside them is reported
+      const outside = own ? (a.institutions.length ? a.institutions.map((i) => i.institutionId) : instList.map((i) => i.id)).filter((i) => !own.has(i)) : [];
+      if (outside.length) warn.push(`${pname(p.id)}: assigned at ${outside.map((i) => site(i)).join(", ")}, outside the ${roles[a.roleId]?.name} role's institutions. Fix it on their assignment, or use "Apply to their assignments" on the role.`);
       if (a.institutions.length > 1 && a.institutions.every((i) => i.sharePercent != null))
         for (const i of a.institutions) shares[site(i.institutionId)] = i.sharePercent!;
       for (const i of a.institutions) {              // only at this institution from / until these dates
@@ -277,66 +364,25 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     if (noNights) res.unavailable.push({ label: "no nights", categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)) });
     res.only_shifts = [...allowed].sort();
     // ---- the rules for this person: the most specifically set ones of each kind, as engine limits, goal settings and personal rules ----
-    const limits: Any = {}, prules: Any[] = [], goals: Any = {};
-    const add = (r: Any, hard: boolean) => {
-      const w = span(r), q: Any = { ...PERSONAL[r.template](r.params), hard, weight: r.weight ?? 1, label: r.id === DRAFT_LABEL ? DRAFT_LABEL : ruleText(r.template, r.params, names).slice(0, 120) };
-      if (!hard) q.stage = stageOf.get(r.priority ?? 99);
-      if (w.from_day !== null) q.from_day = w.from_day;
-      if (w.to_day !== null) q.to_day = w.to_day;
-      const engineMatch = (m: Any) => {               // ids -> the engine's names for categories and sites (shift ids are refs)
-        if (!m) return {};
-        const o: Any = {};
-        if (m.category_ids?.length) o.categories = m.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
-        if (m.institution_ids?.length) o.sites = m.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
-        if (m.shift_ids?.length) o.refs = m.shift_ids;
-        for (const k of ["nights", "weekdays", "weekend", "start_from", "start_to", "min_hours", "max_hours"]) if (m[k] !== undefined && m[k] !== null) o[k] = m[k];
-        return o;
-      };
-      if (q.kind === "count") q.match = engineMatch(q.match);
-      if (q.kind === "sequence") { q.then = engineMatch(q.then); if (q.first?.match) q.first = { match: engineMatch(q.first.match) }; }
-      if (r.template === "unavailable") {
-        const u = r.params;
-        if (u.weekdays !== undefined && u.weekdays !== null) q.weekdays = u.weekdays;
-        if (u.start) { q.start = u.start; q.hours = u.hours; }
-        if (u.category_ids?.length) q.categories = u.category_ids.map((c: string) => (cats[c] ? cat(c) : c));
-        if (u.institution_ids?.length) q.sites = u.institution_ids.map((i: string) => (insts[i] ? site(i) : i));
-      }
-      prules.push(q);
-    };
-    const wholeOnly = wholeOnlyNote;
-    // ACGME limits: the program's stay for everyone; rules for fewer people only add stricter limits (hard) or goals (soft)
-    for (const r of rulesFor(p, sites, ["max_hours_rolling_week"], true).filter((r) => r.scope !== "PROGRAM")) {
-      if (r.level === "HARD") { wholeOnly(r); limits.max_week_hours = Math.min(limits.max_week_hours ?? cfgRules.max_week_hours, r.params.hours); } else add(r, false);
-    }
-    for (const r of rulesFor(p, sites, ["rest_equal_to_shift_length"], true).filter((r) => r.scope !== "PROGRAM" && r.level === "HARD")) {
-      wholeOnly(r); limits.rest_ratio = Math.max(limits.rest_ratio ?? cfgRules.rest_ratio, r.params.ratio);
-    }
-    // limits the engine holds per person: a more specific rule replaces the program's, even a looser one
-    for (const [family, field, pick, none] of LIMIT_FAMILIES) {
-      const tier = rulesFor(p, sites, family);
-      const hardWhole = tier.filter((r) => r.level === "HARD" && (span(r).whole || field === "min_rest_hours"));
-      if (tier.length && tier[0].scope !== "PROGRAM") limits[field] = hardWhole.length ? pick(...hardWhole.map((r) => Number(r.params.n ?? r.params.hours))) : none(cfgRules);
-      hardWhole.filter((r) => field === "min_rest_hours").forEach(wholeOnly);
-      for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
-    }
-    for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
-    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off", "calendar_weekend_off"])
-      for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
-    for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
-    // a count rule "only with vacation" applies to people with approved vacation during the interval
     const onVacation = off.some((t) => t.participantId === p.id && t.kind === "VACATION" && t.status === "APPROVED");
-    for (const r of rulesFor(p, sites, GENERAL, true)) if (!(r.template === "count" && r.params?.only_with_vacation && !onVacation)) add(r, r.level === "HARD");
-    if (draft && PERSONAL[draft.template] && (draft.scope === "PROGRAM" || (draft.scope === "PARTICIPANT" && draft.ids.has(p.id))
-      || (draft.scope === "ROLE" && draft.ids.has(p.roleId)) || (draft.scope === "INSTITUTION" && [...draft.ids].some((i) => sites.has(i as string)))))
-      add(draft, false);                              // a rule being written: counted (never enforced) to show where it applies
-    // built-in goals: off when no rule asks for them; hard when the rule for this person is hard; its numbers from that rule
-    for (const [tpl, stage] of ENGINE_GOALS) {
-      const tier = rulesFor(p, sites, [tpl]);
-      goals[stage] = !tier.length ? "off" : tier.some((r) => r.level === "HARD") ? "hard" : "soft";
-      if (tier.length && tier[0].scope !== "PROGRAM" && GOAL_LIMIT[tpl]) limits[GOAL_LIMIT[tpl][1]] = Number(tier[0].params[GOAL_LIMIT[tpl][0]]);
+    const { limits, prules, goals } = personRules(p, sites, onVacation, false);
+    // ---- the roles they have in the intervals before and after, when not this one (16 Dec 2026): their rules hold too
+    // on the windows reaching across the boundary that take in shifts worked there (the engine's "edge") ----
+    const edge: Any = {};
+    for (const [side, a] of [["before", aroundOf(p.id, addDays(start, -1))], ["after", aroundOf(p.id, addDays(end, 1))]] as const) {
+      if (!a || a.roleId === p.roleId) continue;
+      const theirSites = new Set<string>(a.institutions.length ? a.institutions.map((i) => i.institutionId) : instList.map((i) => i.id));
+      const rr = personRules({ ...p, roleId: a.roleId }, theirSites, false, true);
+      const mineIds = new Set(prules.map((q) => q.rule_id));
+      const rules = rr.prules.filter((q) => EDGE_KINDS.has(q.kind) && !(q.kind === "sequence" && q.first?.event) && !mineIds.has(q.rule_id))
+        .map(({ rule_id: _id, ...q }) => ({ ...q, label: `${q.label} (${roles[a.roleId]?.name}, interval ${side})`.slice(0, 140) }));
+      const lim = Object.fromEntries(Object.entries(rr.limits).filter(([k]) => EDGE_LIMITS.has(k)));
+      edge[side] = { role: roles[a.roleId]?.name, limits: lim, rules };
+      edgeNotes.push(`${pname(p.id)}: ${roles[a.roleId]?.name} in the interval ${side} (${rules.length} rule${rules.length === 1 ? "" : "s"} reaching across)`);
     }
+    if (Object.keys(edge).length) res.edge = edge;
     if (Object.keys(limits).length) res.limits = limits;
-    if (prules.length) res.rules = prules;
+    if (prules.length) res.rules = prules.map(({ rule_id: _id, ...q }) => q);      // the id is only for matching edge rules
     if (Object.values(goals).some((g) => g !== "soft")) res.goals = Object.fromEntries(Object.entries(goals).filter(([, g]) => g !== "soft"));
     compiled.push({ origin: "Assignment", id: mine[0].id, template: "shift_count", scope: "PARTICIPANT", appliesTo: res.name, level: "HARD", engine: "enforced",
       text: `${lo}-${hi} ${hoursRole ? "hours" : "shifts"} at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
@@ -484,10 +530,31 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     else warn.push("No published schedule for the previous interval: boundary rules start from a clean slate.");
   }
 
+  // ---------------- boundary: the first week of the next interval's published schedule (16 Dec 2026) ----------------
+  // Fixed shifts after the block: days in a row, rest, hours in 7 days, the 24 hours off and the rules that look across
+  // days see them, so this interval's last days fit what is already published after it.
+  const following: Any[] = [];
+  const next = await db.schedule.findFirst({ where: { status: "PUBLISHED", interval: { programId: pid, startDate: { gt: end, lte: addDays(end, 7) } } }, orderBy: { interval: { startDate: "asc" } } });
+  if (next) {
+    const ids = new Set(residents.map((r) => r.id));
+    const rows = await db.scheduledShift.findMany({ where: { scheduleId: next.id, participantId: { not: null }, backup: false, dutyDate: { gt: end, lte: addDays(end, 7) } }, orderBy: { startsAt: "asc" } });
+    for (const h of rows) {
+      if (!ids.has(h.participantId!)) continue;
+      const day0 = new Date(Date.UTC(h.startsAt.getUTCFullYear(), h.startsAt.getUTCMonth(), h.startsAt.getUTCDate()));
+      if (idx(h.dutyDate) < n) continue;
+      following.push({ resident: h.participantId, day: idx(day0), start: h.startsAt.toISOString().slice(11, 16), hours: (h.endsAt.getTime() - h.startsAt.getTime()) / 3600000,
+        category: cat(h.categoryId), name: h.name, counts_as_previous_day: h.dutyDate < day0 });
+    }
+    compiled.push({ origin: "Next interval", id: next.id, template: "history", scope: "PROGRAM", appliesTo: "Everyone", level: "HARD", engine: "enforced",
+      text: `${following.length} published shift(s) in the first week after the interval: rest, days in a row, hours in 7 days and rules reaching across count them` });
+  }
+  if (edgeNotes.length) compiled.push({ origin: "Roles before and after", id: intervalId, template: "edge", scope: "PARTICIPANT", appliesTo: `${edgeNotes.length} person(s)`, level: "HARD", engine: "enforced",
+    text: `A different role in the interval before or after: its rules also hold on the days reaching across. ${edgeNotes.join("; ")}` });
+
   // ---------------- backup (on-call) shifts ----------------
   const backup = backupList.map((b) => {
     const r = cleanBackupRules(b.backupRules);
-    const eligible = residents.filter((x) => isElig(b.id, people[x.id].roleId)).map((x) => x.id);
+    const eligible = residents.filter((x) => isElig(b.id, roleOf.get(x.id)!)).map((x) => x.id);
     compiled.push({ origin: "Backup shift", id: b.id, template: "backup", scope: "INSTITUTION", appliesTo: insts[b.institutionId].name, level: "HARD", engine: "enforced",
       text: `${b.name} every ${b.daysOfWeek.length === 7 ? "day" : "listed weekday"}, ${hhmm(b.startMinute)} for ${b.durationMinutes / 60}h, ${b.minParticipants} person: ${describeBackupRules(r, (id) => catList.find((c) => c.id === id)?.name ?? id)}; ${eligible.length} eligible`,
       note: r.not_understood ? `Not understood, not enforced: ${r.not_understood}` : undefined });
@@ -506,6 +573,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     category_order: catList.map((c) => cat(c.id)), night_categories: catList.filter((c) => c.isNight).map((c) => cat(c.id)),
     balance_groups: Object.fromEntries(catList.map((c) => [cat(c.id), c.balanceGroup || cat(c.id)])),
     pod_pairs: podPairs, rules: cfgRules, goal_order: goalOrder, wanted_places: wantedPlaces, shift_templates: templates, academic_time: academic, residents, history,
+    ...(following.length ? { following } : {}),
     ...(twoPerson.length ? { pairs: twoPerson } : {}),
     ...(backup.length ? { backup } : {}),
   };

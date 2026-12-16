@@ -213,7 +213,6 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.getByLabel("First name").fill("Nora");
   await p.getByLabel("Last name").fill("Newcomer");
   await p.getByLabel("Email").fill("nora@example.org");
-  await p.getByLabel("Role").selectOption({ index: 1 });
   await p.getByRole("button", { name: "Save", exact: true }).click();
   await p.waitForURL("**/participants?notice=*");
   await p.getByTestId("reveal").waitFor();

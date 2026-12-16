@@ -31,8 +31,9 @@ INSERT INTO "Program" ("id","systemId","name","shortCode","timezone") VALUES ('p
 INSERT INTO "Institution" ("id","programId","name","shortCode","timezone") VALUES ('inst_att_mhh','prog_att','Memorial Hermann Hospital','MHH','America/Chicago');
 INSERT INTO "Role" ("id","programId","name","level") VALUES ('role_att','prog_att','Attending',10);
 INSERT INTO "ShiftCategory" ("id","programId","name","sortOrder","isNight") VALUES ('cat_att_day','prog_att','Day',0,false);
-INSERT INTO "Participant" ("id","programId","roleId","firstName","lastName","email","calendarToken") VALUES ('pa1','prog_att','role_att','Morgan','Mills','mills@example.org','cal_pa1');
+INSERT INTO "Participant" ("id","programId","firstName","lastName","email","calendarToken") VALUES ('pa1','prog_att','Morgan','Mills','mills@example.org','cal_pa1');
 INSERT INTO "Interval" ("id","programId","name","startDate","endDate","status") VALUES ('iv_att','prog_att','Attending block A','2026-12-01','2026-12-31','PUBLISHED');
+INSERT INTO "Assignment" ("id","programId","participantId","roleId","intervalId","startDate","endDate") VALUES ('as_pa1','prog_att','pa1','role_att','iv_att','2026-12-01','2026-12-31');
 INSERT INTO "Schedule" ("id","intervalId","source","status","label") VALUES ('sch_att','iv_att','IMPORT','PUBLISHED','Attendings');
 INSERT INTO "ScheduledShift" ("id","scheduleId","participantId","institutionId","categoryId","name","dutyDate","startsAt","endsAt") VALUES
  ('ta1','sch_att','pa1','inst_att_mhh','cat_att_day','Attending Day','2026-12-08','2026-12-08 07:00','2026-12-08 17:00');
@@ -42,8 +43,9 @@ INSERT INTO "Program" ("id","systemId","name","shortCode","timezone") VALUES ('p
 INSERT INTO "Institution" ("id","programId","name","shortCode","timezone") VALUES ('inst_o','prog_other','Other MHH','MHH','America/Chicago');
 INSERT INTO "Role" ("id","programId","name","level") VALUES ('role_o','prog_other','PGY-1',1);
 INSERT INTO "ShiftCategory" ("id","programId","name","sortOrder","isNight") VALUES ('cat_o','prog_other','Day',0,false);
-INSERT INTO "Participant" ("id","programId","roleId","firstName","lastName","email","calendarToken") VALUES ('po1','prog_other','role_o','Olive','Outsider','o@example.org','cal_po1');
+INSERT INTO "Participant" ("id","programId","firstName","lastName","email","calendarToken") VALUES ('po1','prog_other','Olive','Outsider','o@example.org','cal_po1');
 INSERT INTO "Interval" ("id","programId","name","startDate","endDate","status") VALUES ('iv_o','prog_other','Other block','2026-12-01','2026-12-31','PUBLISHED');
+INSERT INTO "Assignment" ("id","programId","participantId","roleId","intervalId","startDate","endDate") VALUES ('as_po1','prog_other','po1','role_o','iv_o','2026-12-01','2026-12-31');
 INSERT INTO "Schedule" ("id","intervalId","source","status","label") VALUES ('sch_o','iv_o','IMPORT','PUBLISHED','Other');
 INSERT INTO "ScheduledShift" ("id","scheduleId","participantId","institutionId","categoryId","name","dutyDate","startsAt","endsAt") VALUES
  ('to1','sch_o','po1','inst_o','cat_o','Outside Day','2026-12-08','2026-12-08 07:00','2026-12-08 15:00');

@@ -30,7 +30,7 @@ async function main() {
   // Group A: same system, one person with the same email as a demo participant who is in this interval (other case)
   const c0 = await compileInterval(IV);
   const pid = (c0.config as any).residents[0].id as string;
-  const me = await db.participant.findUniqueOrThrow({ where: { id: pid }, include: { role: true } });
+  const me = await db.participant.findUniqueOrThrow({ where: { id: pid } });
   const ga = await db.program.create({ data: { systemId: iv.program.systemId, name: "Group A", shortCode: "GRPA_TEST", timezone: iv.program.timezone } });
   const inst = await db.institution.create({ data: { programId: ga.id, name: "A Hospital", shortCode: "AH", timezone: iv.program.timezone } });
   const [dayCat, nightCat] = await Promise.all([
@@ -38,7 +38,8 @@ async function main() {
     db.shiftCategory.create({ data: { programId: ga.id, name: "Night", sortOrder: 1, isNight: true } }),
   ]);
   const role = await db.role.create({ data: { programId: ga.id, name: "PGY-1", level: 1 } });
-  const twin = await db.participant.create({ data: { programId: ga.id, firstName: me.firstName, lastName: me.lastName, email: me.email.toUpperCase(), roleId: role.id } });
+  const twin = await db.participant.create({ data: { programId: ga.id, firstName: me.firstName, lastName: me.lastName, email: me.email.toUpperCase() } });
+  void role;
   const ivA = await db.interval.create({ data: { programId: ga.id, name: "A block", startDate: addDays(iv.startDate, -3), endDate: addDays(iv.endDate, 3) } });
   const schA = await db.schedule.create({ data: { intervalId: ivA.id, source: "SOLVER", status: "PUBLISHED", runStatus: "DONE", label: "Run 1", publishedAt: new Date() } });
   // a 12h day on day 2, a night on day 5 into day 6, and a day the week before the interval (day -2)
@@ -54,7 +55,8 @@ async function main() {
   const roleB = await db.role.create({ data: { programId: gb.id, name: "PGY-1", level: 1 } });
   const instB = await db.institution.create({ data: { programId: gb.id, name: "C Hospital", shortCode: "CH", timezone: iv.program.timezone } });
   const catB = await db.shiftCategory.create({ data: { programId: gb.id, name: "Day", sortOrder: 0 } });
-  const twinB = await db.participant.create({ data: { programId: gb.id, firstName: me.firstName, lastName: me.lastName, email: me.email, roleId: roleB.id } });
+  const twinB = await db.participant.create({ data: { programId: gb.id, firstName: me.firstName, lastName: me.lastName, email: me.email } });
+  void roleB;
   const ivB = await db.interval.create({ data: { programId: gb.id, name: "C block", startDate: iv.startDate, endDate: iv.endDate } });
   const schB = await db.schedule.create({ data: { intervalId: ivB.id, source: "SOLVER", status: "DRAFT", runStatus: "DONE", label: "Run 1" } });
   await db.scheduledShift.create({ data: { scheduleId: schB.id, participantId: twinB.id, institutionId: instB.id, categoryId: catB.id, name: "C Day", dutyDate: d2, startsAt: at(d2, "07:00"), endsAt: at(d2, "15:00") } });

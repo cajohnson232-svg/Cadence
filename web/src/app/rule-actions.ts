@@ -26,6 +26,12 @@ export async function saveRule(id: string | null, _prev: RuleFormState, fd: Form
   let draft: RuleDraft;
   try { draft = JSON.parse(String(fd.get("draft"))); } catch { return { message: "Could not read the form. Please try again." }; }
   const publish = fd.get("intent") === "publish";
+  // made on a role's page: for that role, and back to that page (16 Dec 2026)
+  const forRole = String(fd.get("forRole") ?? "");
+  if (forRole) {
+    if (!(await db.role.findFirst({ where: { id: forRole, programId: s.programId } }))) return { message: "Not found" };
+    draft = { ...draft, scope: "ROLE", targetIds: [forRole] };
+  }
   if (publish && s.access !== "ADMIN") return { draft, message: "Only an administrator can publish a rule. Save it as a draft; an administrator publishes it." };
   const { errors, data, targetIds } = await validateDraft(draft, s.programId);
   if (!data || Object.keys(errors).length) return { errors, draft, message: "Not saved. Please fix the highlighted fields." };
@@ -54,7 +60,7 @@ export async function saveRule(id: string | null, _prev: RuleFormState, fd: Form
     return { message: friendlyDbError(err), draft };
   }
   revalidatePath("/", "layout");
-  const where = fd.get("then") === "stay" ? `/rules/${ruleId}` : "/rules";
+  const where = forRole ? `/roles/${forRole}` : fd.get("then") === "stay" ? `/rules/${ruleId}` : "/rules";
   redirect(`${where}?notice=${encodeURIComponent(publish ? "Rule saved and published: the engine uses it from the next run." : "Saved as a draft. It is not used until an administrator publishes it.")}`);
 }
 
@@ -150,6 +156,18 @@ export async function interpretText(text: string): Promise<{ proposal: Proposal;
 
 /** One turn of the conversation about a rule. Kept with the rule once it has been saved. */
 export async function chatAboutRule(ruleId: string | null, history: ChatTurn[], message: string, draft: RuleDraft): Promise<RuleChatAnswer | { error: string }> {
+  return chatCore(ruleId, history, message, draft);
+}
+
+/** The same conversation on a role's own page (16 Dec 2026): the rule is for that role, whatever is said. */
+export async function chatAboutRoleRule(roleId: string, ruleId: string | null, history: ChatTurn[], message: string, draft: RuleDraft): Promise<RuleChatAnswer | { error: string }> {
+  const s = await requireAdmin();
+  const role = await db.role.findFirst({ where: { id: roleId, programId: s.programId } });
+  if (!role) return { error: "Not found" };
+  return chatCore(ruleId, history, message, { ...draft, scope: "ROLE", targetIds: [roleId] }, { id: role.id, name: role.name });
+}
+
+async function chatCore(ruleId: string | null, history: ChatTurn[], message: string, draft: RuleDraft, forRole?: { id: string; name: string }): Promise<RuleChatAnswer | { error: string }> {
   const s = await requireAdmin();
   const text = message.trim().slice(0, 2000);
   if (!text) return { error: "Type a question or a change first." };
@@ -160,7 +178,9 @@ export async function chatAboutRule(ruleId: string | null, history: ChatTurn[], 
     history: history.slice(-12).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content).slice(0, 3000) })),
     message: text, draft, ctx, names, goals, status: rule ? (rule.status === "PUBLISHED" ? "published" : "draft") : "new, not saved",
     reviewReasons: reviewReasons(draft, paramErrors(draft.template, cleanParams(draft.template, draft.params))),
+    ...(forRole ? { focus: `This conversation is on the page of the role ${forRole.name} (id ${forRole.id}). The rule is for that role only: scope ROLE, targetIds ["${forRole.id}"]. Do not ask who it applies to. Anyone given this role on an interval assignment gets the rule for that interval, and its windows reach across into the neighbouring intervals.` } : {}),
   });
+  if (answer.change && forRole) answer.change = { ...answer.change, scope: "ROLE", targetIds: [forRole.id] };
   if (answer.change) answer.readBack = readBackOf(answer.change, names);
   if (ruleId) await db.aiMessage.createMany({ data: [
     { programId: s.programId, ruleId, role: "user", content: text, createdById: s.userId },

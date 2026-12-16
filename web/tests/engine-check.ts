@@ -86,7 +86,7 @@ async function main() {
   // the next interval starts from the published schedule's last week
   const next = await db.interval.create({ data: { programId: PROG, name: "Block 8 (test)", startDate: new Date("2027-02-01"), endDate: new Date("2027-02-28") } });
   const everyone = await db.assignment.findMany({ where: { programId: PROG, endDate: { gte: new Date("2027-01-31") } } });
-  for (const x of everyone) await db.assignment.create({ data: { programId: PROG, participantId: x.participantId, startDate: next.startDate, endDate: next.endDate, minShifts: x.minShifts, maxShifts: x.maxShifts } });
+  for (const x of everyone) await db.assignment.create({ data: { programId: PROG, participantId: x.participantId, roleId: x.roleId, startDate: next.startDate, endDate: next.endDate, minShifts: x.minShifts, maxShifts: x.maxShifts } });
   const lastWeek = await db.scheduledShift.count({ where: { scheduleId: a2.scheduleId, backup: false, participantId: { in: everyone.map((x) => x.participantId) }, dutyDate: { gte: new Date("2027-01-25") } } });
   const hist = ((await compileInterval(next.id)).config as any).history as any[];
   ok(lastWeek > 0 && hist.length === lastWeek, `the next interval's inputs carry the published schedule's last week (${hist.length} shifts, ${lastWeek} expected)`);

@@ -25,7 +25,7 @@ async function main() {
     const instOf = new Map(shifts.map((x) => [x.id, x.institutionId]));
     const asg = await db.assignment.findMany({ where: { intervalId: "iv_7" }, include: { institutions: true } });
     const placesOf = (pid: string) => { const a = asg.filter((x) => x.participantId === pid); return a.some((x) => !x.institutions.length) ? null : new Set(a.flatMap((x) => x.institutions.map((i) => i.institutionId))); };
-    const people = new Map((await db.participant.findMany({ where: { programId: "prog_demo" } })).map((p) => [p.id, p.roleId]));
+    const people = new Map(asg.map((a) => [a.participantId, a.roleId]));          // roles are set on the interval assignment (16 Dec 2026)
     const c = await compileInterval("iv_7");
     for (const r of c.config.residents as R[]) for (const t of c.config.shift_templates as T[]) {
       checked++;

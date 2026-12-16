@@ -52,6 +52,9 @@ class Shift:
     # busy: rest, days in a row, hours in 7 days and the 24h off all see it. A later shift the same day is allowed when
     # the rest after it is long enough. Its places above the minimum are never "extra places used".
     counts: bool = True
+    # 16 Dec 2026: a shift of the next interval's published schedule (hist=True too): fixed, after the block. The safety
+    # limits and the personal rules that look across days see it, as they see the previous interval's last week.
+    fol: bool = False
     any_site: bool = False   # open to residents at any institution (it still belongs to its own site for display)
 
     def __post_init__(self):
@@ -95,6 +98,10 @@ class Resident:
     prules: list = field(default_factory=list)          # personal rules, hard or soft (see PERSONAL_KINDS)
     forbid: list = field(default_factory=list)          # [{day, ref?}] shifts this person must not get (a fix asked for)
     require: list = field(default_factory=list)         # [{day, ref}] shifts this person must get (a fix asked for)
+    # 16 Dec 2026: the rules of the role this person has in the interval before ("before") or after ("after"), when it is
+    # not their role now: {"limits": {...}, "rules": [...]}. They hold, besides this role's own, on the windows that
+    # take in shifts actually worked on that side of the boundary (see EDGE_KINDS, Problem.R_side).
+    edge: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -167,7 +174,9 @@ class Problem:
                               dur_min=to_min(u.get("hours", 24))) for u in r.get("unavailable", [])],
             limits=_limits(r.get("limits") or {}), goals=dict(r.get("goals") or {}),
             prules=[_prule(q) for q in r.get("rules", [])],
-            forbid=list(r.get("forbid", [])), require=list(r.get("require", [])))
+            forbid=list(r.get("forbid", [])), require=list(r.get("require", [])),
+            edge={side: {"limits": _limits(e.get("limits") or {}), "rules": [_prule(q) for q in e.get("rules", [])]}
+                  for side, e in (r.get("edge") or {}).items()})
             for r in cfg["residents"]]
         self.by_id = {r.id: r for r in self.residents}
         self._R = {}
@@ -176,6 +185,11 @@ class Problem:
                 assert g in GOAL_KINDS and mode in ("off", "soft", "hard"), f"{r.id}: unknown goal setting {g}={mode}"
             for q in r.prules:
                 assert q["kind"] in PERSONAL_KINDS, f"{r.id}: unknown personal rule {q['kind']}"
+            for side, e in r.edge.items():
+                assert side in ("before", "after"), f"{r.id}: edge side {side}"
+                for q in e["rules"]:
+                    assert q["kind"] in EDGE_KINDS, f"{r.id}: rule {q['kind']} does not reach across intervals"
+                    assert not (q["kind"] == "sequence" and (q.get("first") or {}).get("event")), f"{r.id}: an event rule does not reach across"
         # goals in strict priority order: the fixed head, then the admin's order (built-in goals and the stages of
         # personal soft rules); anything not placed keeps its default position at the end
         order = [g for g in cfg.get("goal_order", []) if g not in HEAD_STAGES]
@@ -191,7 +205,7 @@ class Problem:
             self.pairs.append(q)
         # goals to fill optional places on chosen shifts when possible: they live on the coverage rows, like open shifts
         self.want_stages = sorted({str(w["stage"]) for w in cfg.get("wanted_places", [])})
-        extra = sorted(({q["stage"] for r in self.residents for q in r.prules if not q["hard"]}
+        extra = sorted(({q["stage"] for r in self.residents for q in r.prules + self.edge_rules(r) if not q["hard"]}
                         | {q["stage"] for q in self.pairs if not q["hard"]} | set(self.want_stages)) - set(order) - set(STAGES))
         self.stages = list(HEAD_STAGES) + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
         assert len(set(self.stages)) == len(self.stages), "goal_order repeats a goal"
@@ -302,6 +316,24 @@ class Problem:
         for v in self.ext.values():
             v.sort(key=lambda x: x.start)
 
+        # ---- following: the next interval's published shifts, in the days after this block (16 Dec 2026) ----
+        # Fixed, like the previous interval's last week, and kept with it in P.hist (fol=True). Days in a row, rest,
+        # hours in 7 days, the 24h off, and the personal rules that look across days see them; nothing else does.
+        self.after_days = {r.id: 0 for r in self.residents}
+        for i, f in enumerate(cfg.get("following", [])):
+            if f["resident"] not in self.hist:
+                continue
+            s = f["day"] * DAY + to_min(f["start"])
+            prev = bool(f.get("counts_as_previous_day", f["category"] in self.night_cats and to_min(f["start"]) < 720))
+            day = f["day"] - prev
+            assert day >= self.n_days, f"following shift before the block ends: {f}"
+            self.hist[f["resident"]].append(
+                Shift(("F", f["resident"], i), f.get("name", "next interval"), day, s, s + to_min(f["hours"]), f["category"],
+                      hist=True, fol=True, counts=bool(f.get("counts", True))))
+            self.after_days[f["resident"]] = H                       # windows run up to a week past the block's end
+        for v in self.hist.values():
+            v.sort(key=lambda x: x.start)
+
     # ---- helpers ---------------------------------------------------------------
     @classmethod
     def load(cls, path):
@@ -334,6 +366,46 @@ class Problem:
         """Most days in a row this person may work (None = no limit)."""
         return r.max_consecutive_days or self.R(r).max_consecutive_days or None
 
+    # ---- the role of the interval before / after (16 Dec 2026) ----
+    def R_side(self, r, side):
+        """The limits of the role this person has on that side of the block (None when it is their role now)."""
+        e = r.edge.get(side)
+        if e is None:
+            return None
+        key = (r.id, side)
+        if key not in self._R:
+            self._R[key] = replace(self.rules, **e["limits"]) if e["limits"] else self.rules
+        return self._R[key]
+
+    def edge_rules(self, r):
+        """The adjacent roles' personal rules, each marked with its side ("_side")."""
+        return [dict(q, _side=side) for side, e in sorted(r.edge.items()) for q in e["rules"]]
+
+    def max_run_side(self, r, side):
+        """Days in a row on windows reaching into that side, when its role allows fewer than this one (else None)."""
+        Rs = self.R_side(r, side)
+        if Rs is None or not Rs.max_consecutive_days:
+            return None
+        L = self.max_run(r)
+        return Rs.max_consecutive_days if not L or Rs.max_consecutive_days < L else None
+
+    def week_cap(self, r, before: bool, after: bool) -> int:
+        """Clinical minutes allowed in a 7-day window: this role's, or less where the window takes in shifts worked
+        under another role before or after the block."""
+        cap = self.R(r).max_week_minutes
+        for side, on in (("before", before), ("after", after)):
+            Rs = self.R_side(r, side) if on else None
+            if Rs is not None:
+                cap = min(cap, Rs.max_week_minutes)
+        return cap
+
+    @staticmethod
+    def side_of(s) -> str | None:
+        """Which side of the block a fixed shift lies on: "before" (the previous interval), "after" (the next one)."""
+        if not s.hist or s.ext:
+            return None
+        return "after" if s.fol else "before"
+
     def academic_work_days(self, r) -> dict:
         """Days (this block and the week before) on which an academic session this person attends counts as a day
         worked for days-in-a-row, by session name. Whether a night the day before cancels it is for the caller."""
@@ -354,9 +426,18 @@ class Problem:
         """Rest needed after a before b. Between two shifts that count: the full rule (at least the shift's length,
         and never less than the minimum rest). With a shift that does not count (an exam) on either side, only the
         rest as long as the shift: the minimum-rest floor is for clinical turnarounds (14 Dec 2026)."""
+        need = self._rest(a, b, self.R(r) if r is not None else self.rules)
+        if r is not None:                       # across the boundary: the other interval's role's rest too, if longer
+            for side in {self.side_of(a), self.side_of(b)} - {None}:
+                Rs = self.R_side(r, side)
+                if Rs is not None:
+                    need = max(need, self._rest(a, b, Rs))
+        return need
+
+    @staticmethod
+    def _rest(a, b, R) -> int:
         if a.counts and b.counts:
-            return self.rest_after(a, r)
-        R = self.R(r) if r is not None else self.rules
+            return max(int(-(-a.dur * R.rest_ratio // 1)), R.min_rest_minutes)
         return int(-(-a.dur * R.rest_ratio // 1))
 
     def rest_after(self, s: Shift, r=None) -> int:
@@ -586,6 +667,11 @@ PERSONAL_KINDS = {
     "calendar_weekend_off": None,       # at least n whole weekends (Saturday and Sunday both whole calendar days off, as
                                         # above) in the block; weekends cut by the block's start or end do not count
 }
+# Personal rules of an adjacent interval's role that reach across the boundary (16 Dec 2026): they look at days in a row,
+# pairs of shifts or 7-day windows, so a window can take in shifts on both sides. Each holds only on the windows (or
+# pairs) that take in a shift actually worked on its side. Rules about a whole interval (counts, weekends, nights in the
+# interval, ...) belong to that interval and are not carried over.
+EDGE_KINDS = ("max_days_in_a_row", "max_nights_in_a_row", "no_night_then_day", "sequence", "min_rest_hours", "max_week_hours")
 EVENTS = ("vacation", "academic", "time_off", "request_off")
 WEEKEND_DAYS = (5, 6)
 

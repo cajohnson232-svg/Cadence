@@ -48,9 +48,9 @@ async function main() {
   ok(short === 0, `everyone reaches their minimum (${mins} needed against ${need} required places; ${short} short)`);
   ok(rep.validator.extra_places_used === mins - need, `extra places used: ${rep.validator.extra_places_used}, exactly the ${mins - need} needed`);
 
-  const rows = await db.scheduledShift.findMany({ where: { scheduleId: r.scheduleId, backup: false }, include: { participant: true } });
+  const rows = await db.scheduledShift.findMany({ where: { scheduleId: r.scheduleId, backup: false }, include: { participant: { include: { assignments: true } } } });
   const onDug = rows.filter((x) => x.shiftId === dug.id);
-  ok(onDug.every((x) => x.participant?.roleId === "role_pgy3"), `Dugout worked ${onDug.length} time(s), only by PGY-3s`);
+  ok(onDug.every((x) => x.participant?.assignments.some((a) => a.roleId === "role_pgy3" && a.startDate <= x.dutyDate && x.dutyDate <= a.endDate)), `Dugout worked ${onDug.length} time(s), only by PGY-3s`);
   ok(rows.filter((x) => !x.participantId).length === 0, "no optional place is stored as an open shift");
   const perDay = new Map<string, number>();
   for (const x of rows.filter((x) => two.some((s) => s.id === x.shiftId))) perDay.set(x.shiftId + x.dutyDate.toISOString(), (perDay.get(x.shiftId + x.dutyDate.toISOString()) ?? 0) + 1);

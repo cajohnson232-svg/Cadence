@@ -46,6 +46,8 @@ const describe = (d: RuleDraft, names: Record<string, string>) => {
 export async function ruleChat(opts: {
   history: ChatTurn[]; message: string; draft: RuleDraft; ctx: InterpreterContext; names: Record<string, string>;
   goals: { priority: number; label: string }[]; status: string; reviewReasons: string[];
+  /** where the conversation is held, when that fixes who the rule is for (a role's own page, 16 Dec 2026) */
+  focus?: string;
 }): Promise<RuleChatAnswer> {
   const { draft, names } = opts;
   if (aiConfigured()) {
@@ -68,6 +70,7 @@ export async function ruleChat(opts: {
         "Answer in plain, brief sentences, the way a colleague would.",
         "If the administrator asks for a change, or your answer recommends one they agree with, set change to the WHOLE revised rule (every field), using only ids from the lists given. Otherwise leave change out.",
         "Never invent people, roles, places or shifts.",
+        ...(opts.focus ? [opts.focus] : []),
       ].join("\n");
       const ctxText = `${contextBlock({ today: opts.ctx.today, roles: opts.ctx.roles, institutions: opts.ctx.institutions, categories: opts.ctx.categories, participants: opts.ctx.participants })}
 Shifts (id: name @ institution): ${(opts.ctx.shifts ?? []).map((x) => `${x.id}: ${x.name} @ ${x.institution}`).join("; ")}

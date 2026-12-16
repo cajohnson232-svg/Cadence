@@ -1,5 +1,6 @@
 // The resident's own page (a first version): what the schedule will be built from for them,
 // their requests off, and their calendar feed.
+import { currentRoleIds, roleOnDate } from "@/lib/roles";
 import Link from "next/link";
 import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -19,12 +20,12 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
   const sp = await searchParams;
   const origin = await siteOrigin();
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
-  const me = s.participantId ? await db.participant.findUnique({ where: { id: s.participantId }, include: { role: true, program: true } }) : null;
+  const me = s.participantId ? await db.participant.findUnique({ where: { id: s.participantId }, include: { program: true } }) : null;
   const shell = (body: React.ReactNode) => <ResidentShell s={s} sp={sp}>{body}</ResidentShell>;
   if (!me) return shell(<Notice tone="amber">This sign-in is not linked to a participant, so there is no personal schedule to show.</Notice>);
 
   const [assignments, timeOff, intervals, upcoming] = await Promise.all([
-    db.assignment.findMany({ where: { participantId: me.id, endDate: { gte: addDays(today, -31) } }, include: { institutions: { include: { institution: true } }, shifts: { include: { shift: true } } }, orderBy: { startDate: "asc" } }),
+    db.assignment.findMany({ where: { participantId: me.id, endDate: { gte: addDays(today, -31) } }, include: { role: true, institutions: { include: { institution: true } }, shifts: { include: { shift: true } } }, orderBy: { startDate: "asc" } }),
     db.timeOff.findMany({ where: { participantId: me.id, endDate: { gte: addDays(today, -31) } }, include: { interval: true }, orderBy: { startDate: "asc" } }),
     db.interval.findMany({ where: { programId: me.programId, endDate: { gte: today } }, orderBy: { startDate: "asc" } }),
     db.scheduledShift.findMany({ where: { participantId: me.id, schedule: { status: "PUBLISHED" }, endsAt: { gte: today } }, include: { institution: true }, orderBy: { startsAt: "asc" }, take: 40 }),
@@ -34,12 +35,14 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
     db.swapParty.count({ where: { participantId: me.id, decision: "PENDING", swapRequest: { status: "REQUESTED" } } }),
     db.swapRequest.count({ where: { participantId: me.id, status: "REQUESTED" } }),
   ]);
+  // their role is set per interval: the one covering today (or the nearest assignment)
+  const myRole = assignments.find((a) => a.roleId === currentRoleIds(assignments).get(me.id))?.role;
   const mineIv = intervals.filter((i) => assignments.some((a) => overlaps(a.startDate, a.endDate, i.startDate, i.endDate)));
   const open = mineIv.filter((i) => i.requestsOpen && i.status === "DRAFT" && (!i.requestDeadline || new Date() <= i.requestDeadline));
-  const sessions = mineIv.length ? (await academicSessions(me.programId, mineIv[0].startDate, mineIv[mineIv.length - 1].endDate)).filter((x) => attends(x, me) && x.date >= today).slice(0, 8) : [];
+  const sessions = mineIv.length ? (await academicSessions(me.programId, mineIv[0].startDate, mineIv[mineIv.length - 1].endDate)).filter((x) => attends(x, me, roleOnDate(assignments, me.id, x.date)) && x.date >= today).slice(0, 8) : [];
   return shell(
     <>
-      <h1 className="text-xl font-semibold tracking-tight">{me.firstName} {me.lastName} <span className="text-base font-normal text-muted">· {me.role.name}</span></h1>
+      <h1 className="text-xl font-semibold tracking-tight">{me.firstName} {me.lastName}{myRole && <span className="text-base font-normal text-muted"> · {myRole.name}</span>}</h1>
       <p className="mt-1 text-sm text-muted">What your schedule is built from. You can submit requests off here; everything else is set by your group administrators.</p>
 
       <section className="mt-6">
@@ -94,7 +97,7 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
             {assignments.map((a) => (
               <div key={a.id} className="px-3 py-2 text-sm">
                 <div className="font-medium">{fmtRange(a.startDate, a.endDate)}</div>
-                <div className="text-muted">{(() => { const h = me.role.contractUnit === "HOURS"; const lo = h ? me.role.defaultMinHours : a.minShifts ?? me.role.defaultMinShifts, hi = h ? me.role.defaultMaxHours : a.maxShifts ?? me.role.defaultMaxShifts; return `${lo === hi ? lo : `${lo}–${hi}`} ${h ? "hours" : "shifts"}`; })()} · {a.institutions.map((i) => i.institution.name).join(", ")}{a.noNights ? " · no nights" : ""}</div>
+                <div className="text-muted">{a.role.name} · {(() => { const h = a.role.contractUnit === "HOURS"; const lo = h ? a.role.defaultMinHours : a.minShifts ?? a.role.defaultMinShifts, hi = h ? a.role.defaultMaxHours : a.maxShifts ?? a.role.defaultMaxShifts; return `${lo === hi ? lo : `${lo}–${hi}`} ${h ? "hours" : "shifts"}`; })()} · {a.institutions.map((i) => i.institution.name).join(", ")}{a.noNights ? " · no nights" : ""}</div>
               </div>
             ))}
             {!assignments.length && <div className="px-3 py-3 text-sm text-muted">None.</div>}

@@ -201,6 +201,7 @@ model Institution {
   areas               Area[]
   shifts              Shift[]
   assignments         AssignmentInstitution[]
+  roleShares          RoleInstitution[]
   specialStaffingDays SpecialStaffingDay[]
   rules               RuleTarget[]
   scheduledShifts     ScheduledShift[]
@@ -238,7 +239,10 @@ model Role {
   archivedAt       DateTime?
 
   program       Program           @relation(fields: [programId], references: [id])
-  participants  Participant[]
+  /// (16 Dec 2026) a person's role is chosen per interval, on their assignment
+  assignments   Assignment[]
+  /// the role's institutions and default share of shifts at each (one = institution defined by role; none = any)
+  institutions  RoleInstitution[]
   shiftSettings ShiftRole[]
   academicDays  AcademicDayRole[]
   rules         RuleTarget[]
@@ -249,7 +253,8 @@ model Role {
 model Participant {
   id            String    @id @default(cuid())
   programId     String
-  roleId        String
+  /// (16 Dec 2026) no role on the profile: it is chosen per interval on the assignment (Assignment.roleId). The old
+  /// column is kept in the database, nullable and unused.
   firstName     String
   lastName      String
   email         String
@@ -260,7 +265,6 @@ model Participant {
   archivedAt    DateTime?
 
   program            Program                @relation(fields: [programId], references: [id])
-  role               Role                   @relation(fields: [roleId], references: [id])
   membership         Membership?
   assignments        Assignment[]
   timeOff            TimeOff[]
@@ -365,6 +369,8 @@ model Interval {
   requestDeadline       DateTime? // residents may submit requests off until then
   lockedAt              DateTime?
   publishedAt           DateTime?
+  /// (16 Dec 2026) archived: left off the admin's Intervals list; its schedules stay on the calendar and everywhere else
+  archivedAt            DateTime?
 
   program          Program           @relation(fields: [programId], references: [id])
   timeOff          TimeOff[]
@@ -385,6 +391,7 @@ model Assignment {
   id            String   @id @default(cuid())
   programId     String
   participantId String
+  roleId        String // (16 Dec 2026) the person's role for this interval
   intervalId    String? // the interval it was made for (assignments made on a participant's page)
   startDate     DateTime @db.Date
   endDate       DateTime @db.Date
@@ -395,12 +402,27 @@ model Assignment {
 
   program      Program                 @relation(fields: [programId], references: [id])
   participant  Participant             @relation(fields: [participantId], references: [id])
+  role         Role                    @relation(fields: [roleId], references: [id])
   interval     Interval?               @relation(fields: [intervalId], references: [id])
   institutions AssignmentInstitution[]
   shifts       AssignmentShift[] // no longer used: eligible shifts follow the role and the institutions
   timeOff      TimeOff[]
 
   @@index([participantId, startDate])
+  @@index([roleId])
+}
+
+/// (16 Dec 2026) a role's institutions, with its default share of each person's shifts at each (adding up to 100 with
+/// two or more). One institution: "institution defined by role". A role with none may be at any institution.
+model RoleInstitution {
+  roleId        String
+  institutionId String
+  sharePercent  Int?
+
+  role        Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id])
+
+  @@id([roleId, institutionId])
 }
 
 model AssignmentInstitution {

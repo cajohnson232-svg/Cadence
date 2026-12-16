@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/util";
 
-export type InstRow = { id: string; name: string; code: string; on: boolean; pct: number | null; from: string; until: string };
+export type InstRow = { id: string; name: string; code: string; on: boolean; pct: number | null; from: string; until: string; rolePct?: number | null };
 
-export function InstitutionsForm({ action, rows, min, max }: { action: (fd: FormData) => void; rows: InstRow[]; min: string; max: string }) {
+/** locked: one institution, fixed by the role (16 Dec 2026): it stays ticked; only its dates can be set. */
+export function InstitutionsForm({ action, rows, min, max, locked = false }: { action: (fd: FormData) => void; rows: InstRow[]; min: string; max: string; locked?: boolean }) {
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(rows.map((r) => [r.id, r.on])));
   const [pct, setPct] = useState<Record<string, string>>(Object.fromEntries(rows.map((r) => [r.id, r.pct == null ? "" : String(r.pct)])));
   const chosen = rows.filter((r) => on[r.id]);
@@ -24,12 +25,15 @@ export function InstitutionsForm({ action, rows, min, max }: { action: (fd: Form
           {rows.map((r) => (
             <tr key={r.id} className={cn(!on[r.id] && "text-muted")}>
               <td className="py-1.5 pr-3">
-                <label className="flex items-center gap-2"><input type="checkbox" name={`inst_${r.id}`} checked={!!on[r.id]} onChange={(e) => setOn({ ...on, [r.id]: e.target.checked })} className="size-4" />{r.name}</label>
+                <label className="flex items-center gap-2">
+                  {locked ? <input type="hidden" name={`inst_${r.id}`} value="on" /> : null}
+                  <input type="checkbox" name={locked ? undefined : `inst_${r.id}`} checked={!!on[r.id]} disabled={locked} onChange={(e) => setOn({ ...on, [r.id]: e.target.checked })} className="size-4" />{r.name}</label>
               </td>
               <td className="py-1.5 pr-3">
                 {split && on[r.id] && (
                   <span className="inline-flex items-center gap-1"><Input name={`pct_${r.id}`} aria-label={`Percent at ${r.name}`} inputMode="numeric" value={pct[r.id]}
-                    onChange={(e) => setPct({ ...pct, [r.id]: e.target.value.replace(/\D/g, "").slice(0, 3) })} className="w-20" required />%</span>
+                    onChange={(e) => setPct({ ...pct, [r.id]: e.target.value.replace(/\D/g, "").slice(0, 3) })} className="w-20" required />%
+                    {r.rolePct != null && <span className="ml-1 text-xs text-muted">(role: {r.rolePct}%)</span>}</span>
                 )}
               </td>
               <td className="py-1.5 pr-3"><Input type="date" name={`from_${r.id}`} aria-label={`Only from, ${r.name}`} defaultValue={r.from} min={min} max={max} disabled={!on[r.id]} className="w-40" /></td>

@@ -1,4 +1,5 @@
 // The interval hub: everything that feeds one scheduling period, on one page.
+import { peopleWithRoles } from "@/lib/roles";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
@@ -7,7 +8,7 @@ import { compileInterval, type Compiled } from "@/lib/compile";
 import { otherGroupShifts, type OtherGroups } from "@/lib/cross-group";
 import { offWhen } from "@/lib/time-off-words";
 import { contractOf, contractText } from "@/lib/contract";
-import { cancelSchedule, stopScheduleEarly, discardSchedule, generateSchedule, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
+import { cancelSchedule, stopScheduleEarly, discardSchedule, generateSchedule, setIntervalArchived, setIntervalStatus, setRequestsOpen, unpublishSchedule } from "@/app/actions";
 import { BUDGETS, runProgress, settleInterval } from "@/lib/engine";
 import { fmtDuration, fmtWhen, shiftsToFill, standing } from "@/lib/schedule-view";
 import { RunProgress } from "@/components/run-progress";
@@ -63,12 +64,14 @@ export default async function IntervalHub({ params, searchParams }: { params: Pr
           {iv.status === "LOCKED" && <form action={setIntervalStatus.bind(null, id, "DRAFT")}><Button variant="outline" size="sm">Unlock</Button></form>}
           {iv.status === "PUBLISHED" && <form action={unpublishSchedule.bind(null, id, here)}><Button variant="outline" size="sm">Unpublish</Button></form>}
           <Link href={`${here}/edit`} className={buttonVariants({ variant: "outline", size: "sm" })}>Edit details</Link>
+          <form action={setIntervalArchived.bind(null, id, !iv.archivedAt)}><Button variant="ghost" size="sm" data-testid="archive-interval">{iv.archivedAt ? "Restore to the list" : "Archive"}</Button></form>
           {active
             ? <Link href={`${here}?tab=schedule`} className={buttonVariants({ variant: "outline", size: "sm" })}>Generating…</Link>
             : <Link href={`${here}?tab=schedule#generate`} className={buttonVariants({ size: "sm" })}>Generate schedule</Link>}
         </div>
       </div>
       <Flash sp={sp} />
+      {iv.archivedAt && <Notice tone="amber">This interval is archived: it is left off the Intervals list and the interval pickers. Its published schedule stays on the calendar and everywhere else.</Notice>}
       {iv.status === "LOCKED" && <Notice tone="amber">This interval is locked. Its inputs are meant to stay as they are; unlock it to make changes.</Notice>}
       {iv.status === "PUBLISHED" && <Notice tone="amber">This interval is published. Changing its inputs does not change the published schedule: generate again and publish the new one.</Notice>}
       <div role="tablist" className="-mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] md:mx-0 md:px-0">
@@ -190,7 +193,8 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
   const [off, people] = await Promise.all([
     // requests off and vacation by their dates (any that touch this interval); presets and required time off by interval
     db.timeOff.findMany({ where: { programId, OR: [{ intervalId: id }, { kind: { in: ["VACATION", "REQUEST_OFF"] }, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }] }, orderBy: { startDate: "asc" } }),
-    db.participant.findMany({ where: { programId, id: { in: (c.config.residents as Any[]).map((r) => r.id) } }, include: { role: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
+    peopleWithRoles(programId, iv.startDate, iv.endDate).then((ps) => { const ids = new Set((c.config.residents as Any[]).map((r) => r.id));
+      return ps.filter((p) => ids.has(p.id)).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName)); }),
   ]);
   const back = `/intervals/${id}?tab=requests`;
   const pending = off.filter((t) => t.status === "PENDING").length;

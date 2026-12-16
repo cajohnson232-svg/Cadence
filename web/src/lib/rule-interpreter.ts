@@ -10,7 +10,7 @@ import { aiConfigured, aiLabel, askForTool, contextBlock } from "./ai";
 export type Named = { id: string; name: string };
 export type InterpreterContext = {
   today: string; // YYYY-MM-DD
-  participants: (Named & { lastName: string; roleId: string })[];
+  participants: (Named & { lastName: string; roleId: string | null })[];
   roles: Named[];
   institutions: (Named & { shortCode: string })[];
   categories: (Named & { isNight: boolean })[];

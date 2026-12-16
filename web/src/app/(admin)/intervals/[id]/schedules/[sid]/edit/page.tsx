@@ -1,4 +1,5 @@
 // Edit a finished schedule by hand (drag and drop), with every hard rule checked after each move.
+import { peopleWithRoles } from "@/lib/roles";
 import { contractOf } from "@/lib/contract";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -28,7 +29,7 @@ export default async function EditSchedule({ params, searchParams }: { params: P
   const iv = sch.interval;
   const [{ rows }, cats, everyone, insts] = await Promise.all([
     editorRows(sid), db.shiftCategory.findMany({ where: { programId: s.programId } }),
-    db.participant.findMany({ where: { programId: s.programId }, include: { role: true } }), db.institution.findMany({ where: { ...instOf(s.programId) } }),
+    peopleWithRoles(s.programId, iv.startDate, iv.endDate), db.institution.findMany({ where: { ...instOf(s.programId) } }),
   ]);
   const { config: snap } = await editInputs(sch, rows);       // the current setup when it still fits, else the inputs it was made from
   let check: CheckResult & { report?: Any };

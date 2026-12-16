@@ -31,7 +31,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await q(`INSERT INTO "Institution" (id, "programId", name, "shortCode", timezone) VALUES ('in_a', 'pg_a', 'A Hospital', 'AH', $1)`, [iv.timezone]);
   await q(`INSERT INTO "ShiftCategory" (id, "programId", name, "sortOrder") VALUES ('ct_a', 'pg_a', 'Day', 0)`);
   await q(`INSERT INTO "Role" (id, "programId", name, level) VALUES ('ro_a', 'pg_a', 'PGY-1', 1)`);
-  await q(`INSERT INTO "Participant" (id, "programId", "firstName", "lastName", email, "roleId", "calendarToken") VALUES ('pt_a', 'pg_a', $1, $2, $3, 'ro_a', 'cal_pt_a_e2e')`, [me.firstName, me.lastName, me.email]);
+  await q(`INSERT INTO "Participant" (id, "programId", "firstName", "lastName", email, "calendarToken") VALUES ('pt_a', 'pg_a', $1, $2, $3, 'cal_pt_a_e2e')`, [me.firstName, me.lastName, me.email]);
   await q(`INSERT INTO "Interval" (id, "programId", name, "startDate", "endDate") SELECT 'iv_a', 'pg_a', 'A block', "startDate", "endDate" FROM "Interval" WHERE id = 'iv_7'`);
   await q(`INSERT INTO "Schedule" (id, "intervalId", source, status, "runStatus", label, "publishedAt") VALUES ('sc_a', 'iv_a', 'SOLVER', 'PUBLISHED', 'DONE', 'Run 1', now())`);
   for (const [k, d] of [["1", 3], ["2", 4]])

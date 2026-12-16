@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { overlaps, parseYmd, toMinutes } from "@/lib/util";
 import { instOf } from "@/lib/scope";
+import { defaultRows, roleSites, siteProblem } from "@/lib/role-institutions";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const page = (pid: string, iv: string) => `/assignments/${pid}?interval=${iv}`;
@@ -21,29 +22,63 @@ const minutes = (v: string) => { if (!/^\d{1,2}:\d{2}$/.test(v)) return null; co
 async function scope(pid: string, iv: string) {
   const s = await requireAdmin();
   const [p, interval] = await Promise.all([
-    db.participant.findFirst({ where: { id: pid, programId: s.programId }, include: { role: true } }),
+    db.participant.findFirst({ where: { id: pid, programId: s.programId } }),
     db.interval.findFirst({ where: { id: iv, programId: s.programId } }),
   ]);
   if (!p || !interval) redirect("/assignments?error=" + encodeURIComponent("That participant or interval does not exist."));
-  const a = await db.assignment.findFirst({ where: { participantId: pid, startDate: { lte: interval.endDate }, endDate: { gte: interval.startDate } }, orderBy: { startDate: "asc" } });
+  const a = await db.assignment.findFirst({ where: { participantId: pid, startDate: { lte: interval.endDate }, endDate: { gte: interval.startDate } }, include: { role: true }, orderBy: { startDate: "asc" } });
   return { s, p, interval, a };
 }
 const inside = (d: Date | null, iv: { startDate: Date; endDate: Date }) => !d || (d >= iv.startDate && d <= iv.endDate);
 const done = (pid: string, iv: string, text: string, anchor = "") => { revalidatePath("/", "layout"); back(pid, iv, "notice", text, anchor); };
 
-/** Put a participant on an interval: the whole interval, shift counts from their role, every institution until chosen otherwise. */
-export async function assignToInterval(pid: string, iv: string) {
+/** The role chosen on a form: one of the program's, not archived. */
+async function chosenRole(programId: string, fd: FormData) {
+  const id = str(fd, "roleId");
+  return id ? db.role.findFirst({ where: { id, programId, archivedAt: null } }) : null;
+}
+
+/** Put a participant on an interval with a role (16 Dec 2026): the whole interval, shift or hour counts from the role, and
+ *  the role's institutions with its default shares (every institution when the role names none). */
+export async function assignToInterval(pid: string, iv: string, fd: FormData) {
   const { s, p, interval, a } = await scope(pid, iv);
   if (a) back(pid, iv, "error", "Already assigned to this interval.");
+  const role = await chosenRole(s.programId, fd);
+  if (!role) back(pid, iv, "error", "Choose their role for this interval.");
   const others = await db.assignment.findMany({ where: { participantId: pid } });
   if (others.some((o) => overlaps(o.startDate, o.endDate, interval.startDate, interval.endDate)))
     back(pid, iv, "error", "This person has an older assignment that overlaps the interval. Remove it first.");
   const insts = await db.institution.findMany({ where: { ...instOf(s.programId), active: true, archivedAt: null }, orderBy: [{ name: "asc" }, { id: "asc" }] });
+  const rows = defaultRows(await roleSites(role!.id), insts.map((i) => i.id));
   await db.assignment.create({ data: {
-    programId: s.programId, participantId: pid, intervalId: iv, startDate: interval.startDate, endDate: interval.endDate,
-    institutions: { create: insts.map((i) => ({ institutionId: i.id })) },
+    programId: s.programId, participantId: pid, roleId: role!.id, intervalId: iv, startDate: interval.startDate, endDate: interval.endDate,
+    institutions: { create: rows },
   } });
-  done(pid, iv, `${p.firstName} ${p.lastName} is assigned to ${interval.name}.`);
+  done(pid, iv, `${p.firstName} ${p.lastName} is assigned to ${interval.name} as ${role!.name}.`);
+}
+
+/** Change their role for this interval. When the new role names its institutions and the assignment's no longer fit,
+ *  the institutions are reset to the role's (with its shares), and the message says so. */
+export async function saveRole(pid: string, iv: string, fd: FormData) {
+  const { s, a } = await scope(pid, iv);
+  if (!a) back(pid, iv, "error", "Assign this person to the interval first.");
+  const role = await chosenRole(s.programId, fd);
+  if (!role) back(pid, iv, "error", "Choose a role.", "role");
+  if (role!.id === a!.roleId) back(pid, iv, "notice", `Already ${role!.name}.`, "role");
+  const [sites, current, insts] = await Promise.all([
+    roleSites(role!.id), db.assignmentInstitution.findMany({ where: { assignmentId: a!.id } }),
+    db.institution.findMany({ where: { ...instOf(s.programId) } }),
+  ]);
+  const name = (id: string) => insts.find((i) => i.id === id)?.name ?? "that institution";
+  const reset = !!siteProblem(sites, current.map((c) => c.institutionId), name, role!.name);
+  await db.$transaction([
+    db.assignment.update({ where: { id: a!.id }, data: { roleId: role!.id } }),
+    ...(reset ? [
+      db.assignmentInstitution.deleteMany({ where: { assignmentId: a!.id } }),
+      db.assignmentInstitution.createMany({ data: defaultRows(sites, []).map((r) => ({ assignmentId: a!.id, ...r })) }),
+    ] : []),
+  ]);
+  done(pid, iv, `Role for this interval: ${role!.name}.${reset ? ` Institutions set to ${role!.name}'s: ${sites.map((x) => name(x.institutionId)).join(", ")}.` : ""}`, "role");
 }
 
 export async function removeFromInterval(pid: string, iv: string) {
@@ -63,6 +98,9 @@ export async function saveInstitutions(pid: string, iv: string, fd: FormData) {
   const insts = await db.institution.findMany({ where: { ...instOf(s.programId) }, orderBy: [{ name: "asc" }, { id: "asc" }] });
   const chosen = insts.filter((i) => fd.get(`inst_${i.id}`) === "on");
   if (!chosen.length) back(pid, iv, "error", "Choose at least one institution.", "institutions");
+  // only among the role's institutions (16 Dec 2026); a role with one institution fixes it
+  const why = siteProblem(await roleSites(a!.roleId), chosen.map((i) => i.id), (id) => insts.find((i) => i.id === id)?.name ?? "that institution", a!.role.name);
+  if (why) back(pid, iv, "error", why, "institutions");
   const rows = [];
   for (const i of chosen) {
     const pct = str(fd, `pct_${i.id}`), from = str(fd, `from_${i.id}`), until = str(fd, `until_${i.id}`);
@@ -86,9 +124,10 @@ export async function saveInstitutions(pid: string, iv: string, fd: FormData) {
 }
 
 export async function addAdjustment(pid: string, iv: string, fd: FormData) {
-  const { s } = await scope(pid, iv);
+  const { s, a } = await scope(pid, iv);
+  if (!a) back(pid, iv, "error", "Assign this person to the interval first.", "adjustments");
   const delta = Number(str(fd, "delta"));
-  const inHours = (await db.participant.findUnique({ where: { id: pid }, include: { role: true } }))?.role.contractUnit === "HOURS";
+  const inHours = a!.role.contractUnit === "HOURS";
   const unit = inHours ? "hour" : "shift";
   if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > (inHours ? 400 : 31)) back(pid, iv, "error", `Enter a whole number of ${unit}s to add (e.g. ${inHours ? 12 : 2}) or take away (e.g. -${inHours ? 12 : 2}).`, "adjustments");
   await db.shiftAdjustment.create({ data: { programId: s.programId, participantId: pid, intervalId: iv, delta, reason: str(fd, "reason").slice(0, 500), createdById: s.userId } });
@@ -130,10 +169,9 @@ export async function addShiftOnOff(pid: string, iv: string, fd: FormData) {
   if (day! < a!.startDate || day! > a!.endDate) back(pid, iv, "error", "They are not assigned on that day.", "shift-on-off");
   const on = fd.getAll("on").map(String), off = fd.getAll("off").map(String).filter((x) => !on.includes(x));
   if (!on.length && !off.length) back(pid, iv, "error", "Choose at least one shift to work or not work that day.", "shift-on-off");
-  const p = await db.participant.findUniqueOrThrow({ where: { id: pid } });
   const [shifts, roleRows, inst, existing, offs] = await Promise.all([
     db.shift.findMany({ where: { id: { in: [...on, ...off] }, programId: s.programId, archivedAt: null } }),
-    db.shiftRole.findMany({ where: { roleId: p.roleId } }),
+    db.shiftRole.findMany({ where: { roleId: a!.roleId } }),
     db.assignmentInstitution.findMany({ where: { assignmentId: a!.id } }),
     db.shiftOnOff.findMany({ where: { participantId: pid, date: day!, works: true }, include: { shift: true } }),
     db.timeOff.findMany({ where: { participantId: pid, status: "APPROVED", startDate: { lte: day! }, endDate: { gte: day! }, kind: { in: ["VACATION", "REQUIRED_OFF"] } } }),

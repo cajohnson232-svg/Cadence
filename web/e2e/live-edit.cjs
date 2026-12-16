@@ -38,7 +38,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok(!(await p.getByText(/allowed per participant/i).count()), "program settings have no request allowances");
 
   // ── roles counted in hours ──
-  const role = (await q(`select r.id, r.name from "Role" r join "Participant" p on p."roleId" = r.id join "Assignment" a on a."participantId" = p.id where a."startDate" <= '2027-01-04' and a."endDate" >= '2027-01-31' group by r.id order by count(*) desc limit 1`))[0];
+  const role = (await q(`select r.id, r.name from "Role" r join "Assignment" a on a."roleId" = r.id where a."startDate" <= '2027-01-04' and a."endDate" >= '2027-01-31' group by r.id order by count(*) desc limit 1`))[0];
   await go(`/roles/${role.id}`);
   await p.getByLabel("Count per interval in").selectOption("HOURS");
   await p.getByLabel("Min hours per interval").fill("150"); await p.getByLabel("Max hours per interval").fill("190");
@@ -46,7 +46,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.waitForURL(/notice=/, { timeout: 20000 });
   const rr = (await q(`select "contractUnit"::text u, "defaultMinHours" a, "defaultMaxHours" b from "Role" where id = $1`, [role.id]))[0];
   ok(rr.u === "HOURS" && rr.a === 150 && rr.b === 190, `${role.name} is counted in hours: 150-190 a interval`);
-  const someone = (await q(`select p.id from "Participant" p join "Assignment" a on a."participantId" = p.id where p."roleId" = $1 limit 1`, [role.id]))[0].id;
+  const someone = (await q(`select a."participantId" id from "Assignment" a where a."roleId" = $1 and a."intervalId" = 'iv_7' limit 1`, [role.id]))[0].id;
   await go(`/assignments/${someone}?interval=iv_7`);
   ok(/Hours:\s*150–190/.test(await p.getByTestId("shift-count").innerText()), "their assignment page shows Hours: 150–190");
   await go("/intervals/iv_7?tab=adjustments");

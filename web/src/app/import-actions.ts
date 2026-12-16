@@ -55,34 +55,23 @@ export async function addPeople(_prev: AddState, fd: FormData): Promise<AddState
     if (!ok) return no("Read the file again; part of the list was not understood.");
   }
 
-  // the role: one of the group's, or a new one
-  const roleId = String(fd.get("roleId") ?? ""), newRole = String(fd.get("newRole") ?? "").replace(/\s+/g, " ").trim();
-  if (roleId === "new" && !newRole) return no("Type a name for the new role, like Attending.");
-  if (roleId !== "new" && !(await db.role.findFirst({ where: { id: roleId, programId: s.programId, archivedAt: null } }))) return no("Choose a role for these people.");
-  if (newRole.length > 60) return no("Keep the role's name under 60 characters.");
-
   const have = new Set((await db.participant.findMany({ where: { programId: s.programId }, select: { email: true } })).map((p) => p.email.toLowerCase()));
   const seen = new Set<string>();
   const add = people.filter((p) => { const e = p.email.toLowerCase(); if (have.has(e) || seen.has(e)) return false; seen.add(e); return true; });
   if (!add.length) return no("Everyone on the list is already in this group.");
 
-  const { role, created } = await db.$transaction(async (tx) => {
-    let role = roleId === "new" ? await tx.role.findFirst({ where: { programId: s.programId, name: { equals: newRole, mode: "insensitive" }, archivedAt: null } }) : null;
-    if (roleId === "new" && !role) {
-      const top = await tx.role.aggregate({ where: { programId: s.programId }, _max: { level: true } });
-      role = await tx.role.create({ data: { programId: s.programId, name: newRole, level: (top._max.level ?? 0) + 1 } });
-    }
-    role ??= await tx.role.findUniqueOrThrow({ where: { id: roleId } });
+  // no role here: each person's role is chosen per interval on Assignments (16 Dec 2026)
+  const { created } = await db.$transaction(async (tx) => {
     const r = await tx.participant.createMany({
-      data: add.map((p) => ({ programId: s.programId, roleId: role!.id, firstName: p.firstName.trim(), lastName: p.lastName.trim(),
+      data: add.map((p) => ({ programId: s.programId, firstName: p.firstName.trim(), lastName: p.lastName.trim(),
         email: p.email.toLowerCase(), phone: p.phone?.trim() || null, graduationYear: p.graduationYear ?? null, calendarToken: randomBytes(24).toString("base64url") })),
       skipDuplicates: true,
     });
-    await tx.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: role.id, action: "import",
-      changes: { added: r.count, role: role.name, signIns: false } } });
-    return { role, created: r.count };
+    await tx.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: s.programId, action: "import",
+      changes: { added: r.count, signIns: false } } });
+    return { created: r.count };
   });
   revalidatePath("/", "layout");
   const skipped = people.length - add.length;
-  redirect(`/participants?notice=${encodeURIComponent(`${created} ${created === 1 ? "person was" : "people were"} added as ${role.name}${skipped ? ` (${skipped} already in this group were skipped)` : ""}. No sign-ins were made and nobody was notified. Give sign-ins from Sign-in & access when you're ready.`)}`);
+  redirect(`/participants?notice=${encodeURIComponent(`${created} ${created === 1 ? "person was" : "people were"} added${skipped ? ` (${skipped} already in this group were skipped)` : ""}. No sign-ins were made and nobody was notified. Give sign-ins from Sign-in & access when you're ready, and choose their roles on Assignments.`)}`);
 }

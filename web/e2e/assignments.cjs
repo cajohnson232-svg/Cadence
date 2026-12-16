@@ -60,12 +60,12 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   const rows = p.getByTestId("assignment-people").locator("tbody tr");
   ok((await rows.count()) === 18, "the Assignments tab lists every participant (18)");
   ok((await rows.first().innerText()).startsWith("Adams, Avery"), "sorted by last name by default");
-  await p.getByLabel("Role").selectOption({ label: "PGY-3" }); await p.getByRole("button", { name: "Show" }).click(); await p.waitForURL(/role=role_pgy3/); await p.waitForLoadState("networkidle");
+  await p.getByLabel("Role (any interval)").selectOption({ label: "PGY-3" }); await p.getByRole("button", { name: "Show" }).click(); await p.waitForURL(/role=role_pgy3/); await p.waitForLoadState("networkidle");
   ok((await rows.count()) === 5 && (await p.getByTestId("assignment-people").innerText()).includes("Nguyen, Morgan") && !(await p.getByTestId("assignment-people").innerText()).includes("Adams"), "filtering by role leaves only that role (5 PGY-3s)");
   await go("/assignments?sort=first");
   ok((await rows.first().innerText()).startsWith("Avery Adams") && (await rows.nth(1).innerText()).startsWith("Blake Brooks"), "sorting by first name shows First Last");
   await go("/assignments?q=stone");
-  ok((await rows.count()) === 1 && /Stone, Riley[\s\S]*Off-service rotator[\s\S]*Assigned/.test(await rows.first().innerText()), "search finds a person and shows the intervals they are assigned to");
+  ok((await rows.count()) === 1 && /Stone, Riley[\s\S]*Off-service rotator/.test(await rows.first().innerText()), "search finds a person and shows their role in each interval they are assigned to");
   await shot("assignments-list");
 
   // ── assign and remove (Block 6 has no assignments) ──────────────────────

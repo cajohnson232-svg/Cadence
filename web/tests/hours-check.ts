@@ -21,9 +21,9 @@ async function main() {
   const counts = (before.config as Any).residents.map((r: Any) => r.shifts_max);
   // the role most people in this interval have, counted in hours: about what its shifts come to
   const ids = (before.config as Any).residents.map((r: Any) => r.id);
-  const roles = await db.participant.groupBy({ by: ["roleId"], where: { id: { in: ids } }, _count: true, orderBy: { _count: { roleId: "desc" } } });
+  const roles = await db.assignment.groupBy({ by: ["roleId"], where: { participantId: { in: ids }, intervalId: iv.id }, _count: true, orderBy: { _count: { roleId: "desc" } } });
   const role = await db.role.update({ where: { id: roles[0].roleId }, data: { contractUnit: "HOURS", defaultMinHours: 120, defaultMaxHours: 170 } });
-  const people = (await db.participant.findMany({ where: { id: { in: ids }, roleId: role.id } })).map((p) => p.id);
+  const people = (await db.assignment.findMany({ where: { participantId: { in: ids }, intervalId: iv.id, roleId: role.id } })).map((a) => a.participantId);
   await db.shiftAdjustment.create({ data: { programId: iv.programId, participantId: people[0], intervalId: iv.id, delta: -20, reason: "Chief duties" } });
   const c = await compileInterval(iv.id);
   const res = (c.config as Any).residents as Any[];

@@ -62,22 +62,18 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok((await p.getByTestId("preview-summary").innerText()).startsWith("2 people found") && !(await p.getByTestId("problems").count()), "the Residents tab: two people, the repeated header row ignored");
   await p.getByTestId("tab-Attendings").click();
 
-  // add as a new role
-  await p.getByLabel("Role", { exact: true }).selectOption("new");
-  await p.getByRole("button", { name: "Add 4 people" }).click();
-  await p.getByRole("alert").filter({ hasText: "Type a name for the new role" }).waitFor();
-  ok(true, "a new role needs a name");
-  ok((await p.getByLabel("Role", { exact: true }).inputValue()) === "new", "after that message, the Role list still says New role");
-  await p.getByLabel("New role's name").fill("Attending");
+  // no role here (16 Dec 2026): it is chosen per interval on Assignments
+  ok(!(await p.getByLabel("Role", { exact: true }).count()), "the import asks for no role");
   await p.getByRole("button", { name: "Add 4 people" }).click();
   await p.waitForURL(/\/participants\?notice=/);
   const notice = decodeURIComponent(p.url());
-  ok(notice.includes("4 people were added as Attending") && notice.includes("No sign-ins were made and nobody was notified"), "the notice says who was added, and that no sign-ins or notifications were made");
+  ok(notice.includes("4 people were added") && notice.includes("No sign-ins were made and nobody was notified") && notice.includes("choose their roles on Assignments"),
+    "the notice says who was added, that no sign-ins or notifications were made, and that roles are chosen on Assignments");
 
-  const rows = (await sql.query(`SELECT p."firstName", p."lastName", p.email, p.phone, r.name role, r.level, p."calendarToken" FROM "Participant" p JOIN "Role" r ON r.id = p."roleId" WHERE r.name = 'Attending' ORDER BY p."lastName"`)).rows;
-  ok(rows.length === 4 && rows.every((x) => x.role === "Attending"), "4 participants were added with the new role");
+  const rows = (await sql.query(`SELECT p."firstName", p."lastName", p.email, p.phone, p."roleId", p."calendarToken" FROM "Participant" p WHERE email IN ('harper.a.quill@hospital.org','mateo.ruiz@hospital.org','david.stone@hospital.org','bryn.oneal@hospital.org') ORDER BY p."lastName"`)).rows;
+  ok(rows.length === 4 && rows.every((x) => x.roleId === null), "4 participants were added, with no role on their profile");
   ok(rows.find((x) => x.lastName === "Quill").email === "harper.a.quill@hospital.org" && rows.find((x) => x.lastName === "O'Neal").phone === null, "emails and empty phones are stored as shown");
-  ok(rows[0].level === 4 && new Set(rows.map((x) => x.calendarToken)).size === 4 && rows.every((x) => x.calendarToken.length >= 30), "the new role ranks above the others, and everyone has their own calendar link secret");
+  ok(new Set(rows.map((x) => x.calendarToken)).size === rows.length && rows.every((x) => x.calendarToken.length >= 30), "everyone has their own calendar link secret");
   ok(await count(`SELECT count(*) n FROM "User"`) === before.users && await count(`SELECT count(*) n FROM "Membership"`) === before.members, "no sign-ins were made");
   ok(await count(`SELECT count(*) n FROM "Notification"`) === before.notes, "nobody was notified");
   ok(await count(`SELECT count(*) n FROM "AuditLog" WHERE action = 'import' AND entity = 'Participant'`) === 1, "the import is in the audit log");
@@ -88,7 +84,6 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.getByRole("button", { name: "Read the list" }).click();
   await p.getByTestId("preview").waitFor();
   ok((await p.getByTestId("preview-summary").innerText()).includes("5 already in Demo EM Residency will be skipped") && await p.getByRole("button", { name: "Nobody new to add" }).isDisabled(), "importing the same list again adds nobody");
-  ok((await p.getByLabel("Role", { exact: true }).locator("option").allInnerTexts()).includes("Attending"), "the new role is offered next time");
 
   // pasted rows
   await p.getByText("Or paste rows from a spreadsheet").click();
@@ -96,11 +91,10 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.getByLabel("Pasted rows").fill("Name\tEmail\tCell\nWren Yates\twren@hospital.org\t713 555 0300\n");
   await p.getByRole("button", { name: /Read/ }).click();
   await p.getByText("found in the pasted rows").waitFor();
-  await p.getByLabel("Role", { exact: true }).selectOption({ label: "PGY-2" });
   await p.getByRole("button", { name: "Add 1 person" }).click();
   await p.waitForURL(/\/participants\?notice=/);
-  const wren = (await sql.query(`SELECT p."firstName", p."lastName", p.phone, r.name FROM "Participant" p JOIN "Role" r ON r.id=p."roleId" WHERE email='wren@hospital.org'`)).rows[0];
-  ok(wren && wren.firstName === "Wren" && wren.lastName === "Yates" && wren.phone === "713-555-0300" && wren.name === "PGY-2", "pasted rows work, with an existing role");
+  const wren = (await sql.query(`SELECT p."firstName", p."lastName", p.phone FROM "Participant" p WHERE email='wren@hospital.org'`)).rows[0];
+  ok(wren && wren.firstName === "Wren" && wren.lastName === "Yates" && wren.phone === "713-555-0300", "pasted rows work");
 
   // residents cannot import
   await signIn(p, BASE, "Dr. Adams");

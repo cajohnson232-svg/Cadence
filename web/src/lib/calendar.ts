@@ -1,5 +1,6 @@
 // The personal calendar export: published shifts, plus academic time as a reminder.
 // Served as an iCalendar feed that Google, Apple and Outlook calendars can subscribe to.
+import { roleOnDate } from "@/lib/roles";
 import { db } from "./db";
 import { academicSessions, attends } from "./domain";
 import { addDays, hhmm, ymd } from "./util";
@@ -26,8 +27,9 @@ export async function calendarFor(token: string): Promise<{ ics: string; events:
   }
   if (published.length) {
     const sessions = await academicSessions(p.programId, published[0].startDate, published[published.length - 1].endDate);
+    const asg = await db.assignment.findMany({ where: { participantId: p.id }, select: { participantId: true, roleId: true, startDate: true, endDate: true } });
     for (const a of sessions) {
-      if (!attends(a, p) || !published.some((i) => i.startDate <= a.date && a.date <= i.endDate)) continue;
+      if (!attends(a, p, roleOnDate(asg, p.id, a.date)) || !published.some((i) => i.startDate <= a.date && a.date <= i.endDate)) continue;
       out.push("BEGIN:VEVENT", `UID:academic-${a.academicDayId}-${ymd(a.date)}@cadence`, `DTSTAMP:${now}`, `DTSTART;TZID=${p.program.timezone}:${local(a.date, a.startMinute)}`,
         `DTEND;TZID=${p.program.timezone}:${local(a.date, a.startMinute + a.durationMinutes)}`, `SUMMARY:${esc(a.name)}`, "CATEGORIES:Academic", "TRANSP:OPAQUE", "END:VEVENT");
       events++;
