@@ -569,8 +569,11 @@ class Problem:
             return False
         lo, hi, wd = u.get("from_day"), u.get("to_day"), u.get("weekdays")
         if u.get("start_min") is None:
-            return not ((lo is not None and s.cal < lo) or (hi is not None and s.cal > hi)
-                        or (wd is not None and self.weekday(s.cal) not in wd))
+            # by="day" (17 Dec 2026): by the day the shift belongs to (a night that starts just after midnight belongs to
+            # the evening before), for "no shift the day before a rotation starts"; else by the calendar day it starts on
+            d = s.day if u.get("by") == "day" else s.cal
+            return not ((lo is not None and d < lo) or (hi is not None and d > hi)
+                        or (wd is not None and self.weekday(d) not in wd))
         for d in range(s.cal - 1, (s.end - 1) // DAY + 1):       # a window on any of these dates could overlap
             if (lo is not None and d < lo) or (hi is not None and d > hi) or (wd is not None and self.weekday(d) not in wd):
                 continue
@@ -664,6 +667,8 @@ PERSONAL_KINDS = {
     "sequence": None,                   # after (or before) a matching shift or an event, no matching shift within k days
     "calendar_day_off": None,           # at least n whole calendar days (midnight to midnight) with no shift time and no
                                         # academic session they attend, in every `days` days in a row
+    "share": None,                      # at least (op min) / at most (op max) pct% of this person's shifts that count, in the
+                                        # window, match `match` (17 Dec 2026)
     "calendar_weekend_off": None,       # at least n whole weekends (Saturday and Sunday both whole calendar days off, as
                                         # above) in the block; weekends cut by the block's start or end do not count
 }
@@ -709,6 +714,9 @@ def _prule(q: dict) -> dict:
         assert not (q.get("unit", "shifts").startswith("periods") and q.get("per", "window") in ("window", "rolling")), \
             "count: periods are counted per week, weekend or day"
         assert q.get("per") != "rolling" or int(q.get("days", 0)) >= 1, "count: a rolling span needs days"
+    if q["kind"] == "share":
+        q["pct"], q["op"] = int(q["pct"]), q.get("op", "min")
+        assert 0 <= q["pct"] <= 100 and q["op"] in ("min", "max"), "share: pct 0-100, op min or max"
     if q["kind"] == "calendar_weekend_off":
         q["n"] = int(q.get("n", 1))
         assert q["n"] >= 1, "calendar_weekend_off: n >= 1"

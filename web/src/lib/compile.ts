@@ -52,10 +52,15 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
   sequence: (q) => ({ kind: "sequence", first: q.first, then: q.then ?? {}, direction: q.direction ?? "after", within: q.within ?? 1 }),
   calendar_day_off: (q) => ({ kind: "calendar_day_off", n: q.n ?? 1, days: q.days ?? 7 }),
   calendar_weekend_off: (q) => ({ kind: "calendar_weekend_off", n: q.n ?? 1 }),
+  share_of_shifts: (q) => ({ kind: "share", match: q.match ?? {}, op: q.op ?? "min", pct: q.pct }),
 };
 export const PERSONAL_TEMPLATES = new Set(Object.keys(PERSONAL));
 // the general rules: each one is its own rule, so they add up instead of the most specific one winning
-const GENERAL = ["count", "sequence"];
+const GENERAL = ["count", "sequence", "share_of_shifts"];
+// (17 Dec 2026) role rules about days of the interval: a site for part of the interval, days off counted from its start or
+// end, and the day before a role's interval begins / after it ends (held in the neighbouring interval). Each becomes
+// "cannot work" on those days for the engine.
+const DAY_TEMPLATES = ["site_by_days", "interval_days_off", "rotation_boundary"];
 // (16 Dec 2026) what reaches across into the interval before or after: the rules of the role a person has there that look
 // at days in a row, pairs of shifts or 7-day windows (the engine's EDGE_KINDS), and its limits of the same kind
 const EDGE_KINDS = new Set(["max_days_in_a_row", "max_nights_in_a_row", "no_night_then_day", "sequence", "min_rest_hours", "max_week_hours"]);
@@ -153,7 +158,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   });
   order.push([pairs.length ? prio(pairs) : 6, 20, "pod balance"], [REQUESTS_PRIORITY, 21, "requests off missed"]);
   const stageOf = new Map<number, string>();          // priority -> the stage of personal soft rules with that priority
-  const personalSoft = live.filter((r) => r.level === "SOFT" && (PERSONAL[r.template] || r.template === "work_with"));
+  const personalSoft = live.filter((r) => r.level === "SOFT" && (PERSONAL[r.template] || r.template === "work_with" || DAY_TEMPLATES.includes(r.template)));
   for (const p0 of [...new Set(personalSoft.map((r) => r.priority ?? 99))].sort((a, b) => a - b)) {
     const these = personalSoft.filter((r) => (r.priority ?? 99) === p0);
     const name = these.length === 1 ? `P${p0}: ${ruleText(these[0].template, these[0].params, names)}`.slice(0, 90) : `Priority ${p0} rules (${these.length})`;
@@ -264,7 +269,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
         for (const k of ["nights", "weekdays", "weekend", "start_from", "start_to", "min_hours", "max_hours"]) if (m[k] !== undefined && m[k] !== null) o[k] = m[k];
         return o;
       };
-      if (q.kind === "count") q.match = engineMatch(q.match);
+      if (q.kind === "count" || q.kind === "share") q.match = engineMatch(q.match);
       if (q.kind === "sequence") { q.then = engineMatch(q.then); if (q.first?.match) q.first = { match: engineMatch(q.first.match) }; }
       if (r.template === "unavailable") {
         const u = r.params;
@@ -315,6 +320,16 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   const aroundOf = (pid0: string, d: Date) => around.find((a) => a.participantId === pid0 && a.startDate <= d && d <= a.endDate);
   const edgeNotes: string[] = [];
   const residents: Any[] = [];
+  // the first part of the interval's days for a percentage: to the nearest whole day, a half day rounding up
+  const partDays = (pct: number) => Math.min(n, Math.max(0, Math.floor((n * pct) / 100 + 0.5)));
+  /** "Cannot work" entries for a day rule: hard ones for res.unavailable, soft ones as personal rules. */
+  const dayRule = (res: Any, prules: Any[], r: Any, u: Any) => {
+    const label = u.label ?? ruleText(r.template, r.params, names).slice(0, 140);
+    if (u.from_day !== undefined && u.to_day !== undefined && u.from_day > u.to_day) return;
+    if (r.level === "HARD") res.unavailable.push({ ...u, label });
+    else prules.push({ kind: "unavailable", ...u, hard: false, weight: r.weight ?? 1, stage: stageOf.get(r.priority ?? 99), label });
+  };
+  const boundaryChecks: { pid: string; when: string; cats: string[] | null; label: string }[] = [];
   for (const p0 of peopleList) {
     const mine = asg.filter((a) => a.participantId === p0.id);
     if (!mine.length) continue;
@@ -366,6 +381,21 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     // ---- the rules for this person: the most specifically set ones of each kind, as engine limits, goal settings and personal rules ----
     const onVacation = off.some((t) => t.participantId === p.id && t.kind === "VACATION" && t.status === "APPROVED");
     const { limits, prules, goals } = personRules(p, sites, onVacation, false);
+    // ---- (17 Dec 2026) the role's rules about days of this interval ----
+    for (const r of rulesFor(p, sites, ["site_by_days"], true)) {      // first at one institution, then at the other
+      const k = partDays(Number(r.params.first_pct)), a = r.params.first_institution_id, b = r.params.then_institution_id;
+      if (!insts[a] || !insts[b]) { warn.push(`${pname(p.id)}: '${TEMPLATE[r.template].label}' names an institution that no longer exists; ignored.`); continue; }
+      if (k > 0) dayRule(res, prules, r, { label: `not at ${site(b)} before ${ymd(addDays(start, k))} (${insts[a].name} first)`, sites: [site(b)], to_day: k - 1 });
+      if (k < n) dayRule(res, prules, r, { label: `not at ${site(a)} from ${ymd(addDays(start, k))} (${insts[b].name} then)`, sites: [site(a)], from_day: k });
+    }
+    for (const r of rulesFor(p, sites, ["interval_days_off"], true)) {   // days off counted from the start or end
+      const d = r.params.days != null ? Math.min(n, Number(r.params.days)) : partDays(Number(r.params.pct));
+      if (r.params.part === "last") dayRule(res, prules, r, { from_day: n - d, to_day: n - 1 - (r.params.except_last_day ? 1 : 0) });
+      else dayRule(res, prules, r, { from_day: 0, to_day: d - 1 });
+    }
+    for (const r of rulesFor(p, sites, ["rotation_boundary"], true))    // this role's own day before / after: checked below
+      if (r.level === "HARD") boundaryChecks.push({ pid: p.id, when: r.params.when, label: `${ruleText(r.template, r.params, names)} (${role.name})`,
+        cats: r.params.category_ids?.length ? r.params.category_ids.map((c: string) => cat(c)) : null });
     // ---- the roles they have in the intervals before and after, when not this one (16 Dec 2026): their rules hold too
     // on the windows reaching across the boundary that take in shifts worked there (the engine's "edge") ----
     const edge: Any = {};
@@ -378,6 +408,13 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
         .map(({ rule_id: _id, ...q }) => ({ ...q, label: `${q.label} (${roles[a.roleId]?.name}, interval ${side})`.slice(0, 140) }));
       const lim = Object.fromEntries(Object.entries(rr.limits).filter(([k]) => EDGE_LIMITS.has(k)));
       edge[side] = { role: roles[a.roleId]?.name, limits: lim, rules };
+      // (17 Dec 2026) the neighbouring role's day before it begins (it comes after) / day after it ends (it came before)
+      for (const r of rulesFor({ ...p, roleId: a.roleId }, theirSites, ["rotation_boundary"], true)) {
+        if (r.params.when !== (side === "after" ? "day_before_start" : "day_after_end")) continue;
+        const day = side === "after" ? n - 1 : 0;
+        dayRule(res, prules, r, { label: `${ruleText(r.template, r.params, names)} (${roles[a.roleId]?.name}, interval ${side})`.slice(0, 160),
+          from_day: day, to_day: day, by: "day", ...(r.params.category_ids?.length ? { categories: r.params.category_ids.map((c: string) => cat(c)) } : {}) });
+      }
       edgeNotes.push(`${pname(p.id)}: ${roles[a.roleId]?.name} in the interval ${side} (${rules.length} rule${rules.length === 1 ? "" : "s"} reaching across)`);
     }
     if (Object.keys(edge).length) res.edge = edge;
@@ -547,6 +584,13 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     }
     compiled.push({ origin: "Next interval", id: next.id, template: "history", scope: "PROGRAM", appliesTo: "Everyone", level: "HARD", engine: "enforced",
       text: `${following.length} published shift(s) in the first week after the interval: rest, days in a row, hours in 7 days and rules reaching across count them` });
+  }
+  // a role's own day before / day after falls in a neighbouring interval: when that one is already published, say so if
+  // it has the person working then (it cannot be changed from here)
+  for (const c of boundaryChecks) {
+    const rows = c.when === "day_before_start" ? history : following, day = c.when === "day_before_start" ? -1 : n;
+    const hit = rows.find((h) => h.resident === c.pid && h.day - (h.counts_as_previous_day ? 1 : 0) === day && (!c.cats || c.cats.includes(h.category)));
+    if (hit) warn.push(`${pname(c.pid)}: works ${hit.name} on ${ymd(addDays(start, day))}, already scheduled in the neighbouring interval, against "${c.label}".`);
   }
   if (edgeNotes.length) compiled.push({ origin: "Roles before and after", id: intervalId, template: "edge", scope: "PARTICIPANT", appliesTo: `${edgeNotes.length} person(s)`, level: "HARD", engine: "enforced",
     text: `A different role in the interval before or after: its rules also hold on the days reaching across. ${edgeNotes.join("; ")}` });

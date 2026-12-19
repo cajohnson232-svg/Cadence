@@ -123,8 +123,8 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
     if (!ref || params[k] === undefined) continue;
     for (const id of Array.isArray(params[k]) ? params[k] : [params[k]]) if (!has(ref, id)) errors[`params.${k}`] = "That choice no longer exists";
   }
-  if (d.template === "count" || d.template === "sequence") {            // ids inside the shift filters
-    const filters = d.template === "count" ? [["params.match", params.match]] : [["params.then", params.then], ["params.first", params.first?.match]];
+  if (d.template === "count" || d.template === "sequence" || d.template === "share_of_shifts") {            // ids inside the shift filters
+    const filters = d.template !== "sequence" ? [["params.match", params.match]] : [["params.then", params.then], ["params.first", params.first?.match]];
     for (const [key, m] of filters as [string, Any][]) {
       if (!m) continue;
       for (const [k, ref] of [["category_ids", "ShiftCategory"], ["institution_ids", "Institution"], ["shift_ids", "Shift"]] as const)
@@ -133,6 +133,7 @@ export async function validateDraft(d: RuleDraft, programId: string, opts: { req
     if (d.template === "count" && params.unit !== "hours" && !Number.isInteger(Number(params.n))) errors["params.n"] = "A whole number";
   }
   if (d.template === "work_with" && d.scope === "PARTICIPANT" && ids.includes(params.participant_id)) errors["params.participant_id"] = "Choose a different person";
+  if (d.template === "site_by_days" && params.first_institution_id && params.first_institution_id === params.then_institution_id) errors["params.then_institution_id"] = "Choose two different institutions";
   if (d.template === "balance_areas" && params.area_a && params.area_a === params.area_b) errors["params.area_b"] = "Choose two different areas";
   if (d.template === "weekends_per_interval" && params.max < params.min) errors["params.max"] = "Must be at least the minimum";
   if (d.template === "unavailable" && !Object.keys(params).length && !d.activeFrom && !d.activeTo) errors.params = "Say what they cannot work: pick days, a time window, shift types or places, or set active dates.";

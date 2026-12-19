@@ -1316,6 +1316,265 @@
       }
     },
     {
+      "key": "share_of_shifts",
+      "group": "Build your own",
+      "label": "Share of shifts (at least / at most a percentage)",
+      "sentence": "",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "Of the shifts a person works in the interval that count toward their total, at least (or at most) this percentage must match. Hard: the engine never goes past it, so a person with too few matching shifts available simply works fewer shifts (a contract shortfall). Soft: each shift's worth it misses by counts against the goal.",
+      "params": {
+        "type": "object",
+        "$defs": {
+          "match": {
+            "type": "object",
+            "properties": {
+              "category_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "ShiftCategory"
+                },
+                "uniqueItems": true
+              },
+              "institution_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Institution"
+                },
+                "uniqueItems": true
+              },
+              "shift_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-ref": "Shift"
+                },
+                "uniqueItems": true
+              },
+              "nights": {
+                "type": "boolean"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "weekend": {
+                "type": "boolean"
+              },
+              "start_from": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+              },
+              "start_to": {
+                "type": "string",
+                "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              },
+              "min_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              },
+              "max_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 48
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "properties": {
+          "match": {
+            "$ref": "#/$defs/match"
+          },
+          "op": {
+            "enum": [
+              "min",
+              "max"
+            ]
+          },
+          "pct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "match",
+          "op",
+          "pct"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "key": "site_by_days",
+      "group": "Availability",
+      "label": "Institutions by part of the interval (which one first)",
+      "sentence": "",
+      "scopes": [
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "Works only at the first institution for the first part of each interval's calendar days, and only at the second for the rest. The first part is the percentage of the interval's days, rounded to the nearest whole day (a half day rounds up). A shift belongs to the calendar day it starts on.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "first_institution_id": {
+            "type": "string",
+            "x-ref": "Institution"
+          },
+          "first_pct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          },
+          "then_institution_id": {
+            "type": "string",
+            "x-ref": "Institution"
+          }
+        },
+        "required": [
+          "first_institution_id",
+          "first_pct",
+          "then_institution_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "key": "interval_days_off",
+      "group": "Availability",
+      "label": "Days off counted from the start or end of the interval",
+      "sentence": "",
+      "scopes": [
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "No shift on the first (or last) N calendar days of each interval, or on the first (or last) percentage of its days, rounded to the nearest whole day (a half day rounds up). \"Except the last day\" keeps the interval's very last day workable. A shift belongs to the calendar day it starts on.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "enum": [
+              "first",
+              "last"
+            ]
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 62
+          },
+          "pct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          },
+          "except_last_day": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "days"
+            ]
+          },
+          {
+            "required": [
+              "pct"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "key": "rotation_boundary",
+      "group": "Availability",
+      "label": "The day before a role's interval starts, or the day after it ends",
+      "sentence": "",
+      "scopes": [
+        "ROLE"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "ROLE"
+      ],
+      "solverNote": "Holds in the neighbouring interval: when the interval before is generated, anyone who has this role next works no matching shift on its last day; when the interval after is generated, anyone who had this role works none on its first day. No shift types chosen = any shift. A night counts on the evening it belongs to. Not applied when the person has the same role on both sides.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "when": {
+            "enum": [
+              "day_before_start",
+              "day_after_end"
+            ]
+          },
+          "category_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "x-ref": "ShiftCategory"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "when"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "custom",
       "group": "Other",
       "label": "Custom (needs manual review)",

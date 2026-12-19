@@ -60,5 +60,20 @@ export function describeGeneral(template: string, p: Any, names: Record<string, 
     const first = p.first?.event ? EVENT[p.first.event] ?? p.first.event : `a ${describeMatch(p.first?.match, names, 1)}`;
     return `No ${describeMatch(p.then, names, 1)} ${when} ${first}`;
   }
+  // rotation roles (17 Dec 2026)
+  const nm = (id: string) => names[id] ?? id ?? "?";
+  if (template === "share_of_shifts")
+    return `${p.op === "max" ? "At most" : "At least"} ${p.pct ?? "?"}% of their shifts are ${describeMatch(p.match, names)}`;
+  if (template === "site_by_days")
+    return `Works at ${nm(p.first_institution_id)} for the first ${p.first_pct ?? "?"}% of the interval's calendar days, then at ${nm(p.then_institution_id)}`;
+  if (template === "interval_days_off") {
+    const what = p.days != null ? `${p.days} calendar ${plural(Number(p.days), "day")}` : `${p.pct ?? "?"}% of the calendar days`;
+    return `Off for the ${p.part === "last" ? "last" : "first"} ${what} of the interval` + (p.part === "last" && p.except_last_day ? ", except its last day (which they can work)" : "");
+  }
+  if (template === "rotation_boundary") {
+    const cats = (p.category_ids ?? []).map(nm);
+    const what = cats.length ? `${cats.join(" or ")} shift` : "shift";
+    return p.when === "day_after_end" ? `No ${what} on the day after this role's interval ends` : `No ${what} on the day before this role's interval begins`;
+  }
   return null;
 }

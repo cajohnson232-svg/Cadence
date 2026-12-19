@@ -187,6 +187,39 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**Rotation roles: role rules about days of the interval, and a share of shifts (17 Dec 2026).** Four rule kinds, each
+set on a role (two also on a person) under **Rules** or a role's **Rules for *role***, and listed for the AI conversation:
+* **Institutions by part of the interval** (`site_by_days`, hard; roles and people): only at the first institution for
+  the first part of each interval's calendar days, only at the second for the rest ("LBJ for the first 50%, then MHH").
+  The part is the percentage of the interval's days, to the nearest whole day, a half day rounding up (50% of 28 days =
+  14; 75% = 21; 25% = 7; 50% of 27 days = 14). A shift belongs to the calendar day it starts on. The role's share of
+  shifts at each institution stays a goal as before.
+* **Days off counted from the start or end of the interval** (`interval_days_off`, hard or soft; roles and people): the
+  first or last N calendar days, or the first or last percentage of them (rounded as above). **Except the interval's last
+  day** keeps the very last day workable ("the last 8 days off, but they can work the last day" = days 21-27 of a 28-day
+  interval off, day 28 open). A shift belongs to the calendar day it starts on.
+* **The day before a role's interval begins, or the day after it ends** (`rotation_boundary`, hard or soft; roles): held
+  in the neighbouring interval. When the interval before is generated, anyone whose role in the next interval has the rule
+  works no matching shift on its last day; when the interval after is generated, anyone who had that role works none on
+  its first day. No shift types ticked = any shift. A night counts on the evening it belongs to (a night that starts just
+  after midnight belongs to the evening before). Not applied when the person has the same role on both sides. When the
+  neighbouring interval is already published, compiling this one warns if it has the person working that day. (Engine:
+  "cannot work" with `by: "day"`, matched by the day a shift belongs to.)
+* **Share of shifts** (`share_of_shifts`, hard or soft; anyone): at least, or at most, this percentage of the shifts a
+  person works in the interval (those that count toward their total) match a filter, as in **Count shifts**. Hard: never
+  passed, so someone with too few matching shifts available works fewer shifts (a contract shortfall). Soft: each
+  shift's worth it misses by counts. (Engine: personal rule `share`: pct x all <= 100 x matching.)
+* **A role outside the department** (0 hours, every shift unticked in its role grid): people on it are accepted and never
+  scheduled, and are no longer listed among the reasons an open shift could not be filled.
+* **UT Houston**: migration 0023 added the 38 rotation roles (P1, P2, CP3 and P3: hours, institutions, shifts, rules);
+  0024 switches on the 47 rules 0023 had saved switched off (institutions by part of the interval for the split roles;
+  EMS1's first 6 days and EMS4's last 8 but the last; the Trauma halves; every day-before and day-after rule, hard, strong
+  (priority 1, weight 10) and moderate (priority 2, weight 5)) and turns P1 MHH PEM's "16 of 20 shifts" into "at least
+  80% Peds shifts". Each changes only while it is still 0023's switched-off note. "Must take into account the intervals
+  before and after ... hours and days worked in 7 days" is the group's own hard rules (60 hours in 7 days, 6 days in a
+  row, 24 hours off in 7), which already reach across both boundaries (0022), with the next interval's published shifts.
+  The engine and its checker agree on 3,920 random schedules with these rules (`tests/test_role_rules.py`).
+
 **Academic days** now have "Dates it does not happen" (holidays and so on), and the overlap question is the same
 yes/no: yes means a shift that overlaps cannot be worked (a hard rule).
 
@@ -758,6 +791,7 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
     npm run db:reset && npx tsx tests/roles-check.ts  # 21 checks: roles from the assignment, role institutions, the next interval's shifts and the roles before and after in the engine input, a real run across both boundaries
+    npm run db:reset && npx tsx tests/rotation-roles-check.ts  # role rules about days of the interval, a share of shifts, a 0-hour role: from the database to the engine, and a real run
     npm run db:reset && node e2e/roles.cjs            # 29 checks: no role on the profile, the role on the assignment, role institutions and "defined by role", a role's rules by AI chat, archiving an interval
     npm run db:reset && npx tsx tests/exam-check.ts   # 19 checks: an exam shift on four special days, exactly one each, compiled, scheduled, saved (about 2 minutes)
     npm run db:reset && npx tsx tests/rules-dec13-check.ts  # 11 checks: vacation-only Wednesday nights, whole weekend off, filling a surplus shift: read, compiled, scheduled

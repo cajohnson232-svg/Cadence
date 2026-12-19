@@ -931,6 +931,8 @@ def open_details(P: Problem, assignment):
         for r in P.residents:
             if s.key in assignment.get(r.id, ()):
                 continue
+            if r.shifts_max == 0:            # not working in the department this interval (a 0-hour rotation): no reason
+                continue
             reason = P.static_block_reason(r, s)
             if reason is None:
                 v = validator.check_resident(P, r, validator.worked(P, r, assignment) + [s], check_min=False)

@@ -426,6 +426,10 @@ class Block:
                             self.ub[X(s)] = 0
                         else:
                             self._prule_goal(q, X(s), s.day)
+            elif k == "share":                       # pct x all shifts that count <= 100 x the matching ones (op min)
+                f, pct, sgn = q.get("match") or {}, q["pct"], (1 if q["op"] == "min" else -1)
+                limit([(X(s), sgn * (pct - 100 * P.matches(f, s))) for d in cur_days for s in byday.get(d, ()) if s.counts],
+                      0, scale=100)
             elif k == "count":
                 f, unit, op = q.get("match") or {}, q.get("unit", "shifts"), q.get("op", "max")
                 hours = unit == "hours"

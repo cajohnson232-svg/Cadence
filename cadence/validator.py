@@ -77,6 +77,8 @@ def check_resident(P: Problem, r: Resident, shifts, check_min=True):
             if (u.get("categories") and s.cat not in u["categories"]) or (u.get("sites") and (s.site not in u["sites"] or s.any_site)):
                 continue
             first = s.start // DAY
+            if u.get("start_min") is None and u.get("by") == "day":     # by the day the shift belongs to (17 Dec 2026)
+                first = s.day
             dates = [first] if u.get("start_min") is None else range(first - 1, (s.end - 1) // DAY + 1)
             for d in dates:
                 if u.get("from_day") is not None and d < u["from_day"] or u.get("to_day") is not None and d > u["to_day"]:
@@ -375,6 +377,8 @@ def personal_over_short(P: Problem, r: Resident, shifts, q):
                 max(0, q["min"] - len(worked)) if q.get("min") else 0)
     if k == "count":
         return _count(P, shifts, q)
+    if k == "share":
+        return _share(P, shifts, q)[0], 0
     if k == "calendar_weekend_off":
         free = _free_days(P, r, shifts)
         return 0, max(0, min(q["n"], len(P.calendar_weekends(q))) - sum(1 for g in P.calendar_weekends(q) if all(e in free for e in g)))
@@ -396,6 +400,16 @@ def _weekends_worked(P, shifts, q):
     n = P.n_days
     return {s.day - (P.weekday(s.day) - 5) for s in shifts if not s.hist and 0 <= s.day < n and in_window(q, s.day)
             and P.weekday(s.day) in WEEKEND_DAYS}
+
+
+def _share(P, shifts, q):
+    """(how far off, matching, all): the shifts that count in the rule's days, and how many match. Off: by how many
+    shifts' worth (in hundredths) the share misses its percentage."""
+    f, pct = q.get("match") or {}, q["pct"]
+    cur = [s for s in shifts if not s.hist and s.counts and 0 <= s.day < P.n_days and in_window(q, s.day)]
+    m = sum(1 for s in cur if P.matches(f, s))
+    gap = pct * len(cur) - 100 * m if q["op"] == "min" else 100 * m - pct * len(cur)
+    return max(0, gap) / 100, m, len(cur)
 
 
 def _count(P, shifts, q):
@@ -578,6 +592,12 @@ def personal_detail(P: Problem, r: Resident, shifts, q):
             if over or short:
                 on = [g for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts)]
                 out.append((max(min(on[0]), 0) if on else 0, f"{len(on)} of {len(groups)} {q.get('per')}s with one ({'over' if over else 'short'} by {over or short:g})"))
+        return out
+    if k == "share":
+        off, m, tot = _share(P, shifts, q)
+        if off:
+            out.append((0, f"{m} of {tot} shifts match ({round(100 * m / tot) if tot else 0}%); "
+                           f"{'at least' if q['op'] == 'min' else 'at most'} {q['pct']}%"))
         return out
     if k == "calendar_weekend_off":
         free = _free_days(P, r, shifts)

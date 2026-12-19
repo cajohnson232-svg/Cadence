@@ -29,12 +29,16 @@ const LABELS: Record<string, string> = {
   count: "How many", text: "The restriction, in words",
   match: "Which shifts count", op: "At most or at least", unit: "Count", per: "Over", first: "After or before what", direction: "Direction",
   within: "Within this many days", then: "Shifts not allowed then",
+  pct: "Percent", first_institution_id: "First at", first_pct: "For this percent of the interval's days", then_institution_id: "Then at",
+  part: "Which days", except_last_day: "Except the interval's last day (they can work it)", when: "Which day",
 };
 const ENUMS: Record<string, Record<string, string>> = {
   op: { max: "At most", min: "At least" },
   unit: { shifts: "shifts", hours: "hours of shifts", periods_on: "weeks / weekends / days that have one", periods_off: "weeks / weekends / days that have none" },
   per: { window: "the whole interval", rolling: "any N days in a row", week: "each week (Mon–Sun)", weekend: "each weekend", day: "each day" },
   direction: { after: "after", before: "before" },
+  part: { first: "the first days of the interval", last: "the last days of the interval" },
+  when: { day_before_start: "the day before this role's interval begins", day_after_end: "the day after this role's interval ends" },
 };
 const EVENTS: Record<string, string> = { vacation: "vacation", academic: "academic time", time_off: "time off (vacation or required day off)", request_off: "a day requested off" };
 const SCOPE_WORD: Record<string, string> = { PROGRAM: "the whole program", INSTITUTION: "institutions", ROLE: "roles", PARTICIPANT: "participants" };
@@ -75,6 +79,9 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
     if (nt) for (const [k, s] of Object.entries<Any>(nt.params.properties ?? {})) if (s.type === "boolean") params[k] = false;
     if (key === "count") Object.assign(params, { op: "max", unit: "shifts", per: "window", match: {} });
     if (key === "sequence") Object.assign(params, { first: { event: "vacation" }, direction: "after", within: 1, then: {} });
+    if (key === "share_of_shifts") Object.assign(params, { op: "min", match: {} });
+    if (key === "interval_days_off") Object.assign(params, { part: "first" });
+    if (key === "rotation_boundary") Object.assign(params, { when: "day_before_start" });
     const scope = nt && !nt.scopes.includes(d.scope) ? nt.scopes[0] : d.scope;
     set({
       template: key, params, scope, targetIds: scope === d.scope ? d.targetIds : [],
@@ -92,9 +99,10 @@ export function RuleForm({ action, initial, refs, cancelHref, canPublish, publis
   };
   const sentence = () => {
     if (!t) return "";
-    if (t.key === "count" || t.key === "sequence") {
+    if (["count", "sequence", "share_of_shifts", "site_by_days", "interval_days_off", "rotation_boundary"].includes(t.key)) {
       const names: Record<string, string> = {};
       for (const ref of ["ShiftCategory", "Institution", "Shift"] as const) for (const o of refs[ref]) names[o.value] = name(ref, o.value);
+      if (t.key !== "count" && t.key !== "sequence") return describeGeneral(t.key, d.params, names) ?? "";
       return describeGeneral(t.key, { op: "max", per: "window", unit: "shifts", direction: "after", within: 1, ...d.params, n: d.params.n ?? "…", first: d.params.first ?? { event: "vacation" } }, names) ?? "";
     }
     if (t.key === "unavailable") {
