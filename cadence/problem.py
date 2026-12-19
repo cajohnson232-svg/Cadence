@@ -661,6 +661,9 @@ PERSONAL_KINDS = {
     "max_shifts_per_week": "n",         # shifts in any 7 days in a row
     "no_night_then_day": None,          # a night, then a shift that is not a night the next day
     "max_nights_in_a_row": "n",         # nights on consecutive days
+    "min_nights_in_a_row": "n",         # (19 Dec 2026) every run of nights at least n long. open_end: a run reaching the
+                                        # block's last day may stop there (the next interval's role can carry it on).
+                                        # A run the previous interval carried to its last day is finished here.
     "weekends": None,                   # min / max weekends worked (a weekend = a Saturday or Sunday shift)
     "unavailable": None,                # soft "cannot work": the same matching as Resident.unavailable
     "count": None,                      # at most / at least n matching shifts (or hours, or periods), see Problem.count_groups

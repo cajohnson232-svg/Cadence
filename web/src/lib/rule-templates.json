@@ -517,6 +517,44 @@
       ]
     },
     {
+      "key": "min_nights_in_a_row",
+      "group": "Nights",
+      "label": "Min nights in a row (no solo nights)",
+      "sentence": "At least {n} night shifts in a row (no shorter run of nights)",
+      "scopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM",
+        "INSTITUTION",
+        "ROLE",
+        "PARTICIPANT"
+      ],
+      "solverNote": "Every run of nights is at least this long. A run on the interval's last days may stop at its end only when the person's role in the next interval can carry it on: that role works in the department, has a night shift open to it, and nothing keeps the person off the next interval's first day (once the next interval is published, its shifts count as they stand). A run the previous interval carried to its last day is finished at the start of this one; if that cannot be done it shows as a shortfall rather than making the schedule impossible. Soft: each missing night counts.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 7
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "key": "single_night_run",
       "group": "Nights",
       "label": "One run of nights per person",

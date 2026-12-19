@@ -5,6 +5,7 @@
 //   - rotation_boundary   the day before a role's interval begins / after it ends, held in the neighbouring interval
 //   - share_of_shifts     at least / at most a percentage of a person's shifts match
 //   - a 0-hour role with no shifts: accepted, never scheduled, never named as a reason for an open shift
+//   - min_nights_in_a_row (19 Dec 2026): the open end only when the next interval's role can carry a run of nights on
 //   npm run db:reset && npx tsx tests/rotation-roles-check.ts
 import "dotenv/config";
 import { execFileSync } from "node:child_process";
@@ -65,6 +66,10 @@ async function main() {
   const iv8 = await db.interval.create({ data: { programId: PID, name: "Block 8 (test)", startDate: D("2027-02-01"), endDate: D("2027-02-28") } });
   await db.assignment.create({ data: { programId: PID, participantId: "p03", intervalId: iv8.id, roleId: "role_micu", startDate: iv8.startDate, endDate: iv8.endDate } });
   await db.assignment.create({ data: { programId: PID, participantId: "p04", intervalId: "iv_6", roleId: "role_micu", startDate: D("2026-12-07"), endDate: D("2027-01-03") } });
+  // (19 Dec 2026) no solo nights: a run may stop at the end only when the next interval's role can carry it on
+  const p06 = await db.assignment.findFirstOrThrow({ where: { participantId: "p06", intervalId: IV } });
+  await db.assignment.create({ data: { programId: PID, participantId: "p06", intervalId: iv8.id, roleId: p06.roleId, startDate: iv8.startDate, endDate: iv8.endDate } });
+  await db.rule.create({ data: { programId: PID, scope: "PROGRAM", template: "min_nights_in_a_row", params: { n: 2 }, level: "HARD", status: "PUBLISHED" } });
 
   const c = await compileInterval(IV);
   const cfg = c.config as Any, n = cfg.n_days;
@@ -81,6 +86,10 @@ async function main() {
   ok(!u("p01").some((x) => x.by === "day"), "no boundary rule for someone whose neighbouring roles have none");
   ok(R("p05").hours_max === 0 && R("p05").only_shifts.every((s: string) => shifts.find((x) => x.id === s)?.countsTowardTotal === false), "0-hour role: no shift that counts open to them");
   ok(c.compiledRules.some((r: Any) => r.template === "rotation_boundary" && r.engine === "enforced"), "the compiled rules list the new kinds as enforced");
+  const mn = (id: string) => (R(id).rules ?? []).find((q: Any) => q.kind === "min_nights_in_a_row");
+  ok(mn("p06")?.hard && mn("p06")?.n === 2 && mn("p06")?.open_end === true, "no solo nights: open end for someone whose next role can work nights");
+  ok(mn("p03")?.open_end === false, "no solo nights: no open end when the next role is a 0-hour rotation");
+  ok(mn("p07")?.open_end === false, "no solo nights: no open end with no next interval assignment");
 
   // ---- a real run ----
   const dir = mkdtempSync(join(tmpdir(), "cad-rot-"));

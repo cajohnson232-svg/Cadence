@@ -187,6 +187,21 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**No solo nights: at least n nights in a row (19 Dec 2026).** Rule kind **Min nights in a row** (`min_nights_in_a_row`,
+hard or soft, any scope, under Nights). Every run of nights is at least n long. A run on the interval's last days may stop
+at its end only when the person's role in the next interval can carry it on: that role works in the department (more than
+0 hours or shifts), has a night shift open to it (role grid and institutions), nothing keeps the person off the next
+interval's first day (a hard "first days off" rule of that role, a hard "day after it ends" rule of this one, or "no nights"
+on the assignment), and the next interval is not published yet (once it is, its first week counts as it stands). A run the
+previous interval carried to its last day is finished at the start of this one: a minimum, so if that cannot be done it is
+a shortfall reported with the contract shortfalls, never an impossible schedule. Soft: each night missing from the first n
+days of a run counts. Engine: personal rule `min_nights_in_a_row` {n, open_end}; model and checker agree on 4,410 random
+schedules (`tests/test_min_nights.py`). **UT Houston** (migration 0025): hard, at least 2; soft, priority 1 (weight 10), at
+least 3. The greedy start places a night that would stand alone together with open nights on the next days (without
+that it left 207 of 718 Block 9 shifts open; now 7, as without the rule). On a copy of Block 9: no hard rule broken, no
+open shift, nobody under their contract minimum (as without the rule); of 65 runs of nights, 57 are 3 or longer, 7 are 2,
+and the one solo night is on the last day for someone whose next role can carry it on.
+
 **Rotation roles: role rules about days of the interval, and a share of shifts (17 Dec 2026).** Four rule kinds, each
 set on a role (two also on a person) under **Rules** or a role's **Rules for *role***, and listed for the AI conversation:
 * **Institutions by part of the interval** (`site_by_days`, hard; roles and people): only at the first institution for

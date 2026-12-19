@@ -379,6 +379,8 @@ def personal_over_short(P: Problem, r: Resident, shifts, q):
         return _count(P, shifts, q)
     if k == "share":
         return _share(P, shifts, q)[0], 0
+    if k == "min_nights_in_a_row":
+        return _min_nights(P, r, shifts, q)
     if k == "calendar_weekend_off":
         free = _free_days(P, r, shifts)
         return 0, max(0, min(q["n"], len(P.calendar_weekends(q))) - sum(1 for g in P.calendar_weekends(q) if all(e in free for e in g)))
@@ -400,6 +402,26 @@ def _weekends_worked(P, shifts, q):
     n = P.n_days
     return {s.day - (P.weekday(s.day) - 5) for s in shifts if not s.hist and 0 <= s.day < n and in_window(q, s.day)
             and P.weekday(s.day) in WEEKEND_DAYS}
+
+
+def _min_nights(P, r, shifts, q):
+    """(over, short) for "at least n nights in a row" (19 Dec 2026). Over: for each run of nights starting in the
+    block, each of the n-1 days after its start that is not a night (past the known days: none, if the next interval's
+    role can carry the run on). Short: the nights still needed to finish a run the previous interval carried to its
+    last day."""
+    L, oe, A, H, n = q["n"], bool(q.get("open_end")), P.after_days[r.id], P.rules.history_days, P.n_days
+    nights = {s.day for s in shifts if s.cat in P.night_cats}
+    val = lambda e: (e in nights) if e < n + A else oe                  # noqa: E731
+    over = short = 0
+    for d in range(-H + 1, n):
+        if d not in nights or (d - 1) in nights:
+            continue
+        if d >= 0:
+            if in_window(q, d):
+                over += sum(1 for j in range(1, L) if not val(d + j))
+        elif all(e in nights for e in range(d, 0)):
+            short += sum(1 for j in range(1, L) if 0 <= d + j < n and in_window(q, d + j) and (d + j) not in nights)
+    return over, short
 
 
 def _share(P, shifts, q):
@@ -592,6 +614,21 @@ def personal_detail(P: Problem, r: Resident, shifts, q):
             if over or short:
                 on = [g for g in groups if any(s.day in set(g) and P.matches(f, s) for s in shifts)]
                 out.append((max(min(on[0]), 0) if on else 0, f"{len(on)} of {len(groups)} {q.get('per')}s with one ({'over' if over else 'short'} by {over or short:g})"))
+        return out
+    if k == "min_nights_in_a_row":
+        nights = sorted({s.day for s in shifts if s.cat in P.night_cats})
+        runs, cur = [], []
+        for d in nights:
+            if cur and d != cur[-1] + 1:
+                runs.append(cur); cur = []
+            cur.append(d)
+        if cur:
+            runs.append(cur)
+        over, short = _min_nights(P, r, shifts, q)
+        bad = [x for x in runs if len(x) < q["n"] and x[-1] >= 0 and x[0] < P.n_days]
+        if over or short:
+            out.append((0, f"run(s) of nights shorter than {q['n']}: " + ", ".join(
+                f"{len(x)} night{'s' if len(x) > 1 else ''} from {P.label(x[0])}" for x in bad[:4])))
         return out
     if k == "share":
         off, m, tot = _share(P, shifts, q)

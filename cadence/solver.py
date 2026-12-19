@@ -151,7 +151,42 @@ def greedy(P: Problem):
     tot_cap = sum(r.shifts_max for r in R) or 1
     n_nights = sum(1 for s in units if P.is_night(s))
     target = {r.id: -(-n_nights * r.shifts_max // tot_cap) for r in R}
+    # (19 Dec 2026) "at least n nights in a row" (hard): a night that would stand alone is placed with the nights after it
+    minrun = {r.id: max([q["n"] for q in r.prules if q["kind"] == "min_nights_in_a_row" and q["hard"]] or [1]) for r in R}
+    placed = defaultdict(int)
+    need_left = defaultdict(int)
     for s in units:
+        need_left[s.key] += 1
+    night_units = defaultdict(list)                  # day -> its night slots still wanted (in order)
+    for s in units:
+        if P.is_night(s) and s not in night_units[s.day]:
+            night_units[s.day].append(s)
+
+    def run_with(r, s):
+        """s and, after it, open nights on the next days for r, so the run is long enough; None if none fit."""
+        L = minrun[r.id]
+        prev = byday[r.id].get(s.day - 1)
+        if L <= 1 or (prev and P.is_night(prev)):
+            return None
+        extra = []
+        for e in range(s.day + 1, s.day + L):
+            if e >= P.n_days:
+                break
+            if e in byday[r.id]:
+                return None
+            t = next((t for t in night_units.get(e, ()) if placed[t.key] < need_left[t.key] and t.key in ok_static[r.id]), None)
+            if t is None:
+                return None
+            extra.append(t)
+        if (count[r.id] + sum(x.counts for x in [s] + extra) > r.shifts_max
+                or nights[r.id] + 1 + len(extra) > P.R(r).max_nights
+                or not all(_pair_fits(P, r.id, x, load) for x in extra)):
+            return None
+        return extra if not validator.check_resident(P, r, load[r.id] + [s] + extra, check_min=False) else None
+
+    for s in units:
+        if placed[s.key] >= need_left[s.key]:        # already filled as part of a run of nights
+            continue
         is_n = P.is_night(s)
         cands = []
         for r in R:
@@ -177,10 +212,17 @@ def greedy(P: Problem):
             if not _pair_fits(P, r.id, s, load):
                 continue
             if not validator.check_resident(P, r, load[r.id] + [s], check_min=False):
-                assignment[r.id].append(s.key)
-                load[r.id].append(s); byday[r.id][s.day] = s
-                count[r.id] += s.counts; nights[r.id] += is_n and s.counts
-                break
+                extra = []
+            elif is_n and (extra := run_with(r, s)) is not None:
+                pass
+            else:
+                continue
+            for x in [s] + extra:
+                assignment[r.id].append(x.key)
+                load[r.id].append(x); byday[r.id][x.day] = x
+                count[r.id] += x.counts; nights[r.id] += P.is_night(x) and x.counts
+                placed[x.key] += 1
+            break
     # anyone still under their contract minimum may take an optional place (a shift with room above its minimum)
     filled = defaultdict(int)
     for keys in assignment.values():

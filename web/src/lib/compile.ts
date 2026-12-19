@@ -47,6 +47,7 @@ const PERSONAL: Record<string, (q: Any) => Any> = {
   max_shifts_per_interval: (q) => ({ kind: "max_shifts", n: q.n }), max_nights_per_interval: (q) => ({ kind: "max_nights", n: q.n }),
   max_night_runs: (q) => ({ kind: "max_night_runs", n: q.n }), max_shifts_per_week: (q) => ({ kind: "max_shifts_per_week", n: q.n }),
   no_night_then_day: () => ({ kind: "no_night_then_day" }), max_nights_in_a_row: (q) => ({ kind: "max_nights_in_a_row", n: q.n }),
+  min_nights_in_a_row: (q) => ({ kind: "min_nights_in_a_row", n: q.n }),   // open_end set per person (19 Dec 2026)
   weekends_per_interval: (q) => ({ kind: "weekends", min: q.min ?? 0, max: q.max }), unavailable: () => ({ kind: "unavailable" }),
   count: (q) => ({ kind: "count", match: q.match ?? {}, op: q.op, n: q.n, unit: q.unit ?? "shifts", per: q.per ?? "window", ...(q.days ? { days: q.days } : {}) }),
   sequence: (q) => ({ kind: "sequence", first: q.first, then: q.then ?? {}, direction: q.direction ?? "after", within: q.within ?? 1 }),
@@ -297,7 +298,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       for (const r of tier) if (!hardWhole.includes(r)) add(r, r.level === "HARD");
     }
     for (const r of rulesFor(p, sites, ["max_shifts_per_interval"])) if (!(r.level === "HARD" && span(r).whole)) add(r, r.level === "HARD");
-    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "weekends_per_interval", "calendar_day_off", "calendar_weekend_off"])
+    for (const tpl of ["max_shifts_per_week", "no_night_then_day", "max_nights_in_a_row", "min_nights_in_a_row", "weekends_per_interval", "calendar_day_off", "calendar_weekend_off"])
       for (const r of rulesFor(p, sites, [tpl])) add(r, r.level === "HARD");
     for (const r of rulesFor(p, sites, ["unavailable"], true)) if (r.level === "SOFT") add(r, false);
     // a count rule "only with vacation" applies to people with approved vacation during the interval
@@ -330,6 +331,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     else prules.push({ kind: "unavailable", ...u, hard: false, weight: r.weight ?? 1, stage: stageOf.get(r.priority ?? 99), label });
   };
   const boundaryChecks: { pid: string; when: string; cats: string[] | null; label: string }[] = [];
+  const carryNights = new Map<string, boolean>();
   for (const p0 of peopleList) {
     const mine = asg.filter((a) => a.participantId === p0.id);
     if (!mine.length) continue;
@@ -396,6 +398,23 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     for (const r of rulesFor(p, sites, ["rotation_boundary"], true))    // this role's own day before / after: checked below
       if (r.level === "HARD") boundaryChecks.push({ pid: p.id, when: r.params.when, label: `${ruleText(r.template, r.params, names)} (${role.name})`,
         cats: r.params.category_ids?.length ? r.params.category_ids.map((c: string) => cat(c)) : null });
+    // ---- (19 Dec 2026) can a run of nights reaching the last day go on into the next interval? Only when the role
+    // there works in the department, has a night shift open to it, and nothing keeps them off its first day ----
+    {
+      const a = aroundOf(p.id, addDays(end, 1));
+      let ok = false;
+      if (a) {
+        const r2 = roles[a.roleId], s2 = new Set<string>(a.institutions.length ? a.institutions.map((i) => i.institutionId) : instList.map((i) => i.id));
+        const max2 = r2.contractUnit === "HOURS" ? r2.defaultMaxHours : a.maxShifts ?? r2.defaultMaxShifts;
+        const nightCats = new Set(catList.filter((c) => c.isNight).map((c) => c.id));
+        const nightOpen = shiftsAll.some((s) => s.active && !s.archivedAt && nightCats.has(s.categoryId) && isElig(s.id, a.roleId) && (s2.has(s.institutionId) || s.anyInstitution));
+        const firstOff = rulesFor({ ...p, roleId: a.roleId }, s2, ["interval_days_off"], true).some((r) => r.level === "HARD" && r.params.part !== "last");
+        const dayAfter = a.roleId !== p.roleId && rulesFor(p, sites, ["rotation_boundary"], true).some((r) => r.level === "HARD" && r.params.when === "day_after_end"
+          && (!r.params.category_ids?.length || r.params.category_ids.some((c: string) => nightCats.has(c))));
+        ok = (max2 ?? 0) > 0 && nightOpen && !firstOff && !dayAfter && !a.noNights;
+      }
+      carryNights.set(p.id, ok);
+    }
     // ---- the roles they have in the intervals before and after, when not this one (16 Dec 2026): their rules hold too
     // on the windows reaching across the boundary that take in shifts worked there (the engine's "edge") ----
     const edge: Any = {};
@@ -585,6 +604,9 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     compiled.push({ origin: "Next interval", id: next.id, template: "history", scope: "PROGRAM", appliesTo: "Everyone", level: "HARD", engine: "enforced",
       text: `${following.length} published shift(s) in the first week after the interval: rest, days in a row, hours in 7 days and rules reaching across count them` });
   }
+  // at least n nights in a row: a run may stop at the block's end only if the next interval is not published yet and
+  // the role there can carry it on (once published, its shifts count as they stand)
+  for (const r of residents) for (const q of r.rules ?? []) if (q.kind === "min_nights_in_a_row") q.open_end = !next && !!carryNights.get(r.id);
   // a role's own day before / day after falls in a neighbouring interval: when that one is already published, say so if
   // it has the person working then (it cannot be changed from here)
   for (const c of boundaryChecks) {

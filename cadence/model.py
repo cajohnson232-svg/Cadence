@@ -396,6 +396,24 @@ class Block:
                     window = range(w, w + L + 1)
                     if w + L >= 0 and w < n and any(win(e) for e in window if 0 <= e < n) and all(f(e) for e in window):
                         limit([t for e in window for t in f(e)], L, day=min(max(w, 0), n - 1))
+            elif k == "min_nights_in_a_row":         # (19 Dec 2026) no run of nights shorter than n
+                L, oe = q["n"], bool(q.get("open_end"))
+                for d in range(-H + 1, n):
+                    if not night(d) or (d - 1 >= -H and d < 0 and night(d - 1)) or (d == 0 and night(-1)):
+                        continue
+                    if d >= 0:                       # a run starting here: the next n-1 days are nights too
+                        if not win(d):
+                            continue
+                        for j in range(1, L):
+                            e = d + j
+                            if e < n + A:            # in this block, or the next interval's published first week
+                                limit(night(d) + neg(night(d - 1)) + neg(night(e)), 0, day=d)
+                            elif not oe:             # past what is known: may stop only if the next role carries it on
+                                limit(night(d) + neg(night(d - 1)), 0, day=d)
+                    elif all(night(e) for e in range(d, 0)):    # the previous interval's run reaching its last day:
+                        for j in range(1, L):                  # finish it (a minimum: a shortfall, never impossible)
+                            if 0 <= d + j < n and win(d + j):
+                                at_least(night(d + j), 1, day=d + j)
             elif k == "max_shifts_per_week":
                 for w in range(-6, n):
                     window = [e for e in range(w, w + 7) if e >= -H]
