@@ -2,7 +2,7 @@
 // that tells Cadence support whether they are view-only or editing, and a new account's temporary password, once.
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { groupsFor, readReveal, type Account, type Session } from "@/lib/auth";
+import { groupsFor, readReveals, type Account, type Session } from "@/lib/auth";
 import { dismissReveal, setSupportEdit, switchGroup } from "@/app/org-actions";
 import { fmtDate } from "@/lib/util";
 
@@ -62,21 +62,30 @@ export function SupportBar({ s }: { s: Session }) {
   );
 }
 
-/** A new account's temporary password, shown once to the administrator who made it (when it could not be emailed). */
-export async function RevealBox() {
-  const r = await readReveal();
-  if (!r) return null;
+/** New accounts' temporary passwords (when they could not be emailed), for the administrator to pass on. Shown only
+ *  where it is placed (Sign-in & access, the Participants list, the consoles): with a group, only that group's; each one
+ *  until it is hidden or 10 minutes pass. */
+export async function RevealBox({ programId }: { programId?: string } = {}) {
+  const all = await readReveals();
+  const list = programId === undefined ? all : all.filter((r) => r.programId === programId);
+  if (!list.length) return null;
+  const site = process.env.SITE_URL ? `${process.env.SITE_URL.replace(/\/+$/, "")}/login` : "this site's sign-in page";
   return (
-    <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm" role="status" data-testid="reveal">
-      <div className="font-semibold">Sign-in details for {r.name}</div>
-      <p className="mt-1 text-amber-900">Email is not set up yet, so pass these on yourself (in person, by text, or by email from your own account). This is the only time the password is shown.</p>
-      <dl className="mt-3 grid grid-cols-[8rem_1fr] gap-y-1">
-        <dt className="text-muted">Sign in at</dt><dd>{process.env.SITE_URL ? `${process.env.SITE_URL.replace(/\/+$/, "")}/login` : "this site's sign-in page"}</dd>
-        <dt className="text-muted">Email</dt><dd>{r.email}</dd>
-        <dt className="text-muted">Temporary password</dt><dd><code className="rounded bg-white px-1.5 py-0.5 text-base" data-testid="temp-password">{r.password}</code></dd>
-        <dt className="text-muted">Works until</dt><dd>{fmtDate(new Date(r.expires))}; they choose their own password the first time they sign in.</dd>
-      </dl>
-      <form action={dismissReveal} className="mt-3"><button className="text-xs font-medium text-brand hover:underline">I have passed it on: hide it</button></form>
+    <div className="mb-5 space-y-3" data-testid="reveals">
+      {list.map((r) => (
+        <div key={r.id} className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm" role="status" data-testid="reveal">
+          <div className="font-semibold">Sign-in details for {r.name}{programId === undefined && r.group ? <span className="font-normal text-muted"> · {r.group}</span> : null}</div>
+          <p className="mt-1 text-amber-900">Email is not set up yet, so pass these on yourself (in person, by text, or by email from your own account). They stay here until you hide them, for 10 minutes at most; after that, give them a new temporary password from Sign-in &amp; access.</p>
+          <dl className="mt-3 grid grid-cols-[8rem_1fr] gap-y-1">
+            <dt className="text-muted">Sign in at</dt><dd>{site}</dd>
+            <dt className="text-muted">Email</dt><dd>{r.email}</dd>
+            <dt className="text-muted">Temporary password</dt><dd><code className="rounded bg-white px-1.5 py-0.5 text-base" data-testid="temp-password">{r.password}</code></dd>
+            <dt className="text-muted">Works until</dt><dd>{fmtDate(new Date(r.expires))}; they choose their own password the first time they sign in.</dd>
+          </dl>
+          <form action={dismissReveal.bind(null, r.id ?? "")} className="mt-3"><button className="text-xs font-medium text-brand hover:underline">I have passed it on: hide it</button></form>
+        </div>
+      ))}
+      {list.length > 1 && <form action={dismissReveal.bind(null, "")}><button className="text-xs font-medium text-brand hover:underline">Hide all {list.length}</button></form>}
     </div>
   );
 }

@@ -59,5 +59,5 @@ export async function giveParticipantSignIn(participantId: string, by: { program
 export function welcomeWords(w: Welcome): string {
   if (w.kind === "emailed") return `Sign-in details were emailed to ${w.email}.`;
   if (w.kind === "existing") return `${w.email} already has a Cadence account; they were told about this group.`;
-  return `Their account is ready. Email is not set up yet, so give them the temporary password shown below.`;
+  return `Their account is ready. Email is not set up yet, so give them the temporary password shown on this page.`;
 }

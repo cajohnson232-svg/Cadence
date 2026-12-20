@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { signOut } from "@/app/actions";
 import { Nav } from "@/components/nav";
 import { MobileChrome } from "@/components/mobile-chrome";
-import { Bell, GroupMenu, RevealBox, SupportBar } from "@/components/org-bar";
+import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
 import { db } from "@/lib/db";
 
 // Desktop (1024px and up): the sidebar. Phones and tablets: a top bar, a menu drawer and (phones) bottom tabs.
@@ -60,7 +60,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </aside>
         <main className="min-w-0 flex-1 px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-4 md:px-6 md:pb-8 md:pt-6 lg:px-8"
           style={{ paddingLeft: "max(1rem, env(safe-area-inset-left))", paddingRight: "max(1rem, env(safe-area-inset-right))" }}>
-          <RevealBox />{children}
+          {children}
         </main>
       </div>
     </div>

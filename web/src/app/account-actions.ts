@@ -99,7 +99,7 @@ export async function sendSignInDetails(userId: string): Promise<DetailsResult> 
   if (!m) return { ok: false, error: "That person does not have access to this group." };
   if (m.user.disabledAt) return { ok: false, error: "Their sign-in is switched off. Switch it back on first." };
   const w = await welcomeNewAccount(userId, { groupName: s.programName, byName: s.userName });
-  if (w.kind === "reveal") await revealOnce({ ...w, group: s.programName });
+  if (w.kind === "reveal") await revealOnce({ ...w, group: s.programName, programId: s.programId });
   await record(s, userId, "temp-password", { emailed: w.kind === "emailed" });
   revalidatePath("/access");
   return { ok: true, notice: `New temporary password for ${m.user.name}. ${welcomeWords(w)}` };
@@ -110,7 +110,7 @@ export async function participantSignIn(participantId: string): Promise<DetailsR
   const s = await requireOwner();
   const r = await giveParticipantSignIn(participantId, s);
   if (!r.ok) return r;
-  if (r.welcome.kind === "reveal") await revealOnce({ ...r.welcome, group: s.programName });
+  if (r.welcome.kind === "reveal") await revealOnce({ ...r.welcome, group: s.programName, programId: s.programId });
   await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: participantId, action: "sign-in-made", changes: { emailed: r.welcome.kind === "emailed" } } });
   revalidatePath("/access");
   return { ok: true, notice: welcomeWords(r.welcome) };

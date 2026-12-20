@@ -67,7 +67,7 @@ export async function saveEntity(slug: string, id: string | null, _prev: FormSta
     if (!w.ok) said += ` No sign-in was made for them: ${w.error}`;
     else {
       said += " " + welcomeWords(w.welcome);
-      if (w.welcome.kind === "reveal") await revealOnce({ ...w.welcome, group: s.programName });
+      if (w.welcome.kind === "reveal") await revealOnce({ ...w.welcome, group: s.programName, programId: s.programId });
       if (w.welcome.kind !== "existing") await db.auditLog.create({ data: { programId: s.programId, userId: s.userId, entity: "Participant", entityId: created, action: "sign-in-made", changes: { emailed: w.welcome.kind === "emailed" } } });
     }
   }

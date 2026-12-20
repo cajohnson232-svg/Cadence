@@ -81,9 +81,10 @@ export async function setEmailNotifications(on: boolean) {
   await back("notice", on ? "You will get notifications by email as well as here." : "Notifications will only appear here, not by email.");
 }
 
-export async function dismissReveal() {
+/** Hide one temporary password (bound with its id), or all of them (bound with ""). */
+export async function dismissReveal(id?: unknown) {
   await requireAccount();
-  await clearReveal();
+  await clearReveal(typeof id === "string" && id ? id : undefined);
   await back("notice", "The temporary password is no longer shown.");
 }
 
@@ -107,8 +108,8 @@ async function tell(userId: string, fresh: boolean, where: { programId?: string;
   return { kind: "existing", email: (await db.user.findUniqueOrThrow({ where: { id: userId } })).email };
 }
 
-async function finish(w: Welcome, lead: string, group: string): Promise<never> {
-  if (w.kind === "reveal") await revealOnce({ ...w, group });
+async function finish(w: Welcome, lead: string, group: string, programId?: string): Promise<never> {
+  if (w.kind === "reveal") await revealOnce({ ...w, group, programId: programId ?? null });
   revalidatePath("/", "layout");
   return back("notice", `${lead} ${welcomeWords(w)}`);
 }
@@ -374,7 +375,7 @@ export async function addGroupAdmin(programId: string, fd: FormData) {
   await db.membership.update({ where: { programId_userId: { programId, userId: who.userId } }, data: { access: "ADMIN" } });
   await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "User", entityId: who.userId, action: "grant-access", changes: { access: "ADMIN", by: "system" } } });
   const w = await tell(who.userId, who.fresh, { programId, title: `You now have access to ${p.name}`, body: `${acc.userName} made you a group administrator of ${p.name} (${p.system.name}).`, groupName: p.name, byName: acc.userName, link: "/intervals" });
-  await finish(w, `Group Administrator added to ${p.name}.`, p.name);
+  await finish(w, `Group Administrator added to ${p.name}.`, p.name, programId);
 }
 
 /** Take away someone's group administrator access. A participant stays a resident (their own page); anyone else loses

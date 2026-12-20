@@ -4,6 +4,7 @@ import { requireOwner } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { AccessManager, type Person, type Waiting } from "@/components/access-manager";
 import { PageHeader } from "@/components/ui/misc";
+import { RevealBox } from "@/components/org-bar";
 
 export default async function Access() {
   const s = await requireOwner();
@@ -35,6 +36,7 @@ export default async function Access() {
   return (
     <>
       <PageHeader title="Sign-in & access" description="Nobody can sign in unless they are given access here. New participants get a sign-in with a temporary password when they are added; they choose their own the first time they sign in. You can also make a one-time link instead." />
+      <RevealBox programId={s.programId} />
       <AccessManager people={people} waiting={waiting} timezone={program.timezone} canSystem={s.companyAdmin || s.fullSystemAdminOf.includes(s.systemId)} systemName={s.systemName} />
     </>
   );

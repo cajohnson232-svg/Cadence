@@ -9,6 +9,7 @@ import { EntityForm } from "./entity-form";
 import { Button, buttonVariants } from "./ui/button";
 import { Input, Select } from "./ui/input";
 import { Card, Notice, PageHeader, td, th } from "./ui/misc";
+import { RevealBox } from "./org-bar";
 
 type SP = Record<string, string | undefined>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,6 +40,7 @@ export async function EntityListPage({ slug, sp }: { slug: string; sp: SP }) {
         <Link href={`/${slug}/new`} className={buttonVariants()}>New {e.singular}</Link>
       </PageHeader>
       <Flash sp={sp} />
+      {slug === "participants" && <RevealBox programId={s.programId} />}
       <form className="mb-3 flex flex-wrap items-center gap-2" role="search">
         {e.search && <Input name="q" defaultValue={sp.q} placeholder={`Search ${e.title.toLowerCase()}…`} className="w-full sm:w-64" aria-label="Search" />}
         {filters.map((f) => (

@@ -187,6 +187,12 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**Temporary passwords shown where they belong (20 Dec 2026).** When a sign-in's temporary password cannot be emailed,
+it now shows only on Sign-in & access, the Participants list and the consoles, only in the group it was made for, one
+card per person (up to six; a newer password replaces that person's card), each with its own **hide it** and a **Hide
+all**, for 10 minutes at most. It used to sit in the admin frame on every page of every group, and each new one replaced
+the last (`readReveals`, `RevealBox`). Check: `e2e/reveal.cjs`.
+
 **UAMS launched (20 Dec 2026, migration 0029).** A system, **UAMS Residency Program**, with **UAMS Attendings** (role
 Attending), **UAMS APPs** and **UAMS Residents**, each with its Periodic Participant role. UAMS Residents has institutions
 UAMS and ACH (America/Chicago); shift types Day (0), Evening (1), MID (1), Night (2, the only night type); 18 shifts from

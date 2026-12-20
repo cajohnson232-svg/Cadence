@@ -284,28 +284,47 @@ export async function clientAddress(): Promise<string | null> {
   return addressFrom(await headers());
 }
 
-// ───────────────────────────── showing a temporary password once ─────────────────────────────
-// When a new account's temporary password could not be emailed, the administrator who made the account sees it once.
-// It travels to their next page in a short-lived, encrypted cookie (never in the address bar, never in the database).
+// ───────────────────────────── showing a temporary password ─────────────────────────────
+// When a new account's temporary password could not be emailed, the administrator who made the account sees it. It travels
+// in a short-lived, encrypted cookie (never in the address bar, never in the database), and is shown only where sign-ins
+// are given (Sign-in & access, the Participants list, the consoles), only in the group it was made for, until the
+// administrator hides it or 10 minutes pass. (20 Dec 2026: it used to sit in the admin frame and follow the administrator
+// onto every page of every group, and each new one replaced the last, so giving three sign-ins in a row left only the third.)
 const REVEAL_COOKIE = "cadence_reveal";
-export type Reveal = { name: string; email: string; password: string; expires: string; group: string };
+const REVEAL_SECONDS = 600, REVEAL_MAX = 6;
+export type Reveal = { name: string; email: string; password: string; expires: string; group: string; programId?: string | null; id?: string; at?: number };
 const revealKey = () => createHash("sha256").update("reveal." + secret()).digest();
 
-export async function revealOnce(r: Reveal) {
+async function writeReveals(list: Reveal[]) {
+  const jar = await cookies();
+  if (!list.length) { jar.delete(REVEAL_COOKIE); return; }
   const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", revealKey(), iv);
-  const body = Buffer.concat([c.update(JSON.stringify(r), "utf8"), c.final()]);
+  const body = Buffer.concat([c.update(JSON.stringify(list), "utf8"), c.final()]);
   const value = [iv, c.getAuthTag(), body].map((b) => b.toString("base64url")).join(".");
-  (await cookies()).set(REVEAL_COOKIE, value, { httpOnly: true, sameSite: "strict", secure: await isHttps(), path: "/", maxAge: 600 });
+  jar.set(REVEAL_COOKIE, value, { httpOnly: true, sameSite: "strict", secure: await isHttps(), path: "/", maxAge: REVEAL_SECONDS });
 }
-export async function readReveal(): Promise<Reveal | null> {
+/** Keep a new temporary password to show: one per person (a newer password replaces theirs), the latest few. */
+export async function revealOnce(r: Reveal) {
+  const list = (await readReveals()).filter((x) => x.email !== r.email);
+  list.push({ ...r, programId: r.programId ?? null, id: randomBytes(6).toString("hex"), at: Date.now() });
+  await writeReveals(list.slice(-REVEAL_MAX));
+}
+/** The temporary passwords waiting to be passed on, oldest first (none older than 10 minutes). */
+export async function readReveals(): Promise<Reveal[]> {
   const v = (await cookies()).get(REVEAL_COOKIE)?.value;
   const parts = v?.split(".") ?? [];
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return [];
   try {
     const [iv, tag, body] = parts.map((p) => Buffer.from(p, "base64url"));
     const d = createDecipheriv("aes-256-gcm", revealKey(), iv);
     d.setAuthTag(tag);
-    return JSON.parse(Buffer.concat([d.update(body), d.final()]).toString("utf8")) as Reveal;
-  } catch { return null; }
+    const got = JSON.parse(Buffer.concat([d.update(body), d.final()]).toString("utf8")) as Reveal | Reveal[];
+    const list = Array.isArray(got) ? got : [{ ...got, id: "old", at: Date.now() }];          // a cookie from before 20 Dec 2026
+    return list.filter((r) => (r.at ?? 0) > Date.now() - REVEAL_SECONDS * 1000);
+  } catch { return []; }
 }
-export async function clearReveal() { (await cookies()).delete(REVEAL_COOKIE); }
+/** Hide one temporary password (by its id), or all of them. */
+export async function clearReveal(id?: string) {
+  if (!id) { (await cookies()).delete(REVEAL_COOKIE); return; }
+  await writeReveals((await readReveals()).filter((r) => r.id !== id));
+}
