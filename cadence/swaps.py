@@ -25,6 +25,12 @@ shifts at once (suggest_many). Since 14 Dec 2026 that is a joint search: each sh
 taken as given up too (so the person may take a shift that would only clash with one of them), then combined into
 packages, best combinations first, each checked as a whole on the schedule as it would be with every part made.
 Also since 14 Dec, someone who works that day can trade: they hand over that very shift (a same-day trade).
+
+Since 19 Dec 2026 no lateral swaps: the requester says what they need to be off for each shift (`offs`): just that
+shift's time ("shift", the default), chosen kinds of shift that day as well ("types"), or the whole calendar day
+("day"), and is never given back a shift inside it (another 6 am shift that day, say). Posted shifts (someone has told
+the group they would trade it) are looked at first, also past the usual window, and a suggestion that takes someone's
+posted shift off them ranks ahead of others that break no more hard rules.
 """
 from __future__ import annotations
 import heapq
@@ -61,6 +67,7 @@ class Swaps:
     def __init__(self, P: Problem, A: dict, backup_days: list | None = None, history: dict | None = None):
         """A: {resident: [slot key]}. backup_days: [{resident, day, ref}] (backup days with someone on them)."""
         self.P, self.history = P, history or {}
+        self.posted = set()                                            # (resident, item key) they have posted
         self.A = {r.id: list(A.get(r.id, [])) for r in P.residents}
         self.lines = {l.ref: l for l in backup.lines(P)}
         self.B = defaultdict(list)                                     # resident -> [(line ref, day)]
@@ -86,6 +93,27 @@ class Swaps:
         if kind == "shift":
             return [self.shift_item(k) for k in self.A[rid]]
         return [self.backup_item(ref, d) for ref, d in self.B.get(rid, [])]
+
+    def is_posted(self, rid, it):
+        return (rid, it.key if it.kind == "shift" else tuple(it.key)) in self.posted
+
+    def post(self, rid, it):
+        self.posted.add((rid, it.key if it.kind == "shift" else tuple(it.key)))
+
+    def offered(self, rid, kind):
+        """rid's items, the ones they have posted first."""
+        return sorted(self.items_of(rid, kind), key=lambda it: not self.is_posted(rid, it))
+
+    @staticmethod
+    def blocks(off, x):
+        """Would giving x to the requester go against what they asked to be off? off: {item, scope, cats}."""
+        t, scope = off["item"], off.get("scope") or "shift"
+        overlap = x.start < t.end and t.start < x.end
+        if scope == "day":
+            return x.day == t.day or (x.start < (t.day + 1) * DAY and x.end > t.day * DAY)
+        if scope == "types":
+            return overlap or (x.day == t.day and x.cat in set(off.get("cats") or ()))
+        return overlap
 
     def holders(self, it):
         if it.kind == "shift":
@@ -207,7 +235,7 @@ class Swaps:
         return backup.static_reason(P, self.lines[it.ref], r, it.day, keep) is None
 
     # ---- search -----------------------------------------------------------------------------------------------------
-    def _search(self, requester, target: Item, window, depth, seconds, away=(), allow_hard=False):
+    def _search(self, requester, target: Item, window, depth, seconds, away=(), allow_hard=False, offs=()):
         """Every way found to take the requester off target: [(suggestion, moves)], unsorted, with stats.
         away: the requester's other targets in a search for several at once. They are taken as given up too, so the
         requester may take a shift that would clash with one of them, and each option's breaches are counted as if
@@ -223,7 +251,9 @@ class Swaps:
                 return True
             a, b = P.slots[it.key], P.slots[target.key]
             return a.counts == b.counts and (b.counts or a.ref == b.ref)
-        near = lambda it: abs(it.day - target.day) <= window and it.key != target.key and alike(it)   # noqa: E731
+        offs = list(offs) or [{"item": t} for t in gone]
+        free = lambda it: not any(self.blocks(o, it) for o in offs)                # noqa: E731  (no lateral swaps)
+        near = lambda it, rid=None: it.key != target.key and alike(it) and (abs(it.day - target.day) <= window or (rid is not None and self.is_posted(rid, it)))   # noqa: E731
         found, seen = [], set()
 
         def add(kind, moves):
@@ -247,29 +277,29 @@ class Swaps:
         for b in others:
             if late():
                 break
-            for x in self.items_of(b, target.kind):
-                if near(x) and self.can_take(requester, x, giving=gone) and self.can_take(b, target, giving=x):
+            for x in self.offered(b, target.kind):
+                if near(x, b) and free(x) and self.can_take(requester, x, giving=gone) and self.can_take(b, target, giving=x):
                     add("2-way swap", [(target, requester, b), (x, b, requester)])
         # 3-way: closed chains, then open covers
         if depth >= 3:
             for b in others:
                 if late():
                     break
-                for x in self.items_of(b, target.kind):
-                    if not near(x) or not self.can_take(b, target, giving=x):
+                for x in self.offered(b, target.kind):
+                    if not near(x, b) or not self.can_take(b, target, giving=x):
                         continue
                     for c in others:
                         if c == b or late() or not self.can_take(c, x):
                             continue
-                        for y in self.items_of(c, target.kind):
-                            if near(y) and str(y.key) not in away_keys and self.can_take(requester, y, giving=gone) and self.can_take(c, x, giving=y):
+                        for y in self.offered(c, target.kind):
+                            if near(y, c) and free(y) and str(y.key) not in away_keys and self.can_take(requester, y, giving=gone) and self.can_take(c, x, giving=y):
                                 add("3-way chain", [(target, requester, b), (x, b, c), (y, c, requester)])
                         add("3-way cover", [(target, requester, b), (x, b, c)])
         return found, {"considered": len(seen), "complete": not late(), "takers": len(takers)}
 
-    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0, allow_hard=False):
+    def suggest(self, requester, target: Item, window=14, depth=3, top=10, seconds=4.0, allow_hard=False, offs=()):
         t0 = time.time()
-        found, st = self._search(requester, target, window, depth, seconds, allow_hard=allow_hard)
+        found, st = self._search(requester, target, window, depth, seconds, allow_hard=allow_hard, offs=offs)
         found.sort(key=lambda f: self.rank(f[0]))
         return {"suggestions": [sg for sg, _ in found[:top]], "considered": st["considered"], "checks": self.checks,
                 "seconds": round(time.time() - t0, 2), "complete": st["complete"], "takers": st["takers"]}
@@ -284,12 +314,13 @@ class Swaps:
 
     @staticmethod
     def rank(sg):
-        """Best first: fewest hard breaches, then the least soft harm, then the highest score."""
-        return (len(sg.get("hard", [])), sg.get("soft_total", 0), -sg["score"], len(sg["transfers"]), sg["transfers"][0]["to"] or "")
+        """Best first: fewest hard breaches, then the most posted shifts taken off the people who posted them, then the
+        least soft harm, then the highest score."""
+        return (len(sg.get("hard", [])), -sg.get("posted", 0), sg.get("soft_total", 0), -sg["score"], len(sg["transfers"]), sg["transfers"][0]["to"] or "")
 
     POOL = {2: 30, 3: 14, 4: 9}
 
-    def suggest_many(self, requester, targets, window=14, depth=3, top=10, seconds=8.0, allow_hard=False):
+    def suggest_many(self, requester, targets, window=14, depth=3, top=10, seconds=8.0, allow_hard=False, offs=()):
         """Off several shifts at once (since 14 Dec 2026 a joint search). Each shift's options are found with the
         others taken as given up too (so taking a shift that would only clash with one of them is allowed), and the
         options are then combined into packages, best combinations first, each checked as a whole on the schedule as
@@ -297,7 +328,7 @@ class Swaps:
         Returns the packages (best first) and, for when none covers them all, each shift's own options, checked on
         their own (to send one at a time)."""
         if len(targets) == 1:
-            out = self.suggest(requester, targets[0], window, depth, top, seconds, allow_hard)
+            out = self.suggest(requester, targets[0], window, depth, top, seconds, allow_hard, offs)
             out["per_target"] = [{"target": self.item_json(targets[0]), "suggestions": out["suggestions"]}]
             return out
         t0, n = time.time(), len(targets)
@@ -306,7 +337,7 @@ class Swaps:
         pools, stats = [], []
         for i, t in enumerate(targets):
             away = [x for j, x in enumerate(targets) if j != i]
-            found, st = self._search(requester, t, window, depth, each, away=away, allow_hard=True)
+            found, st = self._search(requester, t, window, depth, each, away=away, allow_hard=True, offs=offs)
             found.sort(key=lambda f: self.rank(f[0]))
             if not allow_hard:
                 found = [f for f in found if not f[0]["hard"]]
@@ -464,10 +495,14 @@ class Swaps:
         history = min(100.0, 50 + 25 * hist)
         if hist:
             tags.append("Have swapped before")
+        # posted shifts: someone told the group they would trade it, and this takes it off them
+        posted = [(it, a) for it, a, b in moves if a != requester and b and self.is_posted(a, it)]
+        for it, a in posted:
+            tags.append(f"Takes {name(a)}'s posted shift ({it.name}, {P.label(it.day)})")
         factors = {"simplicity": simplicity, "equivalence": round(equivalence, 1), "balance": round(balance, 1),
                    "preferences": round(preferences, 1), "history": round(history, 1)}
         score = round(sum(WEIGHTS[k] * v for k, v in factors.items()) / 100, 1)
-        return {"kind": kind, "score": score, "factors": factors, "tags": tags, "net": net,
+        return {"kind": kind, "score": score, "factors": factors, "tags": tags, "net": net, "posted": len(posted),
                 "transfers": [{"item": self.item_json(it), "from": a, "to": b} for it, a, b in moves]}
 
     def _weekend(self, d):

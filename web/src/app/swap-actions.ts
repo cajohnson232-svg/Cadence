@@ -13,7 +13,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin, requireSession } from "@/lib/auth";
 import { withinLimit } from "@/lib/accounts";
 import { db } from "@/lib/db";
-import { checkTransfers, makeSwap, suggestMany, SwapRefused, type Suggestion, type Transfer } from "@/lib/swaps";
+import { checkTransfers, makeSwap, suggestMany, SwapRefused, type OffScope, type Suggestion, type Transfer } from "@/lib/swaps";
 import { transferText } from "@/lib/swap-words";
 import { groupPeople, notify, sendSoon, type Note } from "@/lib/notify";
 import type { Tx } from "@/lib/db";
@@ -38,13 +38,15 @@ async function ownRows(rowIds: string[], opts: { readOnlyOk?: boolean } = {}) {
 }
 
 /** Suggestions for one shift, or a package for several (a resident's own, or anyone's for an administrator). */
-export async function findSwaps(rowIds: string | string[]) {
+export async function findSwaps(rowIds: string | string[], offs?: OffScope[]) {
   const { s, error } = await ownRows(Array.isArray(rowIds) ? rowIds : [rowIds], { readOnlyOk: true });
   if (error) return { error };
   // each search runs the engine for a few seconds: at most 12 a minute per person, so one person cannot tie up the server
   if (!(await withinLimit(`swap-search:${s.userId}`, 12, 60_000))) return { error: "That is a lot of searches in a minute. Wait a moment and try again." };
   try {
-    return await suggestMany(Array.isArray(rowIds) ? rowIds : [rowIds], { allowHard: true });
+    const clean = Array.isArray(offs) ? offs.slice(0, 8).map((o) => ({ scope: (["shift", "types", "day"].includes(o?.scope) ? o.scope : "shift") as OffScope["scope"],
+      categoryIds: Array.isArray(o?.categoryIds) ? o.categoryIds.map(String).slice(0, 20) : [] })) : undefined;
+    return await suggestMany(Array.isArray(rowIds) ? rowIds : [rowIds], { allowHard: true, offs: clean });
   } catch (e) {
     return { error: `The swap search could not run: ${(e as Error).message}` };
   }

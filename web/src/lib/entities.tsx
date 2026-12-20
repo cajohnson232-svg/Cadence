@@ -1,5 +1,8 @@
 // Every simple admin screen is described here once: its fields, its list columns and its
 // validation. The list page, the form and the save/delete actions are generic (see crud.ts).
+import { ProfileRequestsSection } from "@/components/profile-requests";
+import { PeriodicSection } from "@/components/periodic-section";
+import { syncPeriodic } from "@/lib/periodic";
 import { currentRoleIds, peopleWithCurrentRoles } from "@/lib/roles";
 import Link from "next/link";
 import { BackupRulesSection } from "@/components/backup-rules-section";
@@ -115,6 +118,8 @@ const list: Entity[] = [
       { name: "phone", label: "Phone", type: "tel" },
       { name: "graduationYear", label: "Graduation year", type: "number", min: 1990, max: 2100, step: 1, placeholder: "e.g. 2028",
         help: "Recommended for Data Tracking. The year they finish residency; the Equity Dashboard compares people with the same graduation year." },
+      { name: "periodic", label: "This person is a periodic participant", type: "checkbox",
+        help: "Around for a month or less, sporadically available, or on recurring but infrequent shifts. After saving, add their dates, date ranges and recurring days on their page: they are put on each interval those fall in automatically, with the Periodic Participant role (the only role they can have)." },
       active,
     ],
     // (16 Dec 2026) no role on the profile: it is chosen per interval on Assignments. The list shows the current one.
@@ -123,15 +128,21 @@ const list: Entity[] = [
     filters: [{ name: "role", label: "Role (current)", options: opts.roles, where: (v) => ({ assignments: { some: { roleId: v, startDate: { lte: new Date() }, endDate: { gte: addDays(new Date(), -1) } } } }) }],
     columns: [
       { label: "Name", cell: person }, { label: "Email", cell: (r) => r.email }, { label: "Phone", cell: (r) => r.phone || "—" },
-      { label: "Role (current)", cell: (r) => { const id = currentRoleIds(r.assignments ?? []).get(r.id); return r.assignments?.find((a: Row) => a.roleId === id)?.role.name ?? "—"; } }, { label: "Graduates", cell: (r) => r.graduationYear ?? "—" }, { label: "Status", cell: activeBadge },
+      { label: "Role (current)", cell: (r) => { const id = currentRoleIds(r.assignments ?? []).get(r.id); return r.assignments?.find((a: Row) => a.roleId === id)?.role.name ?? (r.periodic ? <Badge tone="blue">Periodic</Badge> : "—"); } }, { label: "Graduates", cell: (r) => r.graduationYear ?? "—" }, { label: "Status", cell: activeBadge },
     ],
-    extra: async (row) => (
+    after: async (id, ctx) => {
+      const said = await syncPeriodic(ctx.programId, { participantId: id });
+      return said.length ? said.join("; ") + "." : undefined;
+    },
+    extra: async (row) => (<>
+      {row.periodic && <PeriodicSection participantId={row.id} />}
+      <ProfileRequestsSection participantId={row.id} />
       <section className="mt-6 max-w-4xl text-sm">
         <h2 className="text-base font-semibold">Calendar export</h2>
         <p className="mt-1 text-muted">Their published shifts and academic time as a calendar feed for Google, Apple or Outlook. The link is private to them:</p>
         <code className="mt-1 block break-all rounded border border-line bg-white px-2 py-1 text-xs">/api/calendar/{row.calendarToken}</code>
       </section>
-    ),
+    </>),
   },
   {
     slug: "categories", model: "shiftCategory", title: "Shift categories", singular: "shift category",
@@ -221,6 +232,11 @@ const list: Entity[] = [
         if (clash) errors.startDate = `Overlaps ${clash.name} (${fmtRange(clash.startDate, clash.endDate)})`;
       }
       return { errors };
+    },
+    // (19 Dec 2026) periodic participants whose availability falls in it are put on it (or taken off when it moves)
+    after: async (id, ctx) => {
+      const said = await syncPeriodic(ctx.programId, { intervalId: id });
+      return said.length ? `Periodic participants: ${said.join("; ")}.` : undefined;
     },
   },
   {

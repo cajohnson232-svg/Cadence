@@ -18,9 +18,11 @@ const plus = (s: string, n: number) => iso(new Date(day(s).getTime() + n * 86400
 const dowOf = (s: string) => (day(s).getUTCDay() + 6) % 7;
 const nice = (s: string) => { const d = day(s); return `${DOW[dowOf(s)]} ${MON[d.getUTCMonth()]} ${d.getUTCDate()}`; };
 
-export type CalFilters = { site: string; cats: string[]; shifts: string[]; roles: string[]; groups: string[]; people: string[]; hl: string[]; fade: boolean; open: boolean };
+export type CalFilters = { site: string; cats: string[]; shifts: string[]; roles: string[]; groups: string[]; people: string[]; hl: string[]; fade: boolean; open: boolean;
+  posted: boolean };   // (19 Dec 2026) only shifts their people have posted
 
-type Line = { key: string; name: string; site: string; cat: string; start: number; end: number; backup: boolean; people: string[]; open: number; groups: Set<string> };
+type Line = { key: string; name: string; site: string; cat: string; start: number; end: number; backup: boolean; people: string[]; open: number; groups: Set<string>;
+  posted: Map<string, string> };   // people on it who posted it, with their note
 
 export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHref, base }: {
   data: CalData; initial: CalFilters; monthLabel: string; prevHref: string; nextHref: string; base: string;
@@ -42,6 +44,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
     for (const [k, v] of [["cat", f.cats], ["shift", f.shifts], ["role", f.roles], ["grp", f.groups], ["person", f.people], ["hl", f.hl]] as const) v.forEach((x) => q.append(k, x));
     if (f.fade) q.set("fade", "1");
     if (!f.open) q.set("open", "0");
+    if (f.posted) q.set("posted", "1");
     return q;
   }, [f]);
   const where = (over: Record<string, string>) => {
@@ -56,7 +59,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
   // a shift is filtered by the person's role on that day (roles are set per interval); a person alone, by their role in view
   const personOk = (pid: string, role?: string) => { const p = person.get(pid); return !!p && has(f.people, pid) && has(f.roles, role ?? p.role) && has(f.groups, p.group); };
   const peopleFiltered = f.people.length > 0 || f.roles.length > 0;
-  const shiftOk = (x: CalShift) => (!f.site || x.site === f.site) && has(f.cats, x.cat) && has(f.shifts, x.name);
+  const shiftOk = (x: CalShift) => (!f.site || x.site === f.site) && has(f.cats, x.cat) && has(f.shifts, x.name) && (!f.posted || x.posted !== undefined);
 
   const { byDay, shown, counts } = useMemo(() => {
     const byDay = new Map<string, Map<string, Line>>(), counts = new Map<string, number>();
@@ -67,8 +70,9 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
       else if (!f.open || peopleFiltered || !has(f.groups, x.group)) continue;
       const m = byDay.get(x.d) ?? new Map<string, Line>(); byDay.set(x.d, m);
       const k = `${x.backup ? 1 : 0}|${String(x.start).padStart(4, "0")}|${x.site}|${x.name}`;
-      const l = m.get(k) ?? { key: k, name: x.name, site: x.site, cat: x.cat, start: x.start, end: x.end, backup: x.backup, people: [], open: 0, groups: new Set<string>() };
+      const l = m.get(k) ?? { key: k, name: x.name, site: x.site, cat: x.cat, start: x.start, end: x.end, backup: x.backup, people: [], open: 0, groups: new Set<string>(), posted: new Map<string, string>() };
       l.groups.add(x.group);
+      if (x.pid && x.posted !== undefined) l.posted.set(x.pid, x.posted);
       if (x.pid) { l.people.push(x.pid); shown++; if (!x.backup && !x.nc) counts.set(x.pid, (counts.get(x.pid) ?? 0) + 1); } else l.open++;
       m.set(k, l);
     }
@@ -86,7 +90,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
     set({ [key]: next.length === all.length ? [] : next } as Partial<CalFilters>);
   };
   const isOn = (key: "cats" | "shifts" | "roles" | "groups" | "people", v: string) => !f[key].length || f[key].includes(v);
-  const anyFilter = !!f.site || f.cats.length + f.shifts.length + f.roles.length + f.groups.length + f.people.length > 0 || !f.open;
+  const anyFilter = !!f.site || f.cats.length + f.shifts.length + f.roles.length + f.groups.length + f.people.length > 0 || !f.open || f.posted;
 
   // whole weeks, Monday to Sunday, around the dates shown
   const first = plus(data.from, -dowOf(data.from)), last = plus(data.to, 6 - dowOf(data.to));
@@ -118,7 +122,8 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
         </span>
         {big && <span className="ml-1 text-muted tabular-nums">{hhmm(l.start)}–{hhmm(l.end)}</span>}{" "}
         <span>
-          {l.people.map((p, j) => <span key={p}>{j ? ", " : ""}{name(p, big)}</span>)}
+          {l.people.map((p, j) => <span key={p}>{j ? ", " : ""}{name(p, big)}{l.posted.has(p) && <span className="font-bold text-amber-700" data-posted={p}
+            title={`Posted to the group: willing to trade${l.posted.get(p) ? `. "${l.posted.get(p)}"` : ""}`} aria-label="posted shift">*</span>}</span>)}
           {l.open > 0 && <span className="font-semibold text-red-700" data-open={l.open}>{l.people.length ? ", " : ""}{l.open > 1 ? `${l.open} open` : "OPEN"}</span>}
         </span>
       </li>
@@ -222,7 +227,8 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
               <span className="mx-1 h-4 border-l border-line" />
               {listPicker("Only these people", "people", data.people.map((p) => ({ v: p.id, label: `${p.name}${multiGroup ? ` (${p.group})` : ""}` })), "people-picker")}
               <label className="ml-1 inline-flex items-center gap-1.5 text-xs"><input type="checkbox" checked={f.open} onChange={(e) => set({ open: e.target.checked })} data-testid="show-open" />Open shifts</label>
-              {anyFilter && <button type="button" onClick={() => set({ site: "", cats: [], shifts: [], roles: [], groups: [], people: [], open: true })} className="ml-auto text-xs text-brand hover:underline" data-testid="clear-filters">Clear filters</button>}
+              {data.posting && chip(f.posted, <span title="Only shifts someone has posted to the group (marked *): they would trade it">Posted shifts *</span>, () => set({ posted: !f.posted }), { "data-testid": "posted-filter" })}
+              {anyFilter && <button type="button" onClick={() => set({ site: "", cats: [], shifts: [], roles: [], groups: [], people: [], open: true, posted: false })} className="ml-auto text-xs text-brand hover:underline" data-testid="clear-filters">Clear filters</button>}
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
               <span className="w-20 text-xs font-medium text-muted">Highlight</span>

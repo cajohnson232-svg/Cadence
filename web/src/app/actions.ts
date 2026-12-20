@@ -59,6 +59,8 @@ export async function saveEntity(slug: string, id: string | null, _prev: FormSta
     return { message: friendlyDbError(err), values: raw, at: Date.now() };
   }
   let said = `${e.singular.charAt(0).toUpperCase() + e.singular.slice(1)} saved.`;
+  const afterWords = await e.after?.(id ?? created!, ctx).catch((err: Error) => `(${err.message})`);
+  if (afterWords) said += ` ${afterWords}`;
   // a new participant gets their sign-in straight away: a temporary password, emailed or shown here once
   if (created && slug === "participants" && values.email) {
     const w = await giveParticipantSignIn(created, s);

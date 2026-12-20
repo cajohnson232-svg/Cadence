@@ -83,6 +83,26 @@ def _sessions(P, r, shifts):
             if a.policy == "blocked" or not any(s.start < a.block_to and a.block_from < s.end for s in shifts)]
 
 
+def unavailable_hits(P: Problem, u, a, b, cat):
+    """Does a "cannot work" entry cover any part of a backup day running from a to b (minutes)? A backup day is on call
+    for its whole window, so a day (or time window) it runs into counts, not only the day it starts on. The one test
+    used both when choosing backups and when checking them (19 Dec 2026: before, the choosing looked only at the day it
+    starts on, so it could pick a backup the check then refused)."""
+    if u.get("categories") and cat not in u["categories"]:
+        return False
+    if u.get("sites"):                       # site limits do not apply to backup
+        return False
+    lo_, hi_, wd = u.get("from_day"), u.get("to_day"), u.get("weekdays")
+    for dd in range(a // DAY - 1, (b - 1) // DAY + 1):
+        if (lo_ is not None and dd < lo_) or (hi_ is not None and dd > hi_) or (wd is not None and P.weekday(dd) not in wd):
+            continue
+        w0 = dd * DAY + (u["start_min"] if u.get("start_min") is not None else 0)
+        w1 = w0 + (u["dur_min"] if u.get("start_min") is not None else DAY)
+        if a < w1 and w0 < b:
+            return True
+    return False
+
+
 def static_reason(P: Problem, L: Line, r, d, shifts):
     """Why r cannot be on backup line L on day d, whatever other backups are chosen (None = can)."""
     if L.eligible is not None and r.id not in L.eligible:
@@ -92,11 +112,10 @@ def static_reason(P: Problem, L: Line, r, d, shifts):
     if d in r.mandatory_off:
         return "mandatory day off"
     a, b = L.window(d)
-    pseudo = Shift(("B", L.k, d), L.name, d, a, b, L.cat, "", "", 1, 1)       # site "" : site limits do not apply to backup
     if r.chief_days and any(a < y and x < b for x, y in P.chief_windows):
         return "chief time"
     for u in r.unavailable:
-        if P._unavailable(u, pseudo):
+        if unavailable_hits(P, u, a, b, L.cat):
             return u.get("label") or "unavailable (rule)"
     for s in shifts:
         if s.start < b + L.rest_after and a - L.rest_before < s.end:
@@ -317,18 +336,8 @@ def check(P: Problem, assignment, result):
             if d in r.vacation or d in r.mandatory_off:
                 V.append(f"{tag}: on vacation or a mandatory day off")
             for u in r.unavailable:
-                if u.get("categories") and l.cat not in u["categories"]:
-                    continue
-                if u.get("sites"):
-                    continue
-                lo_, hi_, wd = u.get("from_day"), u.get("to_day"), u.get("weekdays")
-                for dd in range(a // DAY - 1, (b - 1) // DAY + 1):
-                    if (lo_ is not None and dd < lo_) or (hi_ is not None and dd > hi_) or (wd is not None and P.weekday(dd) not in wd):
-                        continue
-                    w0 = dd * DAY + (u["start_min"] if u.get("start_min") is not None else 0)
-                    w1 = w0 + (u["dur_min"] if u.get("start_min") is not None else DAY)
-                    if a < w1 and w0 < b:
-                        V.append(f"{tag}: {u.get('label') or 'unavailable (rule)'}"); break
+                if unavailable_hits(P, u, a, b, l.cat):
+                    V.append(f"{tag}: {u.get('label') or 'unavailable (rule)'}")
             if r.chief_days and any(a < y and x < b for x, y in P.chief_windows):
                 V.append(f"{tag}: chief time")
             for s in shifts:

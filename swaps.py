@@ -33,6 +33,7 @@ ap.add_argument("--depth", type=int, default=3)
 ap.add_argument("--top", type=int, default=10)
 ap.add_argument("--seconds", type=float, default=4.0)
 ap.add_argument("--history")
+ap.add_argument("--posted")      # [{resident, kind, day, ref, name?, start?}]: shifts their holders have posted (19 Dec 2026)
 a = ap.parse_args()
 
 P = Problem.load(a.config)
@@ -41,6 +42,17 @@ S = Swaps(P, A, json.load(open(a.backup)) if a.backup else [], json.load(open(a.
 
 
 find = S.find_item
+for p in (json.load(open(a.posted)) if a.posted else []):
+    if p.get("resident") in S.A:
+        it = find(p["resident"], p)
+        if it is not None:
+            S.post(p["resident"], it)
+
+
+def offs_of(ts, items):
+    """What the requester needs to be off for each target (19 Dec 2026): {scope: shift | types | day, cats}."""
+    return [{"item": it, "scope": (t.get("off") or {}).get("scope", "shift"), "cats": (t.get("off") or {}).get("cats", [])}
+            for t, it in zip(ts, items)]
 
 
 if a.moves:
@@ -67,7 +79,8 @@ if a.targets:
     items = [find(rid, t) for t in ts]
     if any(i is None for i in items):
         print(json.dumps({"error": "One of those shifts is not theirs in this schedule."})); sys.exit(0)
-    out = S.suggest_many(rid, items, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard)
+    out = S.suggest_many(rid, items, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard,
+                         offs=offs_of(ts, items))
     out["targets"] = [S.item_json(i) for i in items]
     out["unmatched"] = missing
     print(json.dumps(out))
@@ -79,7 +92,8 @@ if t["resident"] not in S.A:
 item = find(t["resident"], t)
 if item is None:
     print(json.dumps({"error": "That shift is not theirs in this schedule."})); sys.exit(0)
-out = S.suggest(t["resident"], item, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard)
+out = S.suggest(t["resident"], item, window=a.window, depth=a.depth, top=a.top, seconds=a.seconds, allow_hard=a.allow_hard,
+                offs=offs_of([t], [item]))
 out["target"] = S.item_json(item)
 out["unmatched"] = missing
 print(json.dumps(out))

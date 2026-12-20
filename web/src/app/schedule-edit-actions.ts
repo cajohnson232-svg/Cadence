@@ -113,7 +113,8 @@ export async function saveLiveEdit(sid: string, rows: EditRow[], changes: string
       const log: Change[] = [];
       for (const u of updates) {
         const p = u.place;
-        const data = { participantId: u.to, ...(u.moved ? { shiftId: p.shiftId, specialStaffingShiftId: p.specialStaffingShiftId, name: p.name, dutyDate: addDays(start, p.day), startsAt: at(p.start), endsAt: at(p.end), categoryId: p.categoryId, institutionId: p.institutionId } : {}) };
+        // (19 Dec 2026) a posted shift that changes hands or moves is no longer posted
+        const data = { participantId: u.to, ...(u.to !== u.from || u.moved ? { postedAt: null, postedNote: null } : {}), ...(u.moved ? { shiftId: p.shiftId, specialStaffingShiftId: p.specialStaffingShiftId, name: p.name, dutyDate: addDays(start, p.day), startsAt: at(p.start), endsAt: at(p.end), categoryId: p.categoryId, institutionId: p.institutionId } : {}) };
         const row = await tx.scheduledShift.update({ where: { id: u.id }, data });
         if (u.moved) {
           const o = cur.get(u.id)!;

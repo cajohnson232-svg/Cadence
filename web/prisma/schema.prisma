@@ -72,6 +72,7 @@ model Program {
   shortCode                    String    @unique
   timezone                     String    @default("America/Chicago")
   requestsRequireApproval      Boolean   @default(true) // off = a resident's request counts as soon as it is submitted
+  allowPostedShifts            Boolean   @default(false) // (19 Dec 2026) participants may post a shift to the group (set by a system administrator)
   createdAt                    DateTime  @default(now())
   archivedAt                   DateTime?
 
@@ -96,6 +97,7 @@ model Program {
   supportLog          SupportLog[]
   systemAdminGroups   SystemAdminGroup[]
   shiftOnOff          ShiftOnOff[]
+  profileRequests     ProfileRequest[]
 }
 
 // A login. Authentication tables (sessions, OAuth accounts) are added by the auth library.
@@ -131,6 +133,8 @@ model User {
   notifications      Notification[]
   supportLog         SupportLog[]
   shiftChanges      ShiftChange[] @relation("shiftChanges")
+  profileRequests   ProfileRequest[] @relation("profileRequester")
+  profileDecisions  ProfileRequest[] @relation("profileDecider")
 }
 
 enum AccessLinkPurpose {
@@ -237,6 +241,7 @@ model Role {
   defaultMaxHours  Int?
   active           Boolean   @default(true)
   archivedAt       DateTime?
+  periodic         Boolean   @default(false) // (19 Dec 2026) the group's "Periodic Participant" role (made for every group)
 
   program       Program           @relation(fields: [programId], references: [id])
   /// (16 Dec 2026) a person's role is chosen per interval, on their assignment
@@ -260,6 +265,10 @@ model Participant {
   email         String
   phone         String?
   graduationYear Int?     // the year they finish residency (optional; the Equity Dashboard compares people by it)
+  periodic      Boolean   @default(false) // (19 Dec 2026) around for a month or less, sporadically, or on recurring infrequent days:
+                                          // availability by date (PeriodicAvailability), assigned to intervals automatically
+  periodicInstitutionIds String[] @default([]) // only at these institutions (empty: any)
+  periodicShiftIds       String[] @default([]) // only these shifts (empty: any their role may work)
   active        Boolean   @default(true)
   calendarToken String    @unique @default(cuid()) // secret in the personal calendar-feed URL
   archivedAt    DateTime?
@@ -280,6 +289,9 @@ model Participant {
   swapRequests       SwapRequest[]
   shiftOnOff         ShiftOnOff[]
   swapParties        SwapParty[]
+  profileRequests    ProfileRequest[]
+  periodicAvailability PeriodicAvailability[]
+  periodicShiftOnOff   PeriodicShiftOnOff[]
 }
 
 // Day / Evening / Swing / Night ... defined by the program, in clockwise rotation order.
@@ -334,6 +346,7 @@ model Shift {
 
   @@unique([institutionId, name])
   shiftOnOff      ShiftOnOff[]
+  periodicOnOff   PeriodicShiftOnOff[]
 }
 
 // One row per shift x role: the eligibility checkbox and the headcount required from that role.
@@ -399,6 +412,7 @@ model Assignment {
   maxShifts     Int?
   noNights      Boolean  @default(false) // cannot work night shifts this interval (medical, religious, ...)
   notes         String? // the administrator's record of why, also given to the AI for explanations
+  periodic      Boolean  @default(false) // (19 Dec 2026) made automatically from a periodic participant's availability
 
   program      Program                 @relation(fields: [programId], references: [id])
   participant  Participant             @relation(fields: [participantId], references: [id])
@@ -823,6 +837,8 @@ model ScheduledShift {
   startsAt               DateTime // local wall-clock time at the institution
   endsAt                 DateTime
   backup                 Boolean  @default(false) // a backup (on-call) day: not a worked shift, not counted toward shifts or hours
+  postedAt               DateTime? // (19 Dec 2026) the person on it posted it to the group: willing to trade. Cleared when it changes hands
+  postedNote             String?
 
   schedule     Schedule              @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
   participant  Participant?          @relation(fields: [participantId], references: [id])
@@ -1033,6 +1049,7 @@ model ShiftOnOff {
   shiftId       String
   works         Boolean
   reason        String?
+  periodic      Boolean  @default(false) // (19 Dec 2026) copied from a periodic participant's dates (kept in step automatically)
   createdById   String?
   createdAt     DateTime @default(now())
 
@@ -1043,4 +1060,70 @@ model ShiftOnOff {
 
   @@unique([participantId, date, shiftId])
   @@index([intervalId])
+}
+
+/// (19 Dec 2026) A participant asks to change their name, email or phone; a group administrator approves or denies.
+/// Empty fields are not being changed.
+model ProfileRequest {
+  id            String        @id @default(cuid())
+  programId     String
+  participantId String
+  userId        String // who asked
+  firstName     String?
+  lastName      String?
+  email         String?
+  phone         String?
+  note          String?
+  status        RequestStatus @default(PENDING)
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  createdAt     DateTime      @default(now())
+
+  program     Program     @relation(fields: [programId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  user        User        @relation("profileRequester", fields: [userId], references: [id], onDelete: Cascade)
+  decidedBy   User?       @relation("profileDecider", fields: [decidedById], references: [id])
+
+  @@index([programId, status])
+  @@index([participantId])
+}
+
+/// (19 Dec 2026) When a periodic participant is available. RANGE: startDate..endDate (one day when equal), with a minimum
+/// and maximum number of shifts for that range on its own (across intervals when it crosses one). RECURRING: on weekdays
+/// (0 = Monday), every week or only the nth of the month (nth 1-5; -1 = the last), optionally from / until dates, with a
+/// minimum and maximum number of shifts on those days in each interval.
+model PeriodicAvailability {
+  id            String    @id @default(cuid())
+  participantId String
+  kind          String // RANGE | RECURRING
+  startDate     DateTime? @db.Date
+  endDate       DateTime? @db.Date
+  weekdays      Int[]     @default([])
+  nth           Int?
+  minShifts     Int       @default(0)
+  maxShifts     Int       @default(0)
+  note          String?
+  createdAt     DateTime  @default(now())
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([participantId])
+}
+
+/// (19 Dec 2026) A periodic participant must work (works) or must not work a shift on a date, kept by date so it can be
+/// set before the interval exists; copied into ShiftOnOff (periodic = true) for each interval.
+model PeriodicShiftOnOff {
+  id            String   @id @default(cuid())
+  participantId String
+  date          DateTime @db.Date
+  shiftId       String
+  works         Boolean
+  reason        String?
+  createdAt     DateTime @default(now())
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  shift       Shift       @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, date, shiftId])
 }

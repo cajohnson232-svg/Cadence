@@ -11,6 +11,11 @@ import { otherGroupShifts, sameOtherGroups } from "./cross-group";
 import { checkRows, editorRows, type EditRow } from "./schedule-edit";
 import { peopleIn, previewRows } from "./swap-preview";
 import { recordChanges } from "./shift-history";
+import { categoryKeys } from "./engine-keys";
+
+/** (19 Dec 2026) What someone needs to be off for a shift they give up: just that shift's time, chosen shift types that
+ *  day as well, or the whole calendar day. They are never offered a shift back inside it (no lateral swaps). */
+export type OffScope = { scope: "shift" | "types" | "day"; categoryIds?: string[] };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -87,7 +92,7 @@ export async function suggestFor(rowId: string, opts: { seconds?: number; allowH
 /** Suggestions for taking one person off one or more of their published rows (all on one schedule): ranked with the
  *  fewest broken hard rules first, then the least soft harm, then the score. With several rows, each suggestion is a
  *  package covering all of them; `perTarget` has each row's own suggestions too. */
-export async function suggestMany(rowIds: string[], opts: { seconds?: number; allowHard?: boolean } = {}) {
+export async function suggestMany(rowIds: string[], opts: { seconds?: number; allowHard?: boolean; offs?: OffScope[] } = {}) {
   const rows = await db.scheduledShift.findMany({ where: { id: { in: rowIds } }, include: { schedule: { include: { interval: true } } } });
   if (!rows.length || rows.length !== new Set(rowIds).size) return { error: "One of those shifts was not found." };
   const row = rows[0];
@@ -98,12 +103,25 @@ export async function suggestMany(rowIds: string[], opts: { seconds?: number; al
   const ctx = await swapContext(row.scheduleId);
   const dayLabel = (d: number) => new Date(ctx.start.getTime() + d * 86400000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
   const mine = rowIds.map((id) => ctx.rows.find((r) => r.key === id)!);
-  const targets = mine.map((m) => ({ resident: row.participantId!, ...targetOf(m, dayLabel(m.day)) }));
+  const pid = row.schedule.interval.programId;
+  const catList = await db.shiftCategory.findMany({ where: { programId: pid }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true } });
+  const catOf = categoryKeys(catList);
+  const targets = mine.map((m, i) => {
+    const o = opts.offs?.[i];
+    const scope = o && ["shift", "types", "day"].includes(o.scope) ? o.scope : "shift";
+    return { resident: row.participantId!, ...targetOf(m, dayLabel(m.day)),
+      off: { scope, cats: scope === "types" ? (o?.categoryIds ?? []).filter((c) => catOf.has(c)).map((c) => catOf.get(c)!) : [] } };
+  });
+  // shifts their holders have posted to the group (where the group allows it): looked at first, and preferred
+  const program = await db.program.findUnique({ where: { id: pid }, select: { allowPostedShifts: true } });
+  const postedIds = program?.allowPostedShifts ? new Set((await db.scheduledShift.findMany({ where: { scheduleId: row.scheduleId, postedAt: { not: null } }, select: { id: true } })).map((r) => r.id)) : new Set<string>();
+  const posted = ctx.rows.filter((r) => postedIds.has(r.key) && r.participantId && r.participantId !== row.participantId)
+    .map((r) => ({ resident: r.participantId!, ...targetOf(r, dayLabel(r.day)) }));
   const args = ["--seconds", String(opts.seconds ?? (targets.length > 1 ? 8 : 5)), "--top", "15", ...(opts.allowHard ? ["--allow-hard"] : [])];
   const hist = await history(row.schedule.interval.programId);
-  let out = await runSwaps(ctx.config, ctx.rows, { targets, history: hist }, args);
+  let out = await runSwaps(ctx.config, ctx.rows, { targets, history: hist, posted }, args);
   let current = ctx.current;
-  if ((out.unmatched ?? 0) > 0 && ctx.snapshot) { out = await runSwaps(ctx.snapshot, ctx.rows, { targets, history: hist }, args); current = false; }
+  if ((out.unmatched ?? 0) > 0 && ctx.snapshot) { out = await runSwaps(ctx.snapshot, ctx.rows, { targets, history: hist, posted }, args); current = false; }
   if (out.error) return { error: /not in this schedule/.test(out.error)
     ? `Swaps cannot be worked out for this shift: this person is not among ${row.schedule.interval.name}'s assigned participants in the inputs the schedule is checked with (an imported schedule, say). A chief can still change it with Edit by hand.`
     : out.error as string };
@@ -116,7 +134,8 @@ export async function suggestMany(rowIds: string[], opts: { seconds?: number; al
   const preview = previewRows(ctx.rows, who, days);
   return { target: T[0], targets: T, suggestions: label(out.suggestions as Ranked[]), complete: !!out.complete, preview,
     perTarget: (out.per_target ?? []).map((p: Any, i: number) => ({ target: T[i], suggestions: label(p.suggestions as Ranked[]) })) as { target: SwapItem; suggestions: Ranked[] }[],
-    considered: out.considered as number, current, scheduleId: row.scheduleId, intervalId: row.schedule.intervalId, start: ctx.start.toISOString() };
+    considered: out.considered as number, current, scheduleId: row.scheduleId, intervalId: row.schedule.intervalId, start: ctx.start.toISOString(),
+    categories: catList, offs: targets.map((t) => t.off), postedCount: posted.length };
 }
 
 /** Check a swap again on the schedule as it is now. */
@@ -166,7 +185,7 @@ export async function makeSwap(scheduleId: string, transfers: Transfer[], by: { 
       changes.push({ id: r.key, from: t.from, to: t.to });
     }
     for (const c of changes) {
-      const done = await tx.scheduledShift.updateMany({ where: { id: c.id, scheduleId, participantId: c.from }, data: { participantId: c.to } });
+      const done = await tx.scheduledShift.updateMany({ where: { id: c.id, scheduleId, participantId: c.from }, data: { participantId: c.to, postedAt: null, postedNote: null } });
       if (done.count !== 1) throw new SwapRefused("someone else changed one of these shifts a moment ago.");
     }
     // the shift history (who held each shift, and who changed it)

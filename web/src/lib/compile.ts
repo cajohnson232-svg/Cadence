@@ -18,6 +18,7 @@ import { REQUESTS_PRIORITY, TEMPLATE, engineStatus, ruleText } from "./rule-temp
 import { targetId, targetText } from "./rules";
 import { addDays, dayDiff, dow, eachDay, hhmm, ymd } from "./util";
 import { categoryKeys, siteKeys } from "./engine-keys";
+import { periodicTerms } from "./periodic";
 import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,7 +85,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     db.shiftCategory.findMany({ where: { programId: pid }, orderBy: { sortOrder: "asc" } }),
     db.institution.findMany({ where: { ...instOf(pid) }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
     db.area.findMany({ where: { institution: instOf(pid) } }),
-    db.participant.findMany({ where: { programId: pid, active: true, archivedAt: null }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
+    db.participant.findMany({ where: { programId: pid, active: true, archivedAt: null }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }], include: { periodicAvailability: true } }),
   ]);
   const by = <T extends { id: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x])) as Record<string, T>;
   const roles = by(roleList), cats = by(catList), insts = by(instList), areas = by(areaList), people = by(peopleList);
@@ -383,6 +384,19 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     // ---- the rules for this person: the most specifically set ones of each kind, as engine limits, goal settings and personal rules ----
     const onVacation = off.some((t) => t.participantId === p.id && t.kind === "VACATION" && t.status === "APPROVED");
     const { limits, prules, goals } = personRules(p, sites, onVacation, false);
+    // ---- (19 Dec 2026) a periodic participant: available only on their days, their number of shifts from their
+    // date ranges and recurring days, each range (and the recurring days) held to its own minimum and maximum ----
+    if (p0.periodic) {
+      const t = await periodicTerms(p0, pid, start, end);
+      for (const b of t.blocked) res.unavailable.push({ label: "not available (periodic participant)", ...b });
+      delete res.hours_min; delete res.hours_max;
+      res.shifts_min = Math.min(t.shifts_min, t.shifts_max); res.shifts_max = t.shifts_max;
+      if (p0.periodicShiftIds.length) res.only_shifts = res.only_shifts.filter((id: string) => p0.periodicShiftIds.includes(id));
+      for (const c of t.counts) for (const [op, k] of [["min", c.min], ["max", c.max]] as const)
+        prules.push({ kind: "count", match: c.days ? { days: c.days } : {}, op, n: k, unit: "shifts", per: "window", from_day: c.from_day, to_day: c.to_day, hard: true, weight: 1,
+          label: `${op === "min" ? "at least" : "at most"} ${k} shift${k === 1 ? "" : "s"}: ${c.label} (periodic)` });
+      if (!t.any) warn.push(`${pname(p.id)}: a periodic participant with no availability in this interval; they will not be scheduled.`);
+    }
     // ---- (17 Dec 2026) the role's rules about days of this interval ----
     for (const r of rulesFor(p, sites, ["site_by_days"], true)) {      // first at one institution, then at the other
       const k = partDays(Number(r.params.first_pct)), a = r.params.first_institution_id, b = r.params.then_institution_id;

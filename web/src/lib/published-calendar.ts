@@ -12,7 +12,8 @@ export type CalMode = "month" | "interval";
 
 /** One person on one shift (or an open place: pid null). Times are minutes after midnight on the duty date. */
 export type CalShift = { d: string; start: number; end: number; name: string; site: string; cat: string; backup: boolean; pid: string | null; group: string;
-  nc?: boolean; role?: string };   // nc: does not count toward anyone's shift total (an exam); role: the person's role that day
+  nc?: boolean; role?: string;     // nc: does not count toward anyone's shift total (an exam); role: the person's role that day
+  posted?: string };               // (19 Dec 2026) the person on it posted it to the group: their note, or ""
 export type CalPerson = { id: string; name: string; short: string; role: string; group: string };
 export type CalData = {
   view: CalView; mode: CalMode;
@@ -29,6 +30,7 @@ export type CalData = {
   shifts: CalShift[];
   today: string;
   me: string | null;                             // the viewer's own participant id, if they have one
+  posting: boolean;                              // some group in view lets participants post shifts
 };
 
 const minute = (d: Date) => d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -43,12 +45,13 @@ export const shiftMonth = (m: string, by: number) => {
 export async function loadCalendar(s: Session, sp: Record<string, string | undefined>): Promise<CalData> {
   const view: CalView = sp.view === "system" ? "system" : "group";
   const groups = view === "system"
-    ? await db.program.findMany({ where: { systemId: s.systemId, archivedAt: null }, select: { id: true, name: true, timezone: true }, orderBy: { name: "asc" } })
-    : await db.program.findMany({ where: { id: s.programId }, select: { id: true, name: true, timezone: true } });
+    ? await db.program.findMany({ where: { systemId: s.systemId, archivedAt: null }, select: { id: true, name: true, timezone: true, allowPostedShifts: true }, orderBy: { name: "asc" } })
+    : await db.program.findMany({ where: { id: s.programId }, select: { id: true, name: true, timezone: true, allowPostedShifts: true } });
   const ids = groups.map((g) => g.id);
   const today = localToday(groups.find((g) => g.id === s.programId)?.timezone ?? groups[0]?.timezone ?? "America/Chicago");
   const multi = groups.length > 1;
   const gname = new Map(groups.map((g) => [g.id, g.name]));
+  const allowPost = new Set(groups.filter((g) => g.allowPostedShifts).map((g) => g.id));
 
   const ivs = await db.interval.findMany({
     where: { programId: { in: ids }, schedules: { some: { status: "PUBLISHED" } } },
@@ -73,7 +76,7 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
   const [rows, cats, everyone, asg, roleRows] = await Promise.all([
     db.scheduledShift.findMany({
       where: { schedule: { status: "PUBLISHED", interval: { programId: { in: ids } } }, dutyDate: { gte: parseYmd(from), lte: parseYmd(to) } },
-      select: { dutyDate: true, startsAt: true, endsAt: true, name: true, backup: true, participantId: true, categoryId: true, shift: { select: { countsTowardTotal: true } },
+      select: { dutyDate: true, startsAt: true, endsAt: true, name: true, backup: true, participantId: true, categoryId: true, shift: { select: { countsTowardTotal: true } }, postedAt: true, postedNote: true,
         institution: { select: { shortCode: true, name: true } },
         participant: { select: { firstName: true, lastName: true, programId: true } },
         schedule: { select: { interval: { select: { programId: true } } } } },
@@ -113,7 +116,8 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     const onDay = r.participantId ? roleById.get(roleOnDate(asg, r.participantId, r.dutyDate) ?? "") : undefined;   // their role that day
     if (onDay) addRole(onDay);
     return { d: ymd(r.dutyDate), ...(onDay ? { role: onDay.name } : {}), start: minute(r.startsAt), end: minute(r.endsAt), name: r.name, site: code, cat: catName.get(r.categoryId) ?? "",
-      backup: r.backup, pid: r.participantId, group: gname.get(r.schedule.interval.programId) ?? "", ...(r.shift?.countsTowardTotal === false ? { nc: true } : {}) };
+      backup: r.backup, pid: r.participantId, group: gname.get(r.schedule.interval.programId) ?? "", ...(r.shift?.countsTowardTotal === false ? { nc: true } : {}),
+      ...(r.postedAt && r.participantId && allowPost.has(r.schedule.interval.programId) ? { posted: r.postedNote ?? "" } : {}) };
   });
 
   return {
@@ -124,6 +128,6 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     shiftNames: [...new Set(shifts.map((x) => x.name))].sort((a, b) => a.localeCompare(b)),
     roles: [...roles].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([r]) => r),
     people: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)).map(({ level: _l, ...p }) => p),
-    shifts, today, me: s.participantId,
+    shifts, today, me: s.participantId, posting: allowPost.size > 0,
   };
 }

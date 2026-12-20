@@ -6,6 +6,7 @@ import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { academicSessions, attends, requestDays, sessionLabel } from "@/lib/domain";
 import { resetCalendarLink, submitMyRequest, withdrawMyRequest } from "@/app/actions";
+import { postShift, unpostShift } from "@/app/posted-actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge, Card, Notice, td, th, type Tone } from "@/components/ui/misc";
@@ -122,7 +123,10 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
       <section className="mt-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold">Published shifts</h2>
-          <Link href={`/me/calendar?hl=${me.id}`} className="text-sm text-brand hover:underline" data-testid="see-calendar">See everyone's shifts on the calendar</Link>
+          <span className="flex flex-wrap gap-3 text-sm">
+            {me.program.allowPostedShifts && <Link href="/me/calendar?posted=1" className="text-brand hover:underline" data-testid="see-posted">Shifts others have posted</Link>}
+            <Link href={`/me/calendar?hl=${me.id}`} className="text-brand hover:underline" data-testid="see-calendar">See everyone's shifts on the calendar</Link>
+          </span>
         </div>
         <Card className="mt-2 overflow-x-auto">
           <table className="rtable w-full">
@@ -131,7 +135,12 @@ export default async function Me({ searchParams }: { searchParams: Promise<Recor
               {upcoming.map((x) => (
                 <tr key={x.id}><td className={td}>{fmtDate(new Date(ymd(x.startsAt) + "T00:00:00Z"))}</td><td className={td}>{x.name}{x.backup && <span className="ml-1 text-xs text-muted">(backup, on call)</span>}</td>
                   <td className={td}>{shiftTimes(x.startsAt.getUTCHours() * 60 + x.startsAt.getUTCMinutes(), Math.round((x.endsAt.getTime() - x.startsAt.getTime()) / 60000))}</td><td className={td}>{x.institution.name}</td>
-                  <td className={td}>{x.dutyDate >= today && <Link href={`/me/swaps?pick=${x.id}`} className="text-sm text-brand hover:underline" data-testid="find-swap">Find a swap</Link>}</td></tr>
+                  <td className={td}>{x.dutyDate >= today && <span className="flex flex-wrap items-center gap-3">
+                    <Link href={`/me/swaps?pick=${x.id}`} className="text-sm text-brand hover:underline" data-testid="find-swap">Find a swap</Link>
+                    {me.program.allowPostedShifts && (x.postedAt
+                      ? <form action={unpostShift.bind(null, x.id)} className="flex items-center gap-1 text-sm"><Badge tone="amber">Posted *</Badge><button className="text-brand hover:underline" data-testid="unpost-shift">Take down</button></form>
+                      : <form action={postShift.bind(null, x.id)} className="text-sm"><button className="text-brand hover:underline" data-testid="post-shift" title="Tell the group you would trade this shift. It stays yours until a swap is made.">Post to the group</button></form>)}
+                  </span>}</td></tr>
               ))}
               {!upcoming.length && <tr><td colSpan={5} className="px-3 py-4 text-sm text-muted">No published shifts coming up yet.</td></tr>}
             </tbody>

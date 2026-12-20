@@ -13,6 +13,7 @@ import { cleanEmail, grantAccess, looksLikeEmail } from "@/lib/accounts";
 import { copyGroupSetup, shortCode, wipeProgram } from "@/lib/program-setup";
 import { welcomeNewAccount, welcomeWords, type Welcome } from "@/lib/onboarding";
 import { notify, sendSoon } from "@/lib/notify";
+import { ensurePeriodicRole } from "@/lib/periodic";
 import { TIMEZONES } from "@/lib/domain";
 
 const text = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -126,6 +127,7 @@ export async function createSystem(fd: FormData) {
   const { programId } = await db.$transaction(async (tx) => {
     const sys = await tx.system.create({ data: { name: systemName, shortCode: await shortCode(tx, systemName) } });
     const p = await tx.program.create({ data: { systemId: sys.id, name: groupName, shortCode: await shortCode(tx, groupName + (groupName === systemName ? "G" : "")), timezone: tz } });
+    await ensurePeriodicRole(tx, p.id);
     if (level === "system") await tx.systemAdmin.create({ data: { systemId: sys.id, userId: who.userId } });
     else await tx.membership.create({ data: { programId: p.id, userId: who.userId, access: "ADMIN" } });
     await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "System", entityId: sys.id, action: "create", changes: { systemName, groupName, admin: who.userId, level } } });
@@ -173,6 +175,7 @@ export async function launchResidency(fd: FormData) {
     for (const g of RESIDENCY_GROUPS) {
       const gname = `${name} - ${g.suffix}`;
       const p = await tx.program.create({ data: { systemId: sys.id, name: gname, shortCode: await shortCode(tx, gname), timezone: tz } });
+    await ensurePeriodicRole(tx, p.id);
       if (g.roles.length) await tx.role.createMany({ data: g.roles.map((r, i) => ({ programId: p.id, name: r, level: i + 1 })) });
       if (g.suffix === "Residents") await tx.rule.createMany({ data: ACGME_BUNDLE.map((r) => ({ programId: p.id, scope: "PROGRAM" as const, template: r.template, params: r.params,
         level: "HARD" as const, source: "SYSTEM" as const, status: "PUBLISHED" as const, publishedAt: new Date(), publishedById: acc.userId, createdById: acc.userId, notes: "ACGME Rules Bundle" })) });
@@ -234,6 +237,7 @@ export async function createGroup(systemId: string, fd: FormData) {
   if (from && !(await db.program.findFirst({ where: { id: from, systemId } }))) await back("error", "Copy from a group of this system.");
   const copied = await db.$transaction(async (tx) => {
     const p = await tx.program.create({ data: { systemId, name, shortCode: await shortCode(tx, name), timezone: tz } });
+    await ensurePeriodicRole(tx, p.id);
     const c = from ? await copyGroupSetup(tx, from, p.id) : null;
     await tx.auditLog.create({ data: { programId: p.id, userId: acc.userId, entity: "Program", entityId: p.id, action: "create", changes: { name, systemId, copiedFrom: from || null } } });
     return c;
@@ -253,6 +257,21 @@ export async function renameGroup(programId: string, fd: FormData) {
   await db.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: "rename", changes: { from: p.name, to: name } } });
   revalidatePath("/", "layout");
   await back("notice", `Renamed to ${name}.`);
+}
+
+/** (19 Dec 2026) Whether a group's participants may post their shifts to the group (system administrators only).
+ *  Turning it off takes down every posted shift in the group. */
+export async function setPostedShifts(programId: string, fd: FormData) {
+  const p = await groupOf(programId);
+  const acc = await requireSystemAdmin(p.systemId, programId);
+  const on = fd.get("on") === "1";
+  await db.$transaction(async (tx) => {
+    await tx.program.update({ where: { id: programId }, data: { allowPostedShifts: on } });
+    if (!on) await tx.scheduledShift.updateMany({ where: { postedAt: { not: null }, schedule: { interval: { programId } } }, data: { postedAt: null, postedNote: null } });
+    await tx.auditLog.create({ data: { programId, userId: acc.userId, entity: "Program", entityId: programId, action: "posted-shifts", changes: { on } } });
+  });
+  revalidatePath("/", "layout");
+  await back("notice", on ? `${p.name}: participants can now post their shifts to the group.` : `${p.name}: posting shifts is off (any posted shifts were taken down).`);
 }
 
 /** Remove everything in a group and leave it empty, as a new group starts: its rules (the standard ones too), roles,

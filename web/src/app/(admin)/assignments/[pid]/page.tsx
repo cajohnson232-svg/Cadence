@@ -61,12 +61,14 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
     </form>
   );
   // the roles to choose from (their current one stays in the list even if it has been archived since)
-  const roles = await db.role.findMany({ where: { programId: s.programId, OR: [{ archivedAt: null }, ...(a ? [{ id: a.roleId }] : [])] }, orderBy: [{ level: "asc" }, { name: "asc" }] });
+  // (19 Dec 2026) a periodic participant has only the Periodic Participant role; nobody else has it
+  const roles = (await db.role.findMany({ where: { programId: s.programId, OR: [{ archivedAt: null }, ...(a ? [{ id: a.roleId }] : [])] }, orderBy: [{ level: "asc" }, { name: "asc" }] }))
+    .filter((r) => r.periodic === p.periodic || r.id === a?.roleId);
   // the role they start with: the one from their nearest earlier assignment (else the nearest later one)
   const theirs = !a ? await db.assignment.findMany({ where: { participantId: pid }, select: { roleId: true, startDate: true } }) : [];
   const before = theirs.filter((x) => x.startDate < iv.startDate).sort((x, y) => y.startDate.getTime() - x.startDate.getTime())[0];
   const after = theirs.filter((x) => x.startDate >= iv.startDate).sort((x, y) => x.startDate.getTime() - y.startDate.getTime())[0];
-  const suggested = (before ?? after)?.roleId ?? "";
+  const suggested = p.periodic ? roles.find((r) => r.periodic)?.id ?? "" : (before ?? after)?.roleId ?? "";
   if (!a) return (
     <>{head}{pick}<Flash sp={sp} />
       <Card className="p-5" data-testid="not-assigned">

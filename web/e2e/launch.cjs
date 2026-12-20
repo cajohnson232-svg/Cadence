@@ -41,11 +41,13 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   const sys = (await rows(`SELECT id FROM "System" WHERE name = 'Lakeside EM'`))[0];
   ok(!!sys, "a system named for the program");
   const groups = await rows(`SELECT p.name, p.timezone, coalesce(string_agg(r.name || ':' || r.level, ',' ORDER BY r.level), '') AS roles
-    FROM "Program" p LEFT JOIN "Role" r ON r."programId" = p.id WHERE p."systemId" = $1 GROUP BY p.name, p.timezone ORDER BY p.name`, [sys.id]);
+    FROM "Program" p LEFT JOIN "Role" r ON r."programId" = p.id AND NOT r.periodic WHERE p."systemId" = $1 GROUP BY p.name, p.timezone ORDER BY p.name`, [sys.id]);
   const by = Object.fromEntries(groups.map((g) => [g.name, g]));
   ok(groups.length === 3, `three groups (${groups.map((g) => g.name).join(" | ")})`);
   ok(by["Lakeside EM - Attendings/Fellows"]?.roles === "Fellow:1,Attending:2", `Attendings/Fellows: Fellow and Attending (${by["Lakeside EM - Attendings/Fellows"]?.roles})`);
   ok(by["Lakeside EM - APP's"]?.roles === "", "APP's: no roles");
+  ok((await rows(`SELECT count(*)::int n FROM "Program" p WHERE p."systemId" = $1 AND NOT EXISTS (SELECT 1 FROM "Role" r WHERE r."programId" = p.id AND r.periodic)`, [sys.id]))[0].n === 0,
+    "every group has its Periodic Participant role (19 Dec 2026)");
   ok(by["Lakeside EM - Residents"]?.roles === "PGY-1:1,PGY-2:2,PGY-3:3,PGY-4:4,Chief Resident:5", `Residents: PGY-1 to PGY-4 and Chief Resident (${by["Lakeside EM - Residents"]?.roles})`);
   ok(groups.every((g) => g.timezone === "America/New_York"), "every group in the chosen time zone");
   const nothingElse = (await rows(`SELECT (SELECT count(*) FROM "Institution" i JOIN "Program" p ON p.id = i."programId" WHERE p."systemId" = $1)::int AS i,

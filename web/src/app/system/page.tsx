@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
-  addGroupAdmin, addSystemAdmin, archiveGroup, clearGroup, createGroup, removeGroupAdmin, removeSystemAdmin, renameGroup, renameSystem, setSystemAdminGroups, switchGroup,
+  addGroupAdmin, addSystemAdmin, archiveGroup, clearGroup, createGroup, setPostedShifts, removeGroupAdmin, removeSystemAdmin, renameGroup, renameSystem, setSystemAdminGroups, switchGroup,
 } from "@/app/org-actions";
 import { ConsoleShell, TimezoneSelect } from "@/components/console-shell";
 import { Button } from "@/components/ui/button";
@@ -86,6 +86,11 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
                 {full && <form action={archiveGroup.bind(null, p.id, !p.archivedAt)}><Button size="sm" variant="outline">{p.archivedAt ? "Restore" : "Archive"}</Button></form>}
               </div>
             </div>
+            {!p.archivedAt && <form action={setPostedShifts.bind(null, p.id)} className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-sm" data-testid={`posted-${p.shortCode}`}>
+              <input type="hidden" name="on" value={p.allowPostedShifts ? "0" : "1"} />
+              <span><span className="font-medium">Posted shifts:</span> {p.allowPostedShifts ? "participants can post a shift to the group (it stays theirs; the calendar marks it and swap searches look at it first)." : "off. Participants cannot post their shifts to the group."}</span>
+              <Button size="sm" variant="outline" aria-label={`${p.allowPostedShifts ? "Turn off" : "Turn on"} posted shifts for ${p.name}`}>{p.allowPostedShifts ? "Turn off" : "Turn on"}</Button>
+            </form>}
             {!p.archivedAt && <div className="mt-3 border-t border-line pt-3">
               <div className="text-[13px] font-medium">Group administrators</div>
               <ul className="mt-1 text-sm">

@@ -45,6 +45,7 @@ export async function assignToInterval(pid: string, iv: string, fd: FormData) {
   if (a) back(pid, iv, "error", "Already assigned to this interval.");
   const role = await chosenRole(s.programId, fd);
   if (!role) back(pid, iv, "error", "Choose their role for this interval.");
+  if (p.periodic !== !!role!.periodic) back(pid, iv, "error", p.periodic ? `${p.firstName} ${p.lastName} is a periodic participant: the ${role!.name} role is not for them. Use the Periodic Participant role.` : `The ${role!.name} role is for periodic participants only.`);
   const others = await db.assignment.findMany({ where: { participantId: pid } });
   if (others.some((o) => overlaps(o.startDate, o.endDate, interval.startDate, interval.endDate)))
     back(pid, iv, "error", "This person has an older assignment that overlaps the interval. Remove it first.");
@@ -60,10 +61,11 @@ export async function assignToInterval(pid: string, iv: string, fd: FormData) {
 /** Change their role for this interval. When the new role names its institutions and the assignment's no longer fit,
  *  the institutions are reset to the role's (with its shares), and the message says so. */
 export async function saveRole(pid: string, iv: string, fd: FormData) {
-  const { s, a } = await scope(pid, iv);
+  const { s, a, p } = await scope(pid, iv);
   if (!a) back(pid, iv, "error", "Assign this person to the interval first.");
   const role = await chosenRole(s.programId, fd);
   if (!role) back(pid, iv, "error", "Choose a role.", "role");
+  if (p.periodic !== !!role!.periodic) back(pid, iv, "error", p.periodic ? "A periodic participant can only have the Periodic Participant role." : `The ${role!.name} role is for periodic participants only.`, "role");
   if (role!.id === a!.roleId) back(pid, iv, "notice", `Already ${role!.name}.`, "role");
   const [sites, current, insts] = await Promise.all([
     roleSites(role!.id), db.assignmentInstitution.findMany({ where: { assignmentId: a!.id } }),

@@ -56,6 +56,7 @@ export type Entity = {
   validate?: (v: Values, ctx: Ctx, id: string | null) => Promise<Check>;
   decorate?: (rows: Row[], ctx: Ctx) => Promise<void>;
   extra?: (row: Row, ctx: Ctx) => Promise<ReactNode>;
+  after?: (id: string, ctx: Ctx) => Promise<string | void>; // after a save; may return words for the message (19 Dec 2026)
 };
 
 export function parseForm(fields: Field[], fd: FormData) {

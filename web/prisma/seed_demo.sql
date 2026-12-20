@@ -13,6 +13,7 @@ INSERT INTO "Role" ("id", "programId", "name", "level", "defaultMinShifts", "def
 INSERT INTO "Role" ("id", "programId", "name", "level", "defaultMinShifts", "defaultMaxShifts") VALUES ('role_pgy2', 'prog_demo', 'PGY-2', 2, 15, 17);
 INSERT INTO "Role" ("id", "programId", "name", "level", "defaultMinShifts", "defaultMaxShifts") VALUES ('role_pgy3', 'prog_demo', 'PGY-3', 3, 14, 16);
 INSERT INTO "Role" ("id", "programId", "name", "level", "defaultMinShifts", "defaultMaxShifts") VALUES ('role_rot', 'prog_demo', 'Off-service rotator', 1, 7, 8);
+INSERT INTO "Role" ("id", "programId", "name", "level", "defaultMinShifts", "defaultMaxShifts", "periodic") VALUES ('role_periodic', 'prog_demo', 'Periodic Participant', 0, 0, 0, true);
 INSERT INTO "ShiftCategory" ("id", "programId", "name", "sortOrder", "isNight", "balanceGroup") VALUES ('cat_day', 'prog_demo', 'Day', 0, false, NULL);
 INSERT INTO "ShiftCategory" ("id", "programId", "name", "sortOrder", "isNight", "balanceGroup") VALUES ('cat_eve', 'prog_demo', 'Evening', 1, false, 'Evening');
 INSERT INTO "ShiftCategory" ("id", "programId", "name", "sortOrder", "isNight", "balanceGroup") VALUES ('cat_swing', 'prog_demo', 'Swing', 2, false, 'Evening');

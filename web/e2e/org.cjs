@@ -41,8 +41,8 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok((await p.locator("body").innerText()).includes("St. Luke's EM is set up"), "the console says the customer is set up");
   const sys = await one(`SELECT s.id, p.id AS pid FROM "System" s JOIN "Program" p ON p."systemId" = s.id WHERE s.name = $1`, ["St. Luke's EM"]);
   ok(!!sys && (await one(`SELECT count(*)::int n FROM "SystemAdmin" WHERE "systemId" = $1`, [sys.id])).n === 1, "the system, its first group and its system administrator exist");
-  const empty = await one(`SELECT (SELECT count(*) FROM "Rule" WHERE "programId" = $1)::int + (SELECT count(*) FROM "Role" WHERE "programId" = $1)::int + (SELECT count(*) FROM "ShiftCategory" WHERE "programId" = $1)::int AS n`, [sys.pid]);
-  ok(empty.n === 0, "the new group starts empty: no rules, roles or shift categories");
+  const empty = await one(`SELECT (SELECT count(*) FROM "Rule" WHERE "programId" = $1)::int + (SELECT count(*) FROM "Role" WHERE "programId" = $1 AND NOT periodic)::int + (SELECT count(*) FROM "ShiftCategory" WHERE "programId" = $1)::int AS n`, [sys.pid]);
+  ok(empty.n === 0, "the new group starts empty: no rules, roles or shift categories (only the Periodic Participant role every group has)");
   await Promise.all([p.waitForURL((u) => u.search.includes("no+longer+shown") || u.search.includes("no%20longer%20shown")), p.getByRole("button", { name: /hide it/ }).click()]);
   ok(!(await p.getByTestId("reveal").count()), "the password is hidden once dismissed");
 
@@ -142,7 +142,8 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.waitForURL("**/system*notice=*");
   ok((await p.locator("body").innerText()).includes("with a copy of 1 institution(s), 1 role(s), 1 shift category"), "a group can start with a copy of another group's setup");
   const copy = await one(`SELECT id FROM "Program" WHERE name = $1`, ["St. Luke's Copy"]);
-  const cnt = async (t, pid) => (await one(`SELECT count(*)::int n FROM "${t}" WHERE "programId" = $1`, [pid])).n;
+  // (19 Dec 2026) every group has its Periodic Participant role: not counted here
+  const cnt = async (t, pid) => (await one(`SELECT count(*)::int n FROM "${t}" WHERE "programId" = $1${t === "Role" ? " AND NOT periodic" : ""}`, [pid])).n;
   ok((await one(`SELECT count(*)::int n FROM "Institution" WHERE "programId" = $1 AND "shortCode" = 'SLM'`, [copy.id])).n === 1 && (await cnt("Role", copy.id)) === 1 && (await cnt("Rule", copy.id)) === 0 && (await cnt("Participant", copy.id)) === 0,
     "its own copy of the institution and the role, and no rules or people");
 

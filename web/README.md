@@ -187,6 +187,40 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**Periodic participants, no lateral swaps, posted shifts, asking to change your details (19 Dec 2026).**
+* **Periodic participants.** A participant's form has **This person is a periodic participant** (around for a month or
+  less, sporadically, or on recurring but infrequent shifts). Their page then has **Periodic participant: availability**:
+  dates and date ranges (a single date: leave the last day empty), each with its own minimum and maximum number of
+  shifts; recurring days (weekdays, every week or the 1st-5th / last of the month, optionally from / until), with a
+  minimum and maximum in each interval; only some institutions and some shifts (optional); shifts on or off on a date.
+  Stored by date, so it can cross interval lines: they are put on every draft interval (nothing published) their days
+  fall in, automatically, when the interval is created or changed and when their availability changes, with the
+  group's **Periodic Participant** role (every group has one: made by migration 0028 for existing groups and by the app
+  for new, copied and cleared ones; it is the only role a periodic participant can have, and only they can have it), and
+  taken off again when no longer covered. Their shifts on / off are copied into the interval (`ShiftOnOff.periodic`).
+  Compiling: "cannot work" on every day they are not available; their number of shifts is the sum of the ranges' and
+  the recurring days' minimums and maximums; each range gets a hard "at least / at most" count over its days, and the
+  recurring days one over those days not inside a range. A range that crosses into another interval keeps one minimum
+  and maximum: shifts already published for it in the other interval are taken off, and the rest is shared by the days
+  in each interval not yet published (the minimum rounded down, the maximum up). Vacation and days off are added for
+  them as for anyone. Group rules apply. (`src/lib/periodic.ts`, `tests/periodic-check.ts`.)
+* **No lateral swaps.** A swap search asks what the requester needs to be off for each shift: **just this shift's time**
+  (the default), **these shift types that day too** (ticked), or **the whole day**; no suggestion gives them a shift
+  back inside it (another 6 am shift that day, say). Engine: `Swaps.blocks`, `offs` on each target.
+* **Posted shifts.** On the system console a system administrator turns **Posted shifts** on for a group (off by
+  default; turning it off takes every posting down). Participants then have **Post to the group** on their upcoming
+  published shifts: the shift stays theirs; the calendar marks it with an asterisk and has a **Posted shifts** filter
+  (`?posted=1`), and swap searches look at posted shifts first (also past the usual two-week window) and rank a swap
+  that takes one ahead of others breaking no more hard rules. A posting comes down when the shift changes hands or
+  moves (a swap or an edit) or with **Take down**. (`ScheduledShift.postedAt`, `Program.allowPostedShifts`.)
+* **Asking to change your name, email or phone.** On **Your account** a participant asks for a change; group
+  administrators are told, and approve or deny it on the participant's page (**Requests to update their details**).
+  Approving changes the participant and the name and email of their sign-in (they then sign in with the new email). One
+  waiting request at a time; a new one replaces it. (`ProfileRequest`.)
+* Backup days: choosing a backup now uses the same availability test as checking one (a "cannot work" day the 24-hour
+  backup runs into counts), so the engine no longer picks a backup its own check refuses.
+* Alerts by email or text and reminders before shifts: left for later.
+
 **No solo nights: at least n nights in a row (19 Dec 2026).** Rule kind **Min nights in a row** (`min_nights_in_a_row`,
 hard or soft, any scope, under Nights). Every run of nights is at least n long. A run on the interval's last days may stop
 at its end only when the person's role in the next interval can carry it on: that role works in the department (more than
@@ -806,6 +840,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
     npm run db:reset && npx tsx tests/roles-check.ts  # 21 checks: roles from the assignment, role institutions, the next interval's shifts and the roles before and after in the engine input, a real run across both boundaries
+    npm run db:reset && npx tsx tests/periodic-check.ts      # periodic participants: put on intervals, compiled, scheduled within their days and counts
+    npm run db:reset && node e2e/round-dec19.cjs             # posted shifts, what a swap requester needs off, profile change requests, periodic participants, in a browser
     npm run db:reset && npx tsx tests/rotation-roles-check.ts  # role rules about days of the interval, a share of shifts, a 0-hour role: from the database to the engine, and a real run
     npm run db:reset && node e2e/roles.cjs            # 29 checks: no role on the profile, the role on the assignment, role institutions and "defined by role", a role's rules by AI chat, archiving an interval
     npm run db:reset && npx tsx tests/exam-check.ts   # 19 checks: an exam shift on four special days, exactly one each, compiled, scheduled, saved (about 2 minutes)

@@ -24,6 +24,7 @@ export async function CalendarPage({ s, sp, base }: { s: Session; sp: SP; base: 
     hl: many(sp.hl).filter((p) => ids.has(p)),
     fade: one(sp.fade) === "1",
     open: one(sp.open) !== "0",
+    posted: data.posting && one(sp.posted) === "1",
   };
   const month = (m: string) => `${base}?view=${data.view}&mode=month&m=${m}`;
   // published schedules in view that this person may change (an administrator of the group, or of its system)

@@ -177,4 +177,53 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not no["ok"] and no["breaches"], no
     print(f"4. swaps.py: {len(out['suggestions'])} suggestions; --moves passes the best one and refuses giving it to "
           f"{P.by_id[bad_to].name} ({no['breaches'][0]})")
+# 5. no lateral swaps (19 Dec 2026): the requester is never given a shift inside what they asked to be off; posted
+#    shifts are looked at first and rank ahead
+lat = {"shift": 0, "types": 0, "day": 0}
+cats = sorted({s.cat for s in P.slot_list})
+for rid, s in targets[:6]:
+    for scope in ("shift", "types", "day"):
+        S = Swaps(P, A, bdays)
+        t = S.shift_item(next(k for k in A[rid] if P.slots[k].day == s.day and P.slots[k].name == s.name))
+        off = {"item": t, "scope": scope, "cats": [c for c in cats if c != t.cat][:1] if scope == "types" else []}
+        out = S.suggest(rid, t, top=50, seconds=4, offs=[off])
+        for sg in out["suggestions"]:
+            for tr in sg["transfers"]:
+                if tr["to"] == rid:
+                    x = S.find_item(tr["from"], tr["item"])
+                    assert not Swaps.blocks(off, x), (scope, tr)
+                    lat[scope] += 1
+        if scope == "day":
+            assert not any(tr["to"] == rid and tr["item"]["day"] == t.day for sg in out["suggestions"] for tr in sg["transfers"])
+# the old search would have given back overlapping shifts on that very day for some of these
+S = Swaps(P, A, bdays)
+had = 0
+for rid, s in targets[:6]:
+    t = S.shift_item(next(k for k in A[rid] if P.slots[k].day == s.day and P.slots[k].name == s.name))
+    for b in P.residents:
+        for x in S.items_of(b.id, "shift"):
+            if b.id != rid and x.day == t.day and x.start < t.end and t.start < x.end and x.key != t.key:
+                had += 1
+print(f"5. no lateral swaps: {sum(lat.values())} shifts given back to requesters ({lat}), none inside what they asked off "
+      f"({had} overlapping shifts on those days that are never offered back)")
+# posted: someone posts a shift a requester could take; suggestions taking it come first among those breaking nothing
+found_posted = 0
+for rid, s in targets[:6]:
+    S = Swaps(P, A, bdays)
+    t = S.shift_item(next(k for k in A[rid] if P.slots[k].day == s.day and P.slots[k].name == s.name))
+    base_out = S.suggest(rid, t, top=50, seconds=4)
+    two = [sg for sg in base_out["suggestions"] if sg["kind"] == "2-way swap" and not sg["hard"]]
+    if not two:
+        continue
+    last = two[-1]
+    giver = next(tr for tr in last["transfers"] if tr["to"] == rid)
+    x = S.find_item(giver["from"], giver["item"])
+    S2 = Swaps(P, A, bdays)
+    S2.post(giver["from"], x)
+    out = S2.suggest(rid, t, top=50, seconds=4)
+    clean = [sg for sg in out["suggestions"] if not sg["hard"]]
+    assert clean and clean[0]["posted"] >= 1 and any("posted shift" in tg for tg in clean[0]["tags"]), clean[0]
+    found_posted += 1
+assert found_posted
+print(f"6. posted shifts: for {found_posted} requests, a swap taking a posted shift ranks first among those breaking no rule")
 print("ALL SWAP TESTS PASSED")

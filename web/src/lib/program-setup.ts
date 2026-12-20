@@ -1,5 +1,6 @@
 // Starting a program: the first-time setup of a new site, the starting contents of an empty
 // program, the made-up demo program, and "start over".
+import { ensurePeriodicRole } from "./periodic";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
@@ -47,7 +48,8 @@ export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
     instMap.set(i.id, n.id);
     for (const a of i.areas) areaMap.set(a.id, (await tx.area.create({ data: { institutionId: n.id, name: a.name, shortCode: a.shortCode } })).id);
   }
-  for (const r of roles) roleMap.set(r.id, (await tx.role.create({ data: { programId: toId, name: r.name, level: r.level, defaultMinShifts: r.defaultMinShifts, defaultMaxShifts: r.defaultMaxShifts, contractUnit: r.contractUnit, defaultMinHours: r.defaultMinHours, defaultMaxHours: r.defaultMaxHours, active: r.active } })).id);
+  const periodicRole = await ensurePeriodicRole(tx, toId);       // every group has one (19 Dec 2026): not copied twice
+  for (const r of roles) if (r.periodic) roleMap.set(r.id, periodicRole.id); else roleMap.set(r.id, (await tx.role.create({ data: { programId: toId, name: r.name, level: r.level, defaultMinShifts: r.defaultMinShifts, defaultMaxShifts: r.defaultMaxShifts, contractUnit: r.contractUnit, defaultMinHours: r.defaultMinHours, defaultMaxHours: r.defaultMaxHours, active: r.active } })).id);
   for (const c of cats) catMap.set(c.id, (await tx.shiftCategory.create({ data: { programId: toId, name: c.name, sortOrder: c.sortOrder, isNight: c.isNight, balanceGroup: c.balanceGroup, color: c.color } })).id);
   let nShifts = 0;
   for (const sh of shifts) {
@@ -61,7 +63,7 @@ export async function copyGroupSetup(tx: Tx, fromId: string, toId: string) {
     if (grid.length) await tx.shiftRole.createMany({ data: grid });
     nShifts++;
   }
-  return { institutions: insts.length, roles: roles.length, categories: cats.length, shifts: nShifts };
+  return { institutions: insts.length, roles: roles.filter((r: { periodic: boolean }) => !r.periodic).length, categories: cats.length, shifts: nShifts };
 }
 
 /** Load the made-up demo program (18 people, two hospitals, one interval ready to schedule). Only into a database with no programs. */
@@ -117,6 +119,7 @@ export async function runFirstSetup(input: SetupInput): Promise<SetupResult> {
       const code = await shortCode(tx, programName || "My program");
       const system = await tx.system.create({ data: { name: programName || "My program", shortCode: code } });
       program = await tx.program.create({ data: { systemId: system.id, name: programName || "My program", shortCode: code, timezone: input.timezone || "America/Chicago" } });
+      await ensurePeriodicRole(tx, program.id);
       await addProgramDefaults(tx, program.id);
     } else if (input.start === "demo") {
       await tx.program.update({ where: { id: program.id }, data: { timezone: input.timezone || program.timezone } });
@@ -168,5 +171,6 @@ export async function wipeProgram(programId: string, opts: { defaults?: boolean 
     await tx.$executeRaw`DELETE FROM "ShiftCategory" WHERE "programId" = ${p}`;
     for (const { userId } of leaving) await retireIfNoAccess(tx, userId);       // people left with no access anywhere lose their sign-in
     if (opts.defaults) await addProgramDefaults(tx, p);
+    await ensurePeriodicRole(tx, p);                                 // every group has one, even an emptied one (19 Dec 2026)
   }, { timeout: 60_000 });
 }

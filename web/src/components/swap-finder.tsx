@@ -78,12 +78,15 @@ export function SwapFinder({ rowIds, mode, names, you, done, onReset, requestId 
 }) {
   const router = useRouter();
   const [res, setRes] = useState<Any>(null);
+  // (19 Dec 2026) what they need to be off for each shift: no lateral swaps back into it
+  const [offs, setOffs] = useState<{ scope: "shift" | "types" | "day"; categoryIds: string[] }[]>(() => rowIds.map(() => ({ scope: "shift", categoryIds: [] })));
+  const [offsChanged, setOffsChanged] = useState(false);
   const [pick, setPick] = useState<{ list: "all" | number; i: number } | null>(null);
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const key = rowIds.join(",");
-  const search = () => { setRes(null); setPick(null); setMsg(null); start(async () => setRes(await findSwaps(rowIds))); };
+  const search = () => { setRes(null); setPick(null); setMsg(null); setOffsChanged(false); start(async () => setRes(await findSwaps(rowIds, offs))); };
   useEffect(search, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finish = (text: string) => { router.push(`${done}${done.includes("?") ? "&" : "?"}notice=${encodeURIComponent(text)}`); router.refresh(); };
@@ -113,8 +116,35 @@ export function SwapFinder({ rowIds, mode, names, you, done, onReset, requestId 
       onMake={(anyway) => make(ids, sg, anyway)} />
   ));
   const clean = S.filter((x) => !x.hard?.length).length;
+  const cats = (res.categories ?? []) as { id: string; name: string }[];
+  const setOff = (i: number, o: Partial<{ scope: "shift" | "types" | "day"; categoryIds: string[] }>) => {
+    setOffs((xs) => xs.map((x, j) => (j === i ? { ...x, ...o } : x))); setOffsChanged(true);
+  };
   return (
     <div className="space-y-4" data-testid="swap-finder">
+      <Card className="space-y-2 p-3" data-testid="off-scope">
+        <div className="text-sm font-medium">{mode === "resident" ? "What do you need to be off?" : "What do they need to be off?"} <span className="font-normal text-muted">Suggestions never give a shift back inside it.</span></div>
+        {T.map((t, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="off-target">
+            <span className="min-w-40 font-medium">{t.name} on {t.label}</span>
+            <label className="inline-flex items-center gap-1"><input type="radio" name={`off-${i}`} checked={offs[i]?.scope === "shift"} onChange={() => setOff(i, { scope: "shift" })} data-testid="off-shift" />Just this shift&apos;s time</label>
+            <label className="inline-flex items-center gap-1"><input type="radio" name={`off-${i}`} checked={offs[i]?.scope === "types"} onChange={() => setOff(i, { scope: "types" })} data-testid="off-types" />These shift types that day too</label>
+            <label className="inline-flex items-center gap-1"><input type="radio" name={`off-${i}`} checked={offs[i]?.scope === "day"} onChange={() => setOff(i, { scope: "day" })} data-testid="off-day" />The whole day</label>
+            {offs[i]?.scope === "types" && (
+              <span className="flex flex-wrap gap-2" data-testid="off-cats">
+                {cats.map((c) => (
+                  <label key={c.id} className="inline-flex items-center gap-1 text-[13px]">
+                    <input type="checkbox" checked={offs[i].categoryIds.includes(c.id)} aria-label={`Off ${c.name} shifts that day`}
+                      onChange={() => setOff(i, { categoryIds: offs[i].categoryIds.includes(c.id) ? offs[i].categoryIds.filter((x) => x !== c.id) : [...offs[i].categoryIds, c.id] })} />{c.name}
+                  </label>
+                ))}
+              </span>
+            )}
+          </div>
+        ))}
+        {offsChanged && <Button size="sm" disabled={pending} onClick={search} data-testid="off-search">Search with these</Button>}
+        {res.postedCount > 0 && <p className="text-xs text-muted" data-testid="posted-note">{res.postedCount} shift{res.postedCount === 1 ? " is" : "s are"} posted to the group by people willing to trade: swaps that take one are listed first.</p>}
+      </Card>
       <p className="text-sm text-muted">
         {mode === "resident" ? "Your" : `${names[owner]}'s`} {T.map((t, i) => <span key={i}>{i ? ", " : ""}<b>{t.name}{t.kind === "backup" ? " (backup)" : ""}</b> on <b>{t.label}</b></span>)}.
         {" "}{S.length ? `${S.length} option${S.length === 1 ? "" : "s"}${multi ? " covering all of them together (each a package checked as a whole, with every part made)" : ""}, best first: ${clean} break${clean === 1 ? "s" : ""} no hard rule.` : ""}
