@@ -30,7 +30,7 @@ const LABELS: Record<string, string> = {
   match: "Which shifts count", op: "At most or at least", unit: "Count", per: "Over", first: "After or before what", direction: "Direction",
   within: "Within this many days", then: "Shifts not allowed then",
   pct: "Percent", first_institution_id: "First at", first_pct: "For this percent of the interval's days", then_institution_id: "Then at",
-  part: "Which days", except_last_day: "Except the interval's last day (they can work it)", when: "Which day",
+  part: "Which days", except_last_day: "Except the interval's last day (they can work it)", plus_days: "And this many days more (optional)", when: "Which day",
 };
 const ENUMS: Record<string, Record<string, string>> = {
   op: { max: "At most", min: "At least" },

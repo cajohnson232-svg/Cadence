@@ -405,7 +405,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       if (k < n) dayRule(res, prules, r, { label: `not at ${site(a)} from ${ymd(addDays(start, k))} (${insts[b].name} then)`, sites: [site(a)], from_day: k });
     }
     for (const r of rulesFor(p, sites, ["interval_days_off"], true)) {   // days off counted from the start or end
-      const d = r.params.days != null ? Math.min(n, Number(r.params.days)) : partDays(Number(r.params.pct));
+      const d = Math.min(n, (r.params.days != null ? Number(r.params.days) : partDays(Number(r.params.pct))) + Number(r.params.plus_days ?? 0));   // plus_days: and N days more (20 Dec 2026)
       if (r.params.part === "last") dayRule(res, prules, r, { from_day: n - d, to_day: n - 1 - (r.params.except_last_day ? 1 : 0) });
       else dayRule(res, prules, r, { from_day: 0, to_day: d - 1 });
     }

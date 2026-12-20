@@ -1529,7 +1529,7 @@
         "ROLE",
         "PARTICIPANT"
       ],
-      "solverNote": "No shift on the first (or last) N calendar days of each interval, or on the first (or last) percentage of its days, rounded to the nearest whole day (a half day rounds up). \"Except the last day\" keeps the interval's very last day workable. A shift belongs to the calendar day it starts on.",
+      "solverNote": "No shift on the first (or last) N calendar days of each interval, or on the first (or last) percentage of its days, rounded to the nearest whole day (a half day rounds up), and optionally a few days more (\"plus days\", e.g. the first 50% and the day after it). \"Except the last day\" keeps the interval's very last day workable. A shift belongs to the calendar day it starts on.",
       "params": {
         "type": "object",
         "properties": {
@@ -1551,6 +1551,11 @@
           },
           "except_last_day": {
             "type": "boolean"
+          },
+          "plus_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14
           }
         },
         "required": [

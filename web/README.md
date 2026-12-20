@@ -187,6 +187,18 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**UAMS launched (20 Dec 2026, migration 0029).** A system, **UAMS Residency Program**, with **UAMS Attendings** (role
+Attending), **UAMS APPs** and **UAMS Residents**, each with its Periodic Participant role. UAMS Residents has institutions
+UAMS and ACH (America/Chicago); shift types Day (0), Evening (1), MID (1), Night (2, the only night type); 18 shifts from
+Cade's list (the four weekday "12" shifts left out), 1 person each; 27 rotation roles counted in shifts (department roles
+at UAMS on its Intern or Upper Level shifts; off-service roles with no institution and no shifts) and their 45 rules
+(no evening/MID/night before vacation and no day after it on the -V roles; the day before / after the rotation, with MID
+standing in for swing; the first half of the interval and the day after it off on P1 - Peds ED/UAMS ED); and UT Houston
+residents' 21 whole-program rules (less the seven tied to UT Houston's own shifts: the Block 9 ITE Exam and the Dugout).
+No role is eligible for the two ACH shifts, so they stay open until one is. People are added in the app (Import
+people), not in the migration: the repository is public. `interval_days_off` gained **plus days** ("and the day after
+it"). Check: `tests/uams-check.ts` (on a UT Houston stand-in with 0029).
+
 **Periodic participants, no lateral swaps, posted shifts, asking to change your details (19 Dec 2026).**
 * **Periodic participants.** A participant's form has **This person is a periodic participant** (around for a month or
   less, sporadically, or on recurring but infrequent shifts). Their page then has **Periodic participant: availability**:

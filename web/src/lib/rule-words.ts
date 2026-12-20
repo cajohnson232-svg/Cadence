@@ -68,7 +68,8 @@ export function describeGeneral(template: string, p: Any, names: Record<string, 
     return `Works at ${nm(p.first_institution_id)} for the first ${p.first_pct ?? "?"}% of the interval's calendar days, then at ${nm(p.then_institution_id)}`;
   if (template === "interval_days_off") {
     const what = p.days != null ? `${p.days} calendar ${plural(Number(p.days), "day")}` : `${p.pct ?? "?"}% of the calendar days`;
-    return `Off for the ${p.part === "last" ? "last" : "first"} ${what} of the interval` + (p.part === "last" && p.except_last_day ? ", except its last day (which they can work)" : "");
+    const more = p.plus_days ? ` and the ${Number(p.plus_days) === 1 ? "day" : `${p.plus_days} days`} ${p.part === "last" ? "before" : "after"} ${p.days != null ? "them" : "it"}` : "";
+    return `Off for the ${p.part === "last" ? "last" : "first"} ${what} of the interval${more}` + (p.part === "last" && p.except_last_day ? ", except its last day (which they can work)" : "");
   }
   if (template === "rotation_boundary") {
     const cats = (p.category_ids ?? []).map(nm);
