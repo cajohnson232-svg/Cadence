@@ -4,14 +4,16 @@
 --   * four shift types: Day (0), Evening (1), MID (1), Night (2, the only night type)
 --   * 18 shifts from Cade's shift list (the four "... 12" weekday 12-hour shifts left out), 1 person each
 --   * 27 rotation roles counted in shifts per interval. Roles in the department are at UAMS and work its Intern shifts (P1) or its
---     Upper Level shifts (P2, P3, CP3); the rest have no institution and no shifts. Cade's second "P3 - UAMS ED-V" (11 shifts,
+--     Upper Level shifts (P2, P3, CP3); the upper-level UAMS ED and UAMS ED-V roles also work ACH MID and ACH night, which are
+--     open by role wherever a person is assigned (so those roles stay "institution defined by role", UAMS); the rest have no
+--     institution and no shifts. Cade's second "P3 - UAMS ED-V" (11 shifts,
 --     among the chief roles) is named "CP3 - UAMS ED-V". "Must take into account the interval assignments before and after ..."
 --     is the group's own hard rules, which reach into the intervals before and after, as for UT Houston: no rule of its own.
 --   * their rules, published, with Cade's wording: no evening, MID or night the day before vacation (hard) and no day shift the
 --     day after it (moderate) on the -V roles; the day before / after the rotation (swing = MID at UAMS); the first half of the
 --     interval and the day after it off on P1 - Peds ED/UAMS ED
---   * UT Houston residents' whole-program rules as they stand today (10 hard, 11 soft), less the seven tied to UT Houston's own
---     shifts (the Block 9 ITE Exam rules and staffing the Dugout)
+--   * UT Houston residents' whole-program rules as they stand today (8 hard, 10 soft), less the seven tied to UT Houston's own
+--     shifts (the Block 9 ITE Exam rules and staffing the Dugout) and the three Wednesday-night rules
 -- People are added from the app (Import people), not here: this repository is public. Only on a database with UT Houston's
 -- residents group and Cade's account; fixed ids, added once.
 DO $$
@@ -42,25 +44,25 @@ INSERT INTO "ShiftCategory" ("id", "programId", "name", "sortOrder", "isNight") 
   ('uams_cat_mid', 'uams_residents', 'MID', 1, false),
   ('uams_cat_night', 'uams_residents', 'Night', 2, true);
 
-INSERT INTO "Shift" ("id", "programId", "institutionId", "categoryId", "name", "startMinute", "durationMinutes", "daysOfWeek", "minParticipants", "maxParticipants") VALUES
-  ('uams_sh_day_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South', 420, 540, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_day_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North', 420, 540, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_day_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South Int', 360, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_day_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North Int', 360, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_eve_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve South', 900, 540, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_eve_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve North', 900, 540, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_eve_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve South Int', 840, 600, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_eve_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve North Int', 840, 600, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_night_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South', 1380, 480, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_night_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North', 1380, 480, ARRAY[0,1,2,3,4]::int[], 1, 1),
-  ('uams_sh_night_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South Int', 1320, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_night_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North Int', 1320, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_day_south_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South WE', 420, 720, ARRAY[5,6]::int[], 1, 1),
-  ('uams_sh_day_north_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North WE', 420, 720, ARRAY[5,6]::int[], 1, 1),
-  ('uams_sh_night_south_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South WE', 1140, 720, ARRAY[5,6]::int[], 1, 1),
-  ('uams_sh_night_north_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North WE', 1140, 720, ARRAY[5,6]::int[], 1, 1),
-  ('uams_sh_ach_mid', 'uams_residents', 'uams_inst_ach', 'uams_cat_mid', 'ACH MID', 780, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1),
-  ('uams_sh_ach_night', 'uams_residents', 'uams_inst_ach', 'uams_cat_night', 'ACH night', 1260, 540, ARRAY[1,2]::int[], 1, 1);
+INSERT INTO "Shift" ("id", "programId", "institutionId", "categoryId", "name", "startMinute", "durationMinutes", "daysOfWeek", "minParticipants", "maxParticipants", "anyInstitution") VALUES
+  ('uams_sh_day_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South', 420, 540, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_day_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North', 420, 540, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_day_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South Int', 360, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_day_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North Int', 360, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_eve_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve South', 900, 540, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_eve_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve North', 900, 540, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_eve_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve South Int', 840, 600, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_eve_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_evening', 'Eve North Int', 840, 600, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_night_south', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South', 1380, 480, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_night_north', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North', 1380, 480, ARRAY[0,1,2,3,4]::int[], 1, 1, false),
+  ('uams_sh_night_south_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South Int', 1320, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_night_north_int', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North Int', 1320, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, false),
+  ('uams_sh_day_south_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day South WE', 420, 720, ARRAY[5,6]::int[], 1, 1, false),
+  ('uams_sh_day_north_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_day', 'Day North WE', 420, 720, ARRAY[5,6]::int[], 1, 1, false),
+  ('uams_sh_night_south_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night South WE', 1140, 720, ARRAY[5,6]::int[], 1, 1, false),
+  ('uams_sh_night_north_we', 'uams_residents', 'uams_inst_uams', 'uams_cat_night', 'Night North WE', 1140, 720, ARRAY[5,6]::int[], 1, 1, false),
+  ('uams_sh_ach_mid', 'uams_residents', 'uams_inst_ach', 'uams_cat_mid', 'ACH MID', 780, 540, ARRAY[0,1,2,3,4,5,6]::int[], 1, 1, true),
+  ('uams_sh_ach_night', 'uams_residents', 'uams_inst_ach', 'uams_cat_night', 'ACH night', 1260, 540, ARRAY[1,2]::int[], 1, 1, true);
 
 INSERT INTO "Role" ("id", "programId", "name", "level", "contractUnit", "defaultMinShifts", "defaultMaxShifts", "active") VALUES
   ('uams_role_p1_intro', 'uams_residents', 'P1 - Intro to EM', 1, 'SHIFTS', 0, 0, true),
@@ -321,8 +323,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_p2_uams_ed', true, 0),
   ('uams_sh_night_south_we', 'uams_role_p2_uams_ed', true, 0),
   ('uams_sh_night_north_we', 'uams_role_p2_uams_ed', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_p2_uams_ed', false, 0),
-  ('uams_sh_ach_night', 'uams_role_p2_uams_ed', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_p2_uams_ed', true, 0),
+  ('uams_sh_ach_night', 'uams_role_p2_uams_ed', true, 0),
   ('uams_sh_day_south', 'uams_role_p2_uams_ed_v', true, 0),
   ('uams_sh_day_north', 'uams_role_p2_uams_ed_v', true, 0),
   ('uams_sh_day_south_int', 'uams_role_p2_uams_ed_v', false, 0),
@@ -339,8 +341,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_p2_uams_ed_v', true, 0),
   ('uams_sh_night_south_we', 'uams_role_p2_uams_ed_v', true, 0),
   ('uams_sh_night_north_we', 'uams_role_p2_uams_ed_v', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_p2_uams_ed_v', false, 0),
-  ('uams_sh_ach_night', 'uams_role_p2_uams_ed_v', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_p2_uams_ed_v', true, 0),
+  ('uams_sh_ach_night', 'uams_role_p2_uams_ed_v', true, 0),
   ('uams_sh_day_south', 'uams_role_p2_va_micu', false, 0),
   ('uams_sh_day_north', 'uams_role_p2_va_micu', false, 0),
   ('uams_sh_day_south_int', 'uams_role_p2_va_micu', false, 0),
@@ -429,8 +431,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_p3_uams_ed', true, 0),
   ('uams_sh_night_south_we', 'uams_role_p3_uams_ed', true, 0),
   ('uams_sh_night_north_we', 'uams_role_p3_uams_ed', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_p3_uams_ed', false, 0),
-  ('uams_sh_ach_night', 'uams_role_p3_uams_ed', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_p3_uams_ed', true, 0),
+  ('uams_sh_ach_night', 'uams_role_p3_uams_ed', true, 0),
   ('uams_sh_day_south', 'uams_role_p3_uams_ed_v', true, 0),
   ('uams_sh_day_north', 'uams_role_p3_uams_ed_v', true, 0),
   ('uams_sh_day_south_int', 'uams_role_p3_uams_ed_v', false, 0),
@@ -447,8 +449,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_p3_uams_ed_v', true, 0),
   ('uams_sh_night_south_we', 'uams_role_p3_uams_ed_v', true, 0),
   ('uams_sh_night_north_we', 'uams_role_p3_uams_ed_v', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_p3_uams_ed_v', false, 0),
-  ('uams_sh_ach_night', 'uams_role_p3_uams_ed_v', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_p3_uams_ed_v', true, 0),
+  ('uams_sh_ach_night', 'uams_role_p3_uams_ed_v', true, 0),
   ('uams_sh_day_south', 'uams_role_p3_admin', true, 0),
   ('uams_sh_day_north', 'uams_role_p3_admin', true, 0),
   ('uams_sh_day_south_int', 'uams_role_p3_admin', false, 0),
@@ -519,8 +521,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_cp3_uams_ed', true, 0),
   ('uams_sh_night_south_we', 'uams_role_cp3_uams_ed', true, 0),
   ('uams_sh_night_north_we', 'uams_role_cp3_uams_ed', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_cp3_uams_ed', false, 0),
-  ('uams_sh_ach_night', 'uams_role_cp3_uams_ed', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_cp3_uams_ed', true, 0),
+  ('uams_sh_ach_night', 'uams_role_cp3_uams_ed', true, 0),
   ('uams_sh_day_south', 'uams_role_cp3_uams_ed_v', true, 0),
   ('uams_sh_day_north', 'uams_role_cp3_uams_ed_v', true, 0),
   ('uams_sh_day_south_int', 'uams_role_cp3_uams_ed_v', false, 0),
@@ -537,8 +539,8 @@ INSERT INTO "ShiftRole" ("shiftId", "roleId", "eligible", "requiredCount") VALUE
   ('uams_sh_day_north_we', 'uams_role_cp3_uams_ed_v', true, 0),
   ('uams_sh_night_south_we', 'uams_role_cp3_uams_ed_v', true, 0),
   ('uams_sh_night_north_we', 'uams_role_cp3_uams_ed_v', true, 0),
-  ('uams_sh_ach_mid', 'uams_role_cp3_uams_ed_v', false, 0),
-  ('uams_sh_ach_night', 'uams_role_cp3_uams_ed_v', false, 0),
+  ('uams_sh_ach_mid', 'uams_role_cp3_uams_ed_v', true, 0),
+  ('uams_sh_ach_night', 'uams_role_cp3_uams_ed_v', true, 0),
   ('uams_sh_day_south', 'uams_role_cp3_admin', true, 0),
   ('uams_sh_day_north', 'uams_role_cp3_admin', true, 0),
   ('uams_sh_day_south_int', 'uams_role_cp3_admin', false, 0),
@@ -699,11 +701,8 @@ INSERT INTO "Rule" ("id", "programId", "scope", "template", "params", "level", "
   ('uams_res_days_in_a_row', 'uams_residents', 'PROGRAM', 'max_days_in_a_row', '{"n": 6, "count_academic": ["Conference"]}'::jsonb, 'HARD', NULL, NULL, NULL, 'Copied from UT Houston Residents, 20 Dec 2026.', 'SYSTEM', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_hours_off', 'uams_residents', 'PROGRAM', 'min_hours_off_between_shifts', '{"hours": 11}'::jsonb, 'HARD', NULL, NULL, 'Never schedule anyone for an 8 hour turnaround (for example a day shift and then a night shift): at least 9 hours off between shifts, for everyone. Hard rule.', 'Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_no_solo_nights', 'uams_residents', 'PROGRAM', 'min_nights_in_a_row', '{"n": 2}'::jsonb, 'HARD', NULL, NULL, 'No isolated or "solo" night shifts. The only time this is acceptable is when their next interval is guaranteed to be an EM block (guaranteed based on their next interval role that they could continue to be on nights). Additionally, built into this, the minimum number of nights in a row should be two.', 'A run ending on the block''s last day may stop there only when the next interval''s role can carry it on nights. Copied from UT Houston Residents, 20 Dec 2026.', 'MANUAL', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
-  ('uams_res_wed_nights_max2', 'uams_residents', 'PROGRAM', 'count', '{"n": 2, "op": "max", "per": "window", "unit": "shifts", "match": {"nights": true, "weekdays": [2]}}'::jsonb, 'HARD', NULL, NULL, 'Maximum 2 Wednesday nights within an interval (hard constraint).', 'A Wednesday night is the night shift that starts on Wednesday. Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
-  ('uams_res_vacation_wed_night_max1', 'uams_residents', 'PROGRAM', 'count', '{"n": 1, "op": "max", "per": "window", "unit": "shifts", "match": {"nights": true, "weekdays": [2]}, "only_with_vacation": true}'::jsonb, 'HARD', NULL, NULL, 'If someone has assigned vacation during a block (different from other "Required days off"), then they can only work one wednesday night maximum that block, hard constraint.', 'Applies to people with approved vacation during the interval; required time off is not vacation. Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_calendar_day_off', 'uams_residents', 'PROGRAM', 'calendar_day_off', '{"n": 1, "days": 7}'::jsonb, 'SOFT', 10, 1, 'Strong preference / high priority for one full calendar day off every rolling 7 day period.', 'Midnight to midnight with no shift time and no academic time; the morning a night shift ends is not a day off. Alongside the hard 24-hours-free rule. Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_whole_weekend_off', 'uams_residents', 'PROGRAM', 'calendar_weekend_off', '{"n": 1}'::jsonb, 'SOFT', 10, 1, 'At least one full calendar weekend (Saturday and Sunday) off per interval with no scheduled work time on the calendar day (soft constraint, high priority).', 'A Friday night shift that ends Saturday morning uses that weekend. Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
-  ('uams_res_wed_nights_pref1', 'uams_residents', 'PROGRAM', 'count', '{"n": 1, "op": "max", "per": "window", "unit": "shifts", "match": {"nights": true, "weekdays": [2]}}'::jsonb, 'SOFT', 10, 1, 'Strong preference / high priority for only 1 Wednesday night per interval.', 'A Wednesday night is the night shift that starts on Wednesday. Copied from UT Houston Residents, 20 Dec 2026.', 'AI_ASSISTED', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_forward_rotation', 'uams_residents', 'PROGRAM', 'forward_rotation', '{}'::jsonb, 'SOFT', 10, 1, NULL, 'Copied from UT Houston Residents, 20 Dec 2026.', 'SYSTEM', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_three_nights_pref', 'uams_residents', 'PROGRAM', 'min_nights_in_a_row', '{"n": 3}'::jsonb, 'SOFT', 10, 1, 'As a separate soft rule with a high priority level (1 or 2), the preferred minimum number of nights in a row should be three night shifts.', 'Priority 1, weight 10: each missing night in a run shorter than 3 counts. Copied from UT Houston Residents, 20 Dec 2026.', 'MANUAL', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
   ('uams_res_balance', 'uams_residents', 'PROGRAM', 'balance_shift_categories', '{"tolerance_shifts": 1}'::jsonb, 'SOFT', 10, 2, NULL, 'Copied from UT Houston Residents, 20 Dec 2026.', 'SYSTEM', 'PUBLISHED', true, now(), 'cmwjx5zv0000k01p14j628sbw', 'cmwjx5zv0000k01p14j628sbw', now(), now()),
