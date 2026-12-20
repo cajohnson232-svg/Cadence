@@ -187,6 +187,10 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**UAMS: only periodic participants on Wednesday day shifts (20 Dec 2026, migration 0030).** A hard rule on every UAMS
+Residents role but Periodic Participant: no Day shift that starts on a Wednesday (`uams_res_wed_day_periodic_only`;
+replaces the same rule first made from the app). A role added later is not covered until it is ticked on the rule.
+
 **Two tabs, two groups (20 Dec 2026).** The group someone works in is kept per browser, so switching groups in one tab
 moves every other tab. Each page now stamps every save with the group it is showing (`components/group-stamp.tsx`, a
 header on server actions); a save from a page showing another group than the browser's is refused before anything is

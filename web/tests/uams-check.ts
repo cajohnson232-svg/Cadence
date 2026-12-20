@@ -57,7 +57,11 @@ async function main() {
   ok(!prog.some((r) => JSON.stringify(r.params).includes('"weekdays"') || /wednesday/i.test(r.originalText ?? "")), "no Wednesday-night rules");
   ok(!prog.some((r) => JSON.stringify(r.params).includes("uth_")), "none naming UT Houston's shifts");
   const role = rules.filter((r) => r.scope === "ROLE");
-  ok(role.length === 45 && role.every((r) => r.targets.length === 1 && r.targets[0].roleId), `45 role rules, each on its role (${role.length})`);
+  const wed = role.find((r) => r.id === "uams_res_wed_day_periodic_only");
+  const others = role.filter((r) => r !== wed);
+  ok(others.length === 45 && others.every((r) => r.targets.length === 1 && r.targets[0].roleId), `45 rotation-role rules, each on its role (${others.length})`);
+  ok(!!wed && wed.level === "HARD" && wed.template === "unavailable" && JSON.stringify(wed.params) === JSON.stringify({ weekdays: [2], category_ids: ["uams_cat_day"] })
+    && wed.targets.length === 27 && !wed.targets.some((t) => t.roleId === "periodic_uams_residents"), "Wednesday day shifts: every role but Periodic Participant is kept off them (0030)");
   const peds = role.find((r) => r.template === "interval_days_off")!;
   ok(ruleText(peds.template, peds.params, {}) === "Off for the first 50% of the calendar days of the interval and the day after it", `the Peds rule in words: "${ruleText(peds.template, peds.params, {})}"`);
 
@@ -113,6 +117,7 @@ async function main() {
   ok(!sched.some((x) => x.resident === pedsId && x.cal <= 14), `Peds ED/UAMS ED: nothing before day 15 (${count(pedsId)} shifts)`);
   ok(!sched.some((x) => x.resident === edv && x.cal === 10 && /Eve|Night/.test(nameOf(x.ref))), "ED-V: no evening or night the day before vacation");
   ok(!sched.some((x) => x.resident === toBaptist && x.day === n - 1 && /Night/.test(nameOf(x.ref))), "next block Baptist: no night on the last day");
+  ok(!sched.some((x) => x.category === "Day" && x.cal % 7 === 2), "nobody (no periodic participants here) works a Wednesday day shift");
   const offService = mix.filter(([rn]) => R(rn).defaultMinShifts === 0).flatMap(([rn]) => who[rn]);
   ok(offService.every((p) => count(p) === 0), "off-service roles never scheduled");
   const open = (r.slots as Any[]).filter((x) => (x.assigned ?? []).length < (x.need ?? 1));
