@@ -187,6 +187,13 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**Two tabs, two groups (20 Dec 2026).** The group someone works in is kept per browser, so switching groups in one tab
+moves every other tab. Each page now stamps every save with the group it is showing (`components/group-stamp.tsx`, a
+header on server actions); a save from a page showing another group than the browser's is refused before anything is
+written, with a message, and the whole page reloads as the group the browser is in now (`guard` in `lib/auth.ts`). The
+other tabs are also told at once (a banner with Reload) when one tab switches groups. Pages that name their group
+explicitly (the system and company consoles) are unaffected. Check: `e2e/cross-tab.cjs`.
+
 **Temporary passwords shown where they belong (20 Dec 2026).** When a sign-in's temporary password cannot be emailed,
 it now shows only on Sign-in & access, the Participants list and the consoles, only in the group it was made for, one
 card per person (up to six; a newer password replaces that person's card), each with its own **hide it** and a **Hide

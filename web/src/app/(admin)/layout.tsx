@@ -4,6 +4,7 @@ import { signOut } from "@/app/actions";
 import { Nav } from "@/components/nav";
 import { MobileChrome } from "@/components/mobile-chrome";
 import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
+import { GroupStamp } from "@/components/group-stamp";
 import { db } from "@/lib/db";
 
 // Desktop (1024px and up): the sidebar. Phones and tablets: a top bar, a menu drawer and (phones) bottom tabs.
@@ -22,6 +23,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   );
   return (
     <div className="flex min-h-screen flex-col">
+      <GroupStamp programId={s.programId} programName={s.programName} />
       <SupportBar s={s} />
       <MobileChrome brand="Cadence" group={s.programName} bellHref="/notifications" unread={unread}
         tabs={[

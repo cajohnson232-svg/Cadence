@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { Flash } from "@/components/entity-pages";
 import { MobileChrome } from "@/components/mobile-chrome";
 import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
+import { GroupStamp } from "@/components/group-stamp";
 
 export async function ResidentShell({ s, sp, wide = false, children }: { s: Session; sp: Record<string, string | string[] | undefined>; wide?: boolean; children: React.ReactNode }) {
   const unread = await db.notification.count({ where: { userId: s.userId, readAt: null } });
@@ -14,6 +15,7 @@ export async function ResidentShell({ s, sp, wide = false, children }: { s: Sess
   const waiting = s.participantId ? await db.swapParty.count({ where: { participantId: s.participantId, decision: "PENDING", swapRequest: { status: "REQUESTED" } } }) : 0;
   return (
     <>
+      <GroupStamp programId={s.programId} programName={s.programName} />
       <SupportBar s={s} />
       <MobileChrome brand="Cadence" group={s.programName} bellHref="/notifications" unread={unread}
         tabs={[

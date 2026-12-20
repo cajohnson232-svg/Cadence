@@ -9,6 +9,7 @@ import { redirect } from "next/navigation";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
 import { db } from "./db";
+import { revalidatePath } from "next/cache";
 import { ReadOnlyError, requestState } from "./request-state";
 
 const COOKIE = "cadence_session";
@@ -152,10 +153,21 @@ async function noGroup(acc: Account | null): Promise<never> {
  *  anything: a server action is sent back with a message, and the database refuses any write it tries anyway. */
 async function guard(s: Session, opts: Opts) {
   if (s.mustChangePassword && !opts.tempPasswordOk) redirect("/account?first=1");
+  const h = await headers();
+  // (20 Dec 2026) a save from a page that was showing another group: the browser switched groups in another tab since.
+  // Pages stamp each save with their group (components/group-stamp.tsx); nothing is saved, and the page reloads as the
+  // group the browser is in now, saying so.
+  const pageGroup = h.has("next-action") ? h.get("x-cadence-group") : null;
+  if (pageGroup && pageGroup !== s.programId) {
+    const was = (await db.program.findUnique({ where: { id: pageGroup }, select: { name: true } }))?.name ?? "another group";
+    revalidatePath("/", "layout");                                        // the whole frame, not only the page, shows the group now
+    redirect(withMessage(h.get("referer"), "error",
+      `Not saved: this page was showing ${was}, but this browser switched to ${s.programName} in another tab or window. Nothing was changed. ` +
+      `The page now shows ${s.programName}; switch back to ${was} from the group menu if that is where you meant to make the change.`));
+  }
   if (!s.support) return;
   const st = await requestState();
   if (s.support.edit) { st.supportEdit = { userId: s.userId, programId: s.programId }; return; }
-  const h = await headers();
   if (!h.has("next-action")) return;
   st.readOnly = true;
   if (!opts.readOnlyOk) redirect(withMessage(h.get("referer"), "error", new ReadOnlyError().message));
