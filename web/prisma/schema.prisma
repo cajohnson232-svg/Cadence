@@ -648,6 +648,7 @@ model ShiftAdjustment {
   participantId String
   intervalId    String
   delta         Int // e.g. -2 chief duties, +1 make-up shift
+  unit          ContractUnit @default(SHIFTS) // (20 Dec 2026) shifts or hours, as the administrator chose; the other unit is converted (lib/adjust.ts)
   reason        String
   createdById   String?
   createdAt     DateTime @default(now())

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { adjText } from "@/lib/adjust";
 import { compileInterval, type Compiled } from "@/lib/compile";
 import { otherGroupShifts, type OtherGroups } from "@/lib/cross-group";
 import { offWhen } from "@/lib/time-off-words";
@@ -253,16 +254,16 @@ async function Requests({ c, id, programId }: { c: C; id: string; programId: str
 // ───────────────────────────── Adjustments and the contracts they produce ─────────────────────────────
 async function Adjustments({ c, id }: { c: C; id: string }) {
   const adj = await db.shiftAdjustment.findMany({ where: { intervalId: id }, include: { participant: true }, orderBy: { createdAt: "asc" } });
-  const asg = await db.assignment.findMany({ where: { programId: c.interval.programId }, include: { institutions: { include: { institution: true } } } });
+  const asg = await db.assignment.findMany({ where: { programId: c.interval.programId }, include: { role: true, institutions: { include: { institution: true } } } });
   return (
     <>
       <div className="mb-3 flex items-center gap-3 text-sm">
-        <span className="text-muted">Each participant&apos;s shift count for this interval: their assignment, plus or minus any adjustments.</span>
+        <span className="text-muted">Each participant&apos;s number of shifts (or hours, for a role counted in hours) for this interval: their role&apos;s number, plus or minus any adjustments. An adjustment in the other unit is converted at the average length of the shifts they can work.</span>
         <span className="ml-auto text-xs text-muted">Adjustments are made on each participant&apos;s page under Assignments.</span>
       </div>
       <Card className="overflow-x-auto">
         <table className="rtable w-full" data-testid="adjustments-table">
-          <thead className="border-b border-line bg-surface"><tr>{["Participant", "Assignment", "Adjustments", "Shifts this interval"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead className="border-b border-line bg-surface"><tr>{["Participant", "Assignment", "Adjustments", "This interval"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {(c.config.residents as Any[]).map((r) => {
               const mine = adj.filter((x) => x.participantId === r.id);
@@ -272,10 +273,10 @@ async function Adjustments({ c, id }: { c: C; id: string }) {
                   <td className={td}><span className="font-medium">{r.name}</span></td>
                   <td className={td}>{a.map((x) => (
                     <div key={x.id}><Link href={`/assignments/${r.id}?interval=${id}`} className="text-brand hover:underline">{fmtRange(x.startDate, x.endDate)}</Link>
-                      <span className="text-muted"> · {x.minShifts == null ? "role's shifts" : x.minShifts === x.maxShifts ? `${x.minShifts} shifts` : `${x.minShifts}–${x.maxShifts} shifts`} · {x.institutions.map((i) => i.institution.shortCode).join(", ")}</span></div>
+                      <span className="text-muted"> · {x.role.contractUnit === "HOURS" ? `${x.role.name} (counted in hours)` : x.minShifts == null ? `${x.role.name} (counted in shifts)` : x.minShifts === x.maxShifts ? `${x.minShifts} shifts` : `${x.minShifts}–${x.maxShifts} shifts`} · {x.institutions.map((i) => i.institution.shortCode).join(", ")}</span></div>
                   ))}</td>
                   <td className={td}>{mine.length ? mine.map((x) => (
-                    <div key={x.id}><Link href={`/assignments/${x.participantId}?interval=${id}#adjustments`} className="text-brand hover:underline">{x.delta > 0 ? "+" : ""}{x.delta}</Link> <span className="text-muted">{x.reason}</span></div>
+                    <div key={x.id}><Link href={`/assignments/${x.participantId}?interval=${id}#adjustments`} className="text-brand hover:underline">{adjText(x)}</Link> <span className="text-muted">{x.reason}</span></div>
                   )) : <span className="text-muted">—</span>}</td>
                   <td className={cn(td, "font-medium tabular-nums")}>{contractText(contractOf(r)!)}</td>
                 </tr>

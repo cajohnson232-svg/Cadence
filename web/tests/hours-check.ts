@@ -24,7 +24,7 @@ async function main() {
   const roles = await db.assignment.groupBy({ by: ["roleId"], where: { participantId: { in: ids }, intervalId: iv.id }, _count: true, orderBy: { _count: { roleId: "desc" } } });
   const role = await db.role.update({ where: { id: roles[0].roleId }, data: { contractUnit: "HOURS", defaultMinHours: 120, defaultMaxHours: 170 } });
   const people = (await db.assignment.findMany({ where: { participantId: { in: ids }, intervalId: iv.id, roleId: role.id } })).map((a) => a.participantId);
-  await db.shiftAdjustment.create({ data: { programId: iv.programId, participantId: people[0], intervalId: iv.id, delta: -20, reason: "Chief duties" } });
+  await db.shiftAdjustment.create({ data: { programId: iv.programId, participantId: people[0], intervalId: iv.id, delta: -20, unit: "HOURS", reason: "Chief duties" } });
   const c = await compileInterval(iv.id);
   const res = (c.config as Any).residents as Any[];
   const mine = res.filter((r) => people.includes(r.id));

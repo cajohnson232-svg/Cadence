@@ -19,6 +19,7 @@ import { targetId, targetText } from "./rules";
 import { addDays, dayDiff, dow, eachDay, hhmm, ymd } from "./util";
 import { categoryKeys, siteKeys } from "./engine-keys";
 import { periodicTerms } from "./periodic";
+import { adjText, avgShiftHours, netAdjustment, netText } from "./adjust";
 import { instOf } from "@/lib/scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -364,15 +365,22 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
       noNights ||= a.noNights;
       if (a.notes) notes.push(a.notes);
     }
-    const mineAdj = adj.filter((x) => x.participantId === p.id);
-    const delta = mineAdj.reduce((a, x) => a + x.delta, 0);
-    const caps = rulesFor(p, sites, ["max_shifts_per_interval"]).filter((r) => r.level === "HARD" && span(r).whole).map((r) => r.params.n);
-    hi = Math.max(0, Math.min(hi + delta, ...(hoursRole ? [] : caps))); lo = Math.max(0, Math.min(lo + delta, hi));
     const level = roles[p.roleId].level;
     // the role grid, sent explicitly for every person and every shift (inactive ones too: a special day can copy one).
     // The engine treats it as a hard rule; min_pgy is only a summary used by its capacity pre-check.
     // ... and only at the institutions this person is assigned to for the interval (by id, so short codes cannot blur it)
     const allowed = shiftsAll.filter((s) => isElig(s.id, p.roleId) && (sites.has(s.institutionId) || s.anyInstitution)).map((s) => s.id);
+    // adjustments (20 Dec 2026): each in shifts or hours; one in the other unit from the role's is converted at the
+    // average length of the shifts this person can work on their days (lib/adjust.ts, as on their assignment page)
+    const mineAdj = adj.filter((x) => x.participantId === p.id);
+    const allowedSet = new Set(allowed);
+    const myDays = [...here].sort((a, b) => a - b).map((i) => addDays(start, i));
+    const net = netAdjustment(mineAdj, hoursRole ? "HOURS" : "SHIFTS",
+      avgShiftHours(shiftsAll.filter((s) => allowedSet.has(s.id) && s.active && !s.archivedAt && !(noNights && catList.some((c) => c.isNight && c.id === s.categoryId))), myDays));
+    const delta = net.delta;
+    if (net.foreign && net.converted === 0) warn.push(`${pname(p.id)}: ${net.note}.`);
+    const caps = rulesFor(p, sites, ["max_shifts_per_interval"]).filter((r) => r.level === "HARD" && span(r).whole).map((r) => r.params.n);
+    hi = Math.max(0, Math.min(hi + delta, ...(hoursRole ? [] : caps))); lo = Math.max(0, Math.min(lo + delta, hi));
     const res: Any = {
       id: p.id, name: pname(p.id), pgy: level,
       ...(hoursRole ? { hours_min: lo, hours_max: hi, ...(caps.length ? { shifts_max: Math.min(...caps) } : {}) } : { shifts_min: lo, shifts_max: hi }), sites: [...sites].map((i) => site(i)).sort(),
@@ -455,7 +463,7 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     if (prules.length) res.rules = prules.map(({ rule_id: _id, ...q }) => q);      // the id is only for matching edge rules
     if (Object.values(goals).some((g) => g !== "soft")) res.goals = Object.fromEntries(Object.entries(goals).filter(([, g]) => g !== "soft"));
     compiled.push({ origin: "Assignment", id: mine[0].id, template: "shift_count", scope: "PARTICIPANT", appliesTo: res.name, level: "HARD", engine: "enforced",
-      text: `${lo}-${hi} ${hoursRole ? "hours" : "shifts"} at ${res.sites.join(", ")}` + (delta ? ` (adjusted ${delta > 0 ? "+" : ""}${delta}: ${mineAdj.map((x) => x.reason || "no reason given").join("; ")})` : "")
+      text: `${lo}-${hi} ${hoursRole ? "hours" : "shifts"} at ${res.sites.join(", ")}` + (mineAdj.length ? ` (adjusted ${netText(net)}: ${mineAdj.map((x) => `${adjText(x)} ${x.reason || "no reason given"}`).join("; ")})` : "")
         + (here.size < n ? `; present ${here.size} of ${n} days` : "") + (extra.length ? `; ${extra.map((u) => u.label).join("; ")}` : ""), note: notes.join(" ") || undefined });
     if (res.site_share) compiled.push({ origin: "Assignment", id: mine[0].id, template: "site_split", scope: "PARTICIPANT", appliesTo: res.name, level: "SOFT", engine: "enforced",
       text: `Split between institutions: ${Object.entries(shares).sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0])).map(([k, v]) => `${v}% ${k}`).join(", ")} (within 1 shift)` });   // largest share first

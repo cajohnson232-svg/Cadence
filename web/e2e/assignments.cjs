@@ -102,12 +102,21 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.locator("#delta").fill("2"); await p.locator("#reason").fill("Covering a colleague's leave");
   await flash(p.getByRole("button", { name: "Add adjustment" }));
   ok(/\+2[\s\S]*Covering a colleague's leave/.test(await p.getByTestId("adjustment-list").innerText()), "an extra-shifts adjustment saves with its reason");
-  ok(/− 2 adjustment = 14.16/.test(await p.getByTestId("shift-count").innerText()), "the summary adds up the role's 16-18 and both adjustments (-4 + 2 = 14-16)");
+  ok(/adjusted −2 shifts = 14.16 shifts/.test(await p.getByTestId("shift-count").innerText()), "the summary adds up the role's 16-18 and both adjustments (-4 + 2 = 14-16)");
   await p.locator("#delta").fill("-1");
   await flash(p.getByRole("button", { name: "Add adjustment" }));
   ok(!isError() && (await p.getByTestId("adjustment-list").locator("tr").count()) === 3, "a reduction saves without a reason (the reason is optional)");
-  await flash(p.getByRole("button", { name: "Remove adjustment -1" }));
+  await flash(p.getByRole("button", { name: "Remove adjustment −1 shift" }));
   ok((await p.getByTestId("adjustment-list").locator("tr").count()) === 2, "an adjustment can be removed");
+  // (20 Dec 2026) in shifts or hours, as chosen: the role's unit is the default; hours on a shift role are converted
+  ok((await p.getByTestId("adjustment-unit").inputValue()) === "SHIFTS", "the unit starts as the role's (shifts)");
+  await p.locator("#delta").fill("-18"); await p.getByTestId("adjustment-unit").selectOption("HOURS"); await p.locator("#reason").fill("Admin half-days");
+  await flash(p.getByRole("button", { name: "Add adjustment" }));
+  ok(/−18 hours[\s\S]*Admin half-days/.test(await p.getByTestId("adjustment-list").innerText()), "an adjustment in hours saves as hours");
+  const sc = await p.getByTestId("shift-count").innerText();
+  ok(/−18 hours ≈ −\d shifts? \(their shifts average [\d.]+ hours\)/.test(sc) && /shifts$/.test((await p.getByTestId("adjusted-count").innerText()).trim()), `the summary converts it to shifts, and says how ("${sc.replace(/\s+/g, " ").slice(0, 160)}")`);
+  await flash(p.getByRole("button", { name: "Remove adjustment −18 hours" }));
+  ok((await p.getByTestId("adjustment-list").locator("tr").count()) === 2, "the hours adjustment can be removed too");
 
   // ── required time off: one span, from a start date and time to an end date and time ──
   await p.locator("#off-from").fill("2027-01-22"); await p.locator("#off-start").fill("12:00"); await p.locator("#off-until").fill("2027-01-22"); await p.locator("#off-end").fill("08:00");
@@ -149,7 +158,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
 
   const r7 = await rules("iv_7");
   ok(/Brooks[\s\S]*Split between institutions: 70% MHH, 30% LBJ/.test(r7) || /Split between institutions: 70% MHH, 30% LBJ/.test(r7), "compiled rules: Brooks's 70/30 split");
-  ok(/14-16 shifts at [^\n]*\(adjusted -2: Vacation week; Covering a colleague's leave\)/.test(r7), "compiled rules: the adjusted shift count (14-16) with both reasons");
+  ok(/14-16 shifts at [^\n]*\(adjusted −2 shifts: −4 shifts Vacation week; \+2 shifts Covering a colleague's leave\)/.test(r7), "compiled rules: the adjusted shift count (14-16) with both adjustments, their units and reasons");
   ok(/No night shifts/.test(r7) && /Off from 2027-01-22 08:00 to 2027-01-22 12:00 \(Court date\)/.test(r7) && /Off from 2027-01-26 18:00 to 2027-01-28 07:00/.test(r7), "compiled rules: no nights and both spans of time off");
   ok(r7.includes(`Must work ${s1} on 2027-01-18 (Teaching shift)`) && r7.includes(`Cannot work ${s2} on 2027-01-18 (Teaching shift)`), "compiled rules: the shift to work and the shift not to work on 2027-01-18");
 

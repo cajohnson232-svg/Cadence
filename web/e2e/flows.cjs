@@ -48,7 +48,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok((await text()).includes("1 waiting for a decision"), "requests tab shows how many are pending");
   await shot("hub-requests");
   await go("/intervals/iv_7?tab=adjustments");
-  ok(/Nguyen[\s\S]*-2[\s\S]*Chief duties[\s\S]*12–14/.test(await p.locator('[data-testid="adjustments-table"]').innerText()), "adjustments tab shows the adjusted contract (Nguyen 12-14)");
+  ok(/Nguyen[\s\S]*−2 shifts[\s\S]*Chief duties[\s\S]*12–14/.test(await p.locator('[data-testid="adjustments-table"]').innerText()), "adjustments tab shows the adjusted contract (Nguyen 12-14)");
   await go("/intervals/iv_7?tab=rules");
   const rules = await p.locator('[data-testid="compiled-rules"]').innerText();
   ok((await p.locator('[data-testid="compiled-rules"] tbody tr').count()) === 59, "compiled rules lists all 59 entries for Block 7");

@@ -6,6 +6,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { adjText } from "@/lib/adjust";
 import { requireAdmin } from "@/lib/auth";
 import { overlaps, parseYmd, toMinutes } from "@/lib/util";
 import { instOf } from "@/lib/scope";
@@ -128,12 +129,15 @@ export async function saveInstitutions(pid: string, iv: string, fd: FormData) {
 export async function addAdjustment(pid: string, iv: string, fd: FormData) {
   const { s, a } = await scope(pid, iv);
   if (!a) back(pid, iv, "error", "Assign this person to the interval first.", "adjustments");
+  // (20 Dec 2026) in shifts or in hours, as chosen; the role's unit if none is chosen
+  const chosen = str(fd, "unit");
+  const unit = chosen === "HOURS" || chosen === "SHIFTS" ? chosen : a!.role.contractUnit;
+  const inHours = unit === "HOURS";
   const delta = Number(str(fd, "delta"));
-  const inHours = a!.role.contractUnit === "HOURS";
-  const unit = inHours ? "hour" : "shift";
-  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > (inHours ? 400 : 31)) back(pid, iv, "error", `Enter a whole number of ${unit}s to add (e.g. ${inHours ? 12 : 2}) or take away (e.g. -${inHours ? 12 : 2}).`, "adjustments");
-  await db.shiftAdjustment.create({ data: { programId: s.programId, participantId: pid, intervalId: iv, delta, reason: str(fd, "reason").slice(0, 500), createdById: s.userId } });
-  done(pid, iv, `Adjustment of ${delta > 0 ? "+" : ""}${delta} ${unit}${Math.abs(delta) === 1 ? "" : "s"} added.`, "adjustments");
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > (inHours ? 400 : 31))
+    back(pid, iv, "error", `Enter a whole number of ${inHours ? "hours" : "shifts"} to add (e.g. ${inHours ? 12 : 2}) or take away (e.g. -${inHours ? 12 : 2}).`, "adjustments");
+  await db.shiftAdjustment.create({ data: { programId: s.programId, participantId: pid, intervalId: iv, delta, unit, reason: str(fd, "reason").slice(0, 500), createdById: s.userId } });
+  done(pid, iv, `Adjustment of ${adjText({ delta, unit })} added.`, "adjustments");
 }
 
 export async function deleteAdjustment(pid: string, iv: string, id: string) {

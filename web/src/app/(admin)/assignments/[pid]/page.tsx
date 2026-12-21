@@ -15,7 +15,8 @@ import { Flash } from "@/components/entity-pages";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Badge, Card, Notice, td, th } from "@/components/ui/misc";
-import { DOW, cn, fmtDate, fmtRange, hhmm, shiftTimes, ymd } from "@/lib/util";
+import { DOW, cn, eachDay, fmtDate, fmtRange, hhmm, shiftTimes, ymd } from "@/lib/util";
+import { adjText, avgShiftHours, netAdjustment, netText } from "@/lib/adjust";
 import { instOf } from "@/lib/scope";
 
 type SP = Record<string, string | undefined>;
@@ -100,7 +101,6 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   const siteIds = new Set(sites.map((x) => x.institutionId)), rolePct = new Map(sites.map((x) => [x.institutionId, x.sharePercent]));
   const instRows = insts.filter((i) => !sites.length || siteIds.has(i.id) || a.institutions.some((x) => x.institutionId === i.id));
   const at = new Map(a.institutions.map((i) => [i.institutionId, i]));
-  const delta = adjustments.reduce((t, x) => t + x.delta, 0);
   const inHours = role.contractUnit === "HOURS";
   const unit = inHours ? "hours" : "shifts";
   const baseMin = inHours ? role.defaultMinHours : a.minShifts ?? role.defaultMinShifts, baseMax = inHours ? role.defaultMaxHours : a.maxShifts ?? role.defaultMaxShifts;
@@ -108,6 +108,12 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   const eligibleRole = new Map(roleRows.map((r) => [r.shiftId, r.eligible]));
   const eligible = shifts.filter((x) => (eligibleRole.get(x.id) ?? true) && at.has(x.institutionId));
   const clinical = eligible.filter((x) => !x.isBackup && !(a.noNights && x.category.isNight));
+  // adjustments (20 Dec 2026): each in shifts or hours; the other unit from the role's is converted at the average length
+  // of the shifts they can work on their days in the interval, exactly as the compile step does (lib/adjust.ts)
+  const workable = shifts.filter((x) => (eligibleRole.get(x.id) ?? true) && (at.has(x.institutionId) || x.anyInstitution) && !(a.noNights && x.category.isNight));
+  const myDays = eachDay(a.startDate > iv.startDate ? a.startDate : iv.startDate, a.endDate < iv.endDate ? a.endDate : iv.endDate);
+  const net = netAdjustment(adjustments, role.contractUnit, avgShiftHours(workable, myDays));
+  const delta = net.delta;
   const backups = eligible.filter((x) => x.isBackup);
   const required = offs.filter((t) => t.kind === "REQUIRED_OFF");
   const others = offs.filter((t) => t.kind !== "REQUIRED_OFF");
@@ -121,7 +127,7 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
           <div className="space-y-1 text-sm">
             <p><span className="font-medium">{iv.name}:</span> {partial ? `${fmtRange(a.startDate, a.endDate)} (an older assignment covering part of the interval)` : `the whole interval, ${fmtRange(iv.startDate, iv.endDate)}`}</p>
             <p data-testid="shift-count"><span className="font-medium">{inHours ? "Hours" : "Shifts"}:</span> {range(baseMin, baseMax)} {inHours || a.minShifts == null ? `(the ${role.name} default)` : "(set on this assignment before shift counts came from the role)"}
-              {delta !== 0 && baseMin != null && baseMax != null && <> {delta > 0 ? "+" : "−"} {Math.abs(delta)} adjustment = <strong>{range(Math.max(0, baseMin + delta), Math.max(0, baseMax + delta))}</strong></>}</p>
+              {adjustments.length > 0 && baseMin != null && baseMax != null && <>, adjusted {netText(net)} = <strong data-testid="adjusted-count">{range(Math.max(0, baseMin + delta), Math.max(0, baseMax + delta))} {unit}</strong></>}</p>
             {baseMin == null && <p className="text-amber-800">The {role.name} role has no default number of {unit}. <Link href={`/roles/${role.id}`} className="underline">Set it under Roles</Link>.</p>}
             <p><span className="font-medium">Can work:</span> {clinical.length} shift type{clinical.length === 1 ? "" : "s"} ({role.name} at {a.institutions.map((i) => insts.find((x) => x.id === i.institutionId)?.shortCode).join(", ")}{a.noNights ? ", no nights" : ""}){backups.length ? `, and ${backups.map((b) => b.name).join(", ")} (on call)` : ""}.</p>
           </div>
@@ -150,17 +156,19 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
             rows={instRows.map((i) => ({ id: i.id, name: i.name, code: i.shortCode, on: at.has(i.id), pct: at.get(i.id)?.sharePercent ?? null, from: ymd(at.get(i.id)?.startDate), until: ymd(at.get(i.id)?.endDate), rolePct: sites.length > 1 ? rolePct.get(i.id) ?? null : null }))} />
         </Section>
 
-        <Section id="adjustments" title="Adjustments" hint={`Extra ${unit} or a reduction for this interval, on top of the role's number.`}>
+        <Section id="adjustments" title="Adjustments" hint={`More or fewer shifts or hours for this interval, on top of the role's number. ${role.name} is counted in ${unit}: an adjustment in ${inHours ? "shifts" : "hours"} is converted at the average length of the shifts they can work.`}>
           {adjustments.length > 0 && (
             <table className="mb-3 w-full" data-testid="adjustment-list"><tbody className="divide-y divide-line">
               {adjustments.map((x) => (
-                <tr key={x.id}><td className={cn(td, "w-20 font-semibold tabular-nums")}>{x.delta > 0 ? "+" : ""}{x.delta}</td><td className={td}>{x.reason || <span className="text-muted">No reason given</span>}</td>
-                  <td className={cn(td, "text-right")}><Remove action={deleteAdjustment.bind(null, pid, iv.id, x.id)} label={`Remove adjustment ${x.delta}`} /></td></tr>
+                <tr key={x.id}><td className={cn(td, "w-28 font-semibold tabular-nums")}>{adjText(x)}</td><td className={td}>{x.reason || <span className="text-muted">No reason given</span>}</td>
+                  <td className={cn(td, "text-right")}><Remove action={deleteAdjustment.bind(null, pid, iv.id, x.id)} label={`Remove adjustment ${adjText(x)}`} /></td></tr>
               ))}
             </tbody></table>
           )}
           <form action={addAdjustment.bind(null, pid, iv.id)} className="flex flex-wrap items-end gap-3">
-            <div><Label htmlFor="delta">{inHours ? "Hours" : "Shifts"} (+ or −)</Label><Input id="delta" name="delta" type="number" min={inHours ? -400 : -31} max={inHours ? 400 : 31} step={1} placeholder="-2" className="w-28" required /></div>
+            <div><Label htmlFor="delta">Amount (+ or −)</Label><Input id="delta" name="delta" type="number" min={-400} max={400} step={1} placeholder={inHours ? "-12" : "-2"} className="w-28" required /></div>
+            <div><Label htmlFor="unit">In</Label><Select id="unit" name="unit" defaultValue={role.contractUnit} className="w-28" data-testid="adjustment-unit">
+              <option value="SHIFTS">Shifts</option><option value="HOURS">Hours</option></Select></div>
             <div className="min-w-64 flex-1"><Label htmlFor="reason">Reason (optional)</Label><Input id="reason" name="reason" placeholder="Chief duties" /></div>
             <Button size="sm" variant="outline">Add adjustment</Button>
           </form>

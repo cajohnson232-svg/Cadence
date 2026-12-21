@@ -187,6 +187,14 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**Adjustments in shifts or hours (20 Dec 2026, migration 0031).** On each person's assignment page, an adjustment is
+now entered in **Shifts** or **Hours** (the role's unit is the default). One in the unit the role is counted in changes
+the number exactly; one in the other unit is converted at the average length of the shifts that person can work on
+their days in the interval, and the conversion is written out on the page, on the interval's Adjustments tab and in
+the compiled rules ("−18 hours ≈ −2 shifts (their shifts average 8.9 hours)"). An adjustment used to take the unit of
+the person's role, so −2 meant two shifts on one role and two hours on another; existing ones keep the meaning they had.
+`lib/adjust.ts` is shared by the page and the compile step. Check: `tests/adjust-check.ts`.
+
 **UAMS: only periodic participants on Wednesday day shifts (20 Dec 2026, migration 0030).** A hard rule on every UAMS
 Residents role but Periodic Participant: no Day shift that starts on a Wednesday (`uams_res_wed_day_periodic_only`;
 replaces the same rule first made from the app). A role added later is not covered until it is ticked on the rule.
