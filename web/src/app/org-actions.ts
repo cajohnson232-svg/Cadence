@@ -4,11 +4,9 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
-import {
-  chooseGroup, clearReveal, getSession, groupsFor, requireAccount, requireCompanyAdmin, requireSystemAdmin, revealOnce, setEdit, withMessage,
-} from "@/lib/auth";
+import { chooseGroup, clearReveal, getSession, groupsFor, requireAccount, requireCompanyAdmin, requireSystemAdmin, revealOnce, setEdit, withMessage, groupPath } from "@/lib/auth";
 import { cleanEmail, grantAccess, looksLikeEmail } from "@/lib/accounts";
 import { copyGroupSetup, shortCode, wipeProgram } from "@/lib/program-setup";
 import { welcomeNewAccount, welcomeWords, type Welcome } from "@/lib/onboarding";
@@ -31,7 +29,7 @@ export async function switchGroup(programId: string) {
     await db.supportLog.create({ data: { userId: acc.userId, programId, action: "view" } });
   }
   await chooseGroup(programId);
-  redirect(mine?.access === "RESIDENT" ? "/me" : "/intervals");
+  redirect(await groupPath(programId, mine?.access === "RESIDENT" ? "/me" : "/intervals"));
 }
 
 /** Open a published schedule in the editor, in place, from the Calendar (14 Dec 2026). A group administrator can for
@@ -43,7 +41,7 @@ export async function openPublished(scheduleId: string, then: "edit" | "history"
   const g = (await groupsFor(acc)).find((x) => x.programId === sch!.interval.programId);
   if (!g || g.access !== "ADMIN") await back("error", "Only an administrator of that group, or of its system, can change its schedule.");
   await chooseGroup(sch!.interval.programId);
-  redirect(`/intervals/${sch!.intervalId}/schedules/${sch!.id}/${then === "history" ? "history" : "edit?live=1"}`);
+  redirect(await groupPath(sch!.interval.programId, `/intervals/${sch!.intervalId}/schedules/${sch!.id}/${then === "history" ? "history" : "edit?live=1"}`));
 }
 
 /** Cadence support: turn Edit on (for two hours) or off in the group they are viewing. */
@@ -68,11 +66,12 @@ export async function openNotification(id: string) {
   const n = await db.notification.findFirst({ where: { id, userId: acc.userId } });
   if (!n) redirect("/notifications");
   if (!n.readAt) await db.notification.update({ where: { id }, data: { readAt: new Date() } });
+  const link = n.link && n.link.startsWith("/") && !n.link.startsWith("//") ? n.link : "/notifications";
   if (n.programId) {
     const ok = (await groupsFor(acc)).some((g) => g.programId === n.programId);
-    if (ok) await chooseGroup(n.programId);
+    if (ok) { await chooseGroup(n.programId); redirect(await groupPath(n.programId, link)); }
   }
-  redirect(n.link && n.link.startsWith("/") && !n.link.startsWith("//") ? n.link : "/notifications");
+  redirect(link);
 }
 
 export async function setEmailNotifications(on: boolean) {

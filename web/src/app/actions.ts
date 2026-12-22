@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { endSession, requireAdmin, requireSession, revealOnce } from "@/lib/auth";
 import { ENTITIES } from "@/lib/entities";

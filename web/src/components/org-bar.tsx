@@ -1,6 +1,6 @@
 // Pieces shown around every signed-in page: which group you are in (and switching), the notification bell, the bar
 // that tells Cadence support whether they are view-only or editing, and a new account's temporary password, once.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { db } from "@/lib/db";
 import { groupsFor, readReveals, type Account, type Session } from "@/lib/auth";
 import { dismissReveal, setSupportEdit, switchGroup } from "@/app/org-actions";

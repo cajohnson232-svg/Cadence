@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { chatAboutRule, ruleExamples, saveRule } from "@/app/rule-actions";
 import { RuleDescribe } from "@/components/rule-describe";

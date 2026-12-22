@@ -1,7 +1,7 @@
 // Edit a finished schedule by hand (drag and drop), with every hard rule checked after each move.
 import { peopleWithRoles } from "@/lib/roles";
 import { contractOf } from "@/lib/contract";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";

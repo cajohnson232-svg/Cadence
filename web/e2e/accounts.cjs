@@ -146,7 +146,7 @@ const ME = { name: "Dana Director", email: "dana@riverside-em.example", password
   ok(other.url().endsWith("/me"), "switching it back on lets them in with the same password");
 
   // ── a participant with no sign-in yet; another resident; a second administrator ───
-  const brooks = await linkFor(admin, admin.getByTestId("participants-waiting").locator("tbody tr", { hasText: "Blake Brooks" }), "Give a sign-in and make invite link");
+  const brooks = await linkFor(admin, admin.getByTestId("participants-waiting").locator("tbody tr", { hasText: "Blake Brooks" }), "or make invite link");
   ok(/sees Blake Brooks's schedule/.test(await row(admin, "brooks@example.org").innerText()) && (await admin.getByTestId("participants-waiting").locator("tbody tr").count()) === 15, "a participant can be given a sign-in tied to their own schedule");
   ok(brooks !== invite, "each link is different");
   const chiefLink = await linkFor(admin, row(admin, "nguyen@example.org"), "Make invite link");
@@ -167,8 +167,7 @@ const ME = { name: "Dana Director", email: "dana@riverside-em.example", password
   ok(D.p.url().endsWith("/access"), "the second administrator can open the access screen");
   await go(admin, "/access");
   ok((await row(admin, ME.email).getByRole("button", { name: /Switch sign-in off|Remove/ }).count()) === 0, "you cannot switch off or remove your own access");
-  await act(admin, () => row(admin, ME.email).locator("select").selectOption("CHIEF"));
-  ok(/cannot remove your own administrator access/.test(await admin.getByTestId("access-error").innerText()), "or demote yourself");
+  ok(await row(admin, ME.email).locator("select option[value=RESIDENT]").isDisabled(), "or make yourself a participant (you are not one)");
   admin.once("dialog", (d) => d.accept());
   await act(admin, () => row(admin, "coordinator@example.org").getByRole("button", { name: "Remove" }).click());
   ok((await row(admin, "coordinator@example.org").count()) === 0, "someone's access can be removed altogether");

@@ -3,7 +3,7 @@
 // The schedule editor's server side: check a hand-edited schedule after every move, explain a broken rule, and save the
 // edited schedule as a new draft (the one it came from is never changed).
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { checkRows, editInputs, editorRows, editorSlotsFor, forgetEditInputs, sanitize, toShiftData, type CheckResult, type EditRow } from "@/lib/schedule-edit";

@@ -4,7 +4,7 @@
 // calendar marks it with an asterisk (and can show only posted shifts), and swap searches look at it first. A group
 // administrator can take a posting down. It comes down by itself when the shift changes hands (a swap or an edit).
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { requireSession, withMessage } from "@/lib/auth";
 import { db } from "@/lib/db";
 

@@ -4,6 +4,8 @@
 // one. This stamps every save (server action) with the group the page was showing — the server refuses it if the browser
 // has switched since (lib/auth.ts, guard) — and tells the other tabs when this one switches, so they can reload first.
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { groupScoped } from "@/lib/group-path";
 
 const HEADER = "x-cadence-group";
 let pageGroup: string | null = null;       // the group this tab's page is showing
@@ -30,8 +32,15 @@ function stampSaves() {
   };
 }
 
-export function GroupStamp({ programId, programName }: { programId: string; programName: string }) {
+export function GroupStamp({ programId, programName, programCode, scoped = false }: { programId: string; programName: string; programCode?: string; scoped?: boolean }) {
   const [moved, setMoved] = useState<string | null>(null);   // the group another tab switched this browser to
+  // (21 Dec 2026) a redirect written without the group (after a save, the page it lands on is already this group's):
+  // put the group back in the address, without loading anything again
+  const path = usePathname();
+  useEffect(() => {
+    if (!programCode || !path || /^\/g\//.test(path) || !groupScoped(path)) return;
+    window.history.replaceState(window.history.state, "", `/g/${programCode}${path}${window.location.search}${window.location.hash}`);
+  }, [path, programCode]);
   useEffect(() => {
     stampSaves();
     pageGroup = programId;
@@ -40,12 +49,13 @@ export function GroupStamp({ programId, programName }: { programId: string; prog
     try {
       ch = new BroadcastChannel("cadence-group");
       ch.onmessage = (e: MessageEvent<{ programId?: string; programName?: string }>) => {
-        if (e.data?.programId && e.data.programId !== programId) setMoved(e.data.programName || "another group");
+        // a page with its group in the address (21 Dec 2026) stays in that group whatever another tab does
+        if (!scoped && e.data?.programId && e.data.programId !== programId) setMoved(e.data.programName || "another group");
       };
       ch.postMessage({ programId, programName });
     } catch { /* an old browser: the server still refuses a save for the wrong group */ }
     return () => { ch?.close(); if (pageGroup === programId) pageGroup = null; };
-  }, [programId, programName]);
+  }, [programId, programName, scoped]);
   if (!moved) return null;
   return (
     <div role="alert" data-testid="group-moved" className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-center gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow print:hidden">

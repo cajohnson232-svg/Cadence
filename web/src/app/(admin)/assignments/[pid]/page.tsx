@@ -1,5 +1,5 @@
 // One participant: choose an interval, then set up everything about them for it.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";

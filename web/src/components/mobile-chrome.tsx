@@ -5,8 +5,8 @@
 //   tablets (768–1023px):   a Menu button in the top bar instead (there is room, and no thumb-reach problem).
 // The menu is a drawer holding the full navigation, rendered only while open (so nothing is duplicated on the page).
 // The bars pad themselves with the safe-area insets, so nothing hides behind a notch, rounded corners or the home bar.
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link from "@/components/glink";
+import { usePlainPathname } from "@/components/glink";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Bell, CalendarDays, Home, LayoutList, Menu, ScrollText, UserRound, X } from "lucide-react";
 import { cn } from "@/lib/util";
@@ -18,7 +18,7 @@ export type Tab = { href: string; label: string; icon: keyof typeof ICONS; badge
 export function MobileChrome({ brand, group, tabs, bellHref, unread = 0, children }: {
   brand: string; group: string; tabs: Tab[]; bellHref?: string; unread?: number; children: React.ReactNode;
 }) {
-  const path = usePathname();
+  const path = usePlainPathname();   // without the /g/<code> part (21 Dec 2026)
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => { setOpen(false); }, [path]);

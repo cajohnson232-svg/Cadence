@@ -1,7 +1,7 @@
 "use server";
 // Special staffing days: save a day with its changes in one go, and read plain-English changes into proposed lines.
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { proposeSpecialDay, type DayLine, type DayProposal } from "@/lib/assist";

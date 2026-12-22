@@ -2,7 +2,7 @@
 // The "Sign-in & access" screen: who can sign in, at what level, and the one-time links that let them choose a password.
 // A link is shown once, right after it is made, for the administrator to send on; the server keeps only its fingerprint.
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { addPerson, changeLevel, inviteParticipant, makeLink, participantSignIn, removePerson, sendSignInDetails, toggleSignIn, type DetailsResult, type LinkResult } from "@/app/account-actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
@@ -17,7 +17,7 @@ export type Waiting = { participantId: string; name: string; role: string; email
 type Shown = { link: string; purpose: "INVITE" | "RESET"; expires: string; email: string; name: string };
 
 export function AccessManager({ people, waiting, timezone, canSystem, systemName }: { people: Person[]; waiting: Waiting[]; timezone: string; canSystem: boolean; systemName: string }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [busy, start] = useTransition();
   const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);

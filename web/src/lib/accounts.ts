@@ -2,6 +2,7 @@
 // The server actions in app/actions.ts check who is asking; the rules themselves live here.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
+import { inGroup, urlCode } from "./group-path";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords";
 
 export const cleanEmail = (v: string) => v.trim().toLowerCase();
@@ -57,7 +58,7 @@ export async function signIn(emailRaw: string, password: string, ip: string | nu
   const wait = await lockedFor(keys);
   if (wait > 0) return { ok: false, error: `Too many attempts. Try again in ${minutes(wait)} minute${minutes(wait) === 1 ? "" : "s"}.` };
   const user = looksLikeEmail(email) ? await db.user.findUnique({ where: { email }, include: {
-    memberships: { where: { program: { archivedAt: null } }, orderBy: { id: "asc" } }, systemAdmin: { where: { system: { archivedAt: null } } } } }) : null;
+    memberships: { where: { program: { archivedAt: null } }, orderBy: { id: "asc" }, include: { program: { select: { shortCode: true } } } }, systemAdmin: { where: { system: { archivedAt: null } } } } }) : null;
   // Cadence staff named in COMPANY_ADMIN_EMAILS (a hosting setting) become company administrators when they sign in
   const staff = !!user && companyAdminEmails().includes(user.email);
   const usable = !!user && !user.disabledAt && (user.memberships.length > 0 || user.systemAdmin.length > 0 || user.companyAdmin || staff);
@@ -72,7 +73,7 @@ export async function signIn(emailRaw: string, password: string, ip: string | nu
   await db.signInThrottle.deleteMany({ where: { key: keys[0] } });
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), ...(staff && !user.companyAdmin ? { companyAdmin: true } : {}) } });
   const home = user.mustChangePassword ? "/account?first=1"
-    : user.memberships.length ? (user.memberships[0].access === "RESIDENT" && !user.systemAdmin.length ? "/me" : "/intervals")
+    : user.memberships.length ? inGroup(user.memberships[0].access === "RESIDENT" && !user.systemAdmin.length ? "/me" : "/intervals", urlCode(user.memberships[0].program.shortCode))
     : user.systemAdmin.length ? "/system" : "/company";
   return { ok: true, user: { id: user.id, sessionVersion: user.sessionVersion }, home };
 }

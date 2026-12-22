@@ -1,5 +1,5 @@
 // An address that matches no page (a mistyped link, or something deleted since the link was made).
-import Link from "next/link";
+import Link from "@/components/glink";
 
 export default function NotFound() {
   return (

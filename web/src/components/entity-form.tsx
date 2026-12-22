@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/glink";
 import { useActionState, useState } from "react";
 import type { FieldView, FormState, FormValues } from "@/lib/crud";
 import { Button, buttonVariants } from "@/components/ui/button";

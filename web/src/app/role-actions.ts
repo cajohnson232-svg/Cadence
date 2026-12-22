@@ -3,7 +3,7 @@
 // each. One institution is "institution defined by role". Assignments start from these and may change the split only
 // among them.
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { instOf } from "@/lib/scope";

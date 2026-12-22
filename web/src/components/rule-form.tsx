@@ -4,7 +4,7 @@
 // one or more institutions, roles or participants), hard or soft (with priority and weight), and when it is active.
 // Saved as a draft, or saved and published by an administrator. Beside it, a conversation with the AI about the rule
 // that can propose changes to the form (applied only when the administrator presses "Use these changes").
-import Link from "next/link";
+import Link from "@/components/glink";
 import { useActionState, useMemo, useState } from "react";
 import lib from "@/lib/rule-templates.json";
 import type { RuleDraft, RuleFormState, RuleRefs, RuleScope } from "@/lib/rule-types";

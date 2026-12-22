@@ -158,7 +158,7 @@ INSERT INTO "ScheduledShift" ("id","scheduleId","participantId","institutionId",
   // ── a resident ──
   await signIn(p, BASE, "Dr. Adams");
   await p.goto(BASE + "/calendar"); await settle();
-  ok(new URL(p.url()).pathname === "/me", "a resident cannot open the admin calendar (they go to their own page)");
+  ok(/^(\/g\/[^/]+)?\/me$/.test(new URL(p.url()).pathname), "a resident cannot open the admin calendar (they go to their own page)");
   ok(await p.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Calendar" }).isVisible(), "residents have Calendar in their header");
   await p.getByTestId("see-calendar").click(); await p.waitForURL(/\/me\/calendar/); await settle();
   ok((await cal().locator('[data-hl="1"]').allInnerTexts()).every((x) => x === "A. Adams") && (await cal().locator('[data-hl="1"]').count()) >= 1, "from their page, the calendar opens with their own shifts highlighted");

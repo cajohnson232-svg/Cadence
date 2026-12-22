@@ -4,7 +4,7 @@
 // and answers by sending the browser back to the page with a message.
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { adjText } from "@/lib/adjust";
 import { requireAdmin } from "@/lib/auth";

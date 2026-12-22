@@ -1,5 +1,5 @@
 // Your notifications: everything Cadence has told you, newest first.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { getSession, requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { markAllRead, openNotification } from "@/app/org-actions";

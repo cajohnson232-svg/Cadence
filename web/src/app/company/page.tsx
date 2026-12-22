@@ -1,6 +1,6 @@
 // Company console: Cadence staff only. Every customer (system), its groups and administrators; opening any group as
 // Cadence support; adding customers and company administrators; and a log of support work.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireCompanyAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { addCompanyAdmin, createSystem, launchResidency, removeCompanyAdmin, switchGroup } from "@/app/org-actions";

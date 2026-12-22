@@ -187,6 +187,34 @@ interval picker; below it, for that interval:
   again), the Assignments columns and the interval pickers; **Restore to the list** puts it back. Nothing else changes:
   its published schedule stays on the calendar, people's pages, calendar feeds, swaps and history. (`Interval.archivedAt`.)
 
+**The group in the web address (21 Dec 2026).** A group's pages live at `/g/<group code>/...` (the group's short code in
+lower case), e.g. `/g/uamsres/intervals`. `src/proxy.ts` serves `/g/<code>/intervals` as `/intervals` with the code in a
+request header, and `getSession` works in that group (if the person may see it; otherwise the group's frame sends them to
+their own, saying so). So each tab stays in the group its address names whatever another tab does, both can save at once,
+and an address can be shared. Links (`components/glink.tsx`, used in place of `next/link`), the router hooks
+(`useGroupRouter`) and server redirects (`lib/nav.ts`, used in place of next/navigation's `redirect`) keep the group; an
+address without one (a bookmark, an old link) opens the group last chosen and puts it in the address
+(`keepGroupInAddress`). Switching groups goes straight to the other group's address. Pages that are not a group's (sign-in,
+account, consoles, notifications, the calendar feed) keep plain addresses (`lib/group-path.ts`). The 20 Dec cross-tab guard
+and banner stay for any page without a group in its address. Check: `e2e/cross-tab.cjs`.
+
+**Load an onboarding workbook (21 Dec 2026).** Settings → "Set up from the onboarding workbook": download the blank
+workbook (`public/cadence-onboarding-workbook.xlsx`), and load a filled-in one at `/import/onboarding`. Reading shows what
+it holds, what is new and what is already there, and every row that could not be read (by tab and row); loading makes the
+institutions and areas, shift types, roles (shifts or hours, institutions and shares), shifts, who works which shift,
+intervals, participants, their roles per interval (first interval from the Participants tab, any from Interval
+Assignments), periodic availability, time off and the standard rules (keep, change, remove). Rules in plain words (from
+the Rules and Roles tabs) are read as the rule assistant reads them and saved as drafts to review, for the role,
+institution or person the workbook names: none is enforced until published. It only adds and updates, matched by name
+(institutions by short code, participants by email), so loading the same workbook again changes nothing
+(`lib/onboarding-import.ts`, `app/onboarding-actions.ts`). Check: `e2e/onboarding.cjs` (fills the workbook with
+`e2e/fixtures/make-onboarding.py`).
+
+**Tests on every push, in parallel (21 Dec 2026).** `.github/workflows/ci.yml` runs the engine tests (2 jobs), the type
+check and database checks, and the browser tests (3 jobs) at once: about 15 minutes instead of 50. It was failing at the
+upload test (no openpyxl on the runner) since 20 Dec; fixed. To deploy only commits that pass, set Render's Auto-Deploy to
+"After CI Checks Pass".
+
 **Adjustments in shifts or hours (20 Dec 2026, migration 0031).** On each person's assignment page, an adjustment is
 now entered in **Shifts** or **Hours** (the role's unit is the default). One in the unit the role is counted in changes
 the number exactly; one in the other unit is converted at the average length of the shifts that person can work on

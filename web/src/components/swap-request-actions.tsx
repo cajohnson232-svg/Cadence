@@ -1,6 +1,6 @@
 "use client";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { applySwap, cancelSwap, declineSwap } from "@/app/swap-actions";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/misc";
@@ -9,7 +9,7 @@ import { Notice } from "@/components/ui/misc";
 export function SwapRequestActions({ id, canMake, mode, findHref, breaksHard = 0, approved = false }: {
   id: string; canMake: boolean; mode: "admin" | "mine"; findHref?: string; breaksHard?: number; approved?: boolean;
 }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();

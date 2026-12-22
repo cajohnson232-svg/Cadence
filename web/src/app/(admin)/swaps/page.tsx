@@ -1,5 +1,5 @@
 // Swaps on published schedules: requests waiting for an administrator, finding a swap for anyone, and what was decided.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { Flash } from "@/components/entity-pages";

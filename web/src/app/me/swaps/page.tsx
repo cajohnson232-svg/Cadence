@@ -1,6 +1,6 @@
 // A participant's Shift swaps tab: swaps others have asked of them (accept or decline, with a calendar of what changes),
 // the swaps they have sent, and choosing shifts or days to be off to find swaps for them.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ResidentShell } from "@/components/resident-shell";

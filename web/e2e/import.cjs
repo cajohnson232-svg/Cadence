@@ -99,7 +99,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   // residents cannot import
   await signIn(p, BASE, "Dr. Adams");
   await p.goto(BASE + "/import/people");
-  ok(new URL(p.url()).pathname === "/me", "a resident cannot open the import");
+  ok(/^(\/g\/[^/]+)?\/me$/.test(new URL(p.url()).pathname), "a resident cannot open the import");
 
   ok(!errors.length, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
   console.log(`\n${passed} passed, ${failed} failed`);

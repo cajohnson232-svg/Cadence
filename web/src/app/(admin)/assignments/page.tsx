@@ -1,6 +1,6 @@
 // Assignments: one line per participant (not per participant per interval). Choose a person to set up
 // their interval: institutions, adjustments, time off and preferences.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { Flash } from "@/components/entity-pages";

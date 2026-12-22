@@ -4,7 +4,7 @@ import { ProfileRequestsSection } from "@/components/profile-requests";
 import { PeriodicSection } from "@/components/periodic-section";
 import { syncPeriodic } from "@/lib/periodic";
 import { currentRoleIds, peopleWithCurrentRoles } from "@/lib/roles";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { BackupRulesSection } from "@/components/backup-rules-section";
 import { db } from "./db";
 import type { Ctx, Entity, Opt, Row, Values } from "./crud";

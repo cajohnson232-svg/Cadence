@@ -5,7 +5,7 @@
 // dates) and proposes an exact rule. The proposal is read back in words generated from the rule itself (not the AI's
 // own wording), can be tried on the latest schedule to see who it would catch, and is saved only when you confirm.
 import { useActionState, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/glink";
 import type { RuleDraft, RuleFormState } from "@/lib/rule-types";
 import { emptyDraft } from "@/lib/rule-types";
 import type { ChatTurn, RuleChange, RuleChatAnswer } from "@/lib/rule-chat";

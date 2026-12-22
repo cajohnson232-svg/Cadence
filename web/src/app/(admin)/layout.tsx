@@ -1,5 +1,6 @@
-import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import Link from "@/components/glink";
+import { keepGroupInAddress, requireAdmin } from "@/lib/auth";
+import { GroupBase } from "@/components/glink";
 import { signOut } from "@/app/actions";
 import { Nav } from "@/components/nav";
 import { MobileChrome } from "@/components/mobile-chrome";
@@ -10,6 +11,7 @@ import { db } from "@/lib/db";
 // Desktop (1024px and up): the sidebar. Phones and tablets: a top bar, a menu drawer and (phones) bottom tabs.
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireAdmin();
+  await keepGroupInAddress(s);                     // the group in the web address (21 Dec 2026)
   const [swaps, unread] = await Promise.all([
     db.swapRequest.count({ where: { programId: s.programId, status: "REQUESTED", approvedAt: null } }),
     db.notification.count({ where: { userId: s.userId, readAt: null } }),
@@ -22,8 +24,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     </div>
   );
   return (
+    <GroupBase code={s.programCode}>
     <div className="flex min-h-screen flex-col">
-      <GroupStamp programId={s.programId} programName={s.programName} />
+      <GroupStamp programId={s.programId} programName={s.programName} programCode={s.programCode} scoped={s.scoped} />
       <SupportBar s={s} />
       <MobileChrome brand="Cadence" group={s.programName} bellHref="/notifications" unread={unread}
         tabs={[
@@ -66,5 +69,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </main>
       </div>
     </div>
+    </GroupBase>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 // A participant chooses the shifts (or whole days) they want off on their published schedule, then sees the swap options.
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { answerSwap } from "@/app/swap-actions";
 import { SwapGrid } from "@/components/swap-grid";
 import { SwapFinder } from "@/components/swap-finder";
@@ -39,7 +39,7 @@ export function SwapPlanner({ start, mine, fromDay, lastDay, names, you, pick }:
 
 /** Accept or decline a swap someone else sent that involves you. */
 export function SwapAnswer({ id }: { id: string }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();

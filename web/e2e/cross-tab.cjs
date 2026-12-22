@@ -1,6 +1,5 @@
-// Two tabs, one browser, two groups (20 Dec 2026). The group someone works in is kept per browser, so switching groups in
-// one tab moves the other too. A save from a tab still showing the old group is refused (nothing is written anywhere),
-// the tab is told, and after a reload saves go to the group it now shows. Run against a freshly reset database:
+// Two tabs, one browser, two groups. 20 Dec 2026: a save from a tab still showing the old group was refused. 21 Dec 2026:
+// the group is in each tab's web address (/g/<code>/...), so each tab stays in its own group and both can save. Run against a freshly reset database:
 //   npm run db:reset && node e2e/cross-tab.cjs
 require("dotenv/config");
 const { chromium } = require("playwright");
@@ -25,7 +24,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   const errors = [];
   for (const p of [A, B]) p.on("pageerror", (e) => errors.push(e.message));
   const groupOf = async (p) => (await p.locator("aside [data-testid=group-menu] summary").innerText()).replace("▾", "").split("\n")[0].trim();
-  const switchTo = async (p, name) => {
+  const switchTo = async (p, name) => {   // the group menu
     if ((await groupOf(p)) === name) return;
     await p.locator("aside [data-testid=group-menu] summary").click();
     await p.locator("aside [data-testid=group-menu] button", { hasText: name }).click();
@@ -44,41 +43,39 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await signIn(A, BASE, "Pat Coordinator");
   await A.goto(BASE + "/intervals", { waitUntil: "networkidle" });
   await switchTo(A, "Demo EM Residency");
-  ok((await groupOf(A)) === "Demo EM Residency", "tab A is in the demo group");
+  ok((await groupOf(A)) === "Demo EM Residency" && /\/g\/demo\//.test(A.url()), `tab A is in the demo group, named in its address (${A.url()})`);
 
-  // tab A opens a form in the demo group; tab B switches the browser to the second group
-  await A.goto(BASE + "/institutions/new", { waitUntil: "networkidle" });
-  await B.goto(BASE + "/intervals", { waitUntil: "networkidle" });
+  // (21 Dec 2026) the group is in each tab's address: tab B switching groups leaves tab A where it is
+  await A.goto(BASE + "/g/demo/institutions/new", { waitUntil: "networkidle" });
+  await B.goto(BASE + "/g/demo/intervals", { waitUntil: "networkidle" });
   await switchTo(B, "Second Group");
-  ok((await groupOf(B)) === "Second Group", "tab B switched the browser to Second Group");
-  await A.getByTestId("group-moved").waitFor({ timeout: 10000 }).catch(() => {});
-  ok(await A.getByTestId("group-moved").isVisible(), "tab A is told at once that another tab switched groups");
-  ok((await A.getByTestId("group-moved").innerText()).includes("Second Group"), "and which group");
-
-  // tab A saves anyway: refused, nothing written
+  ok((await groupOf(B)) === "Second Group" && /\/g\/second\//.test(B.url()), `tab B switched to Second Group (${B.url()})`);
+  await A.waitForTimeout(1500);
+  ok(!(await A.getByTestId("group-moved").count()), "tab A is not warned: its address keeps it in its group");
   await addInstitution(A, "Cross Tab Hospital", "XTAB1");
-  const url = decodeURIComponent(A.url());
-  ok(/Not saved: this page was showing Demo EM Residency, but this browser switched to Second Group/.test(url), "the save is refused, saying why");
-  ok((await where("XTAB1")).length === 0, "nothing was written in either group");
-  ok((await groupOf(A)) === "Second Group" && !(await A.getByTestId("group-moved").count()), "tab A now shows Second Group, and the warning is gone");
+  ok((await where("XTAB1")).join() === "prog_demo", "tab A's save goes to the group its address names (the demo group)");
+  await A.waitForURL(/\/g\/demo\/institutions/, { timeout: 5000 }).catch(() => {});
+  ok(/\/g\/demo\/institutions/.test(A.url()) && (await groupOf(A)) === "Demo EM Residency", `and tab A stays in it after saving (${A.url()})`);
+  await B.goto(BASE + "/g/second/institutions/new", { waitUntil: "networkidle" });
+  await addInstitution(B, "Second Hospital", "XTAB2");
+  ok((await where("XTAB2")).join() === "prog_two", "tab B's save goes to Second Group, at the same time");
 
-  // after that, saves from tab A go to the group it shows
-  await A.goto(BASE + "/institutions/new", { waitUntil: "networkidle" });
-  await addInstitution(A, "Cross Tab Hospital", "XTAB2");
-  ok((await where("XTAB2")).join() === "prog_two", "a save from a page showing Second Group goes to Second Group");
+  // links inside a page stay in its group
+  await A.goto(BASE + "/g/demo/intervals", { waitUntil: "networkidle" });
+  await A.locator("aside").getByRole("link", { name: "Shifts", exact: true }).click();
+  await A.waitForURL(/\/shifts/); await A.waitForLoadState("networkidle");
+  ok(/\/g\/demo\/shifts$/.test(A.url()), `a menu link keeps the group (${A.url()})`);
+  ok((await A.locator("aside a[aria-current=page]").allInnerTexts()).join() === "Shifts", "the menu marks the page it is on");
 
-  // two tabs in the same group: nothing in the way
-  await B.goto(BASE + "/institutions/new", { waitUntil: "networkidle" });
-  ok(!(await B.getByTestId("group-moved").count()), "no warning between tabs in the same group");
-  await addInstitution(B, "Same Group Hospital", "XTAB3");
-  ok((await where("XTAB3")).join() === "prog_two", "tab B saves normally too");
-
-  // and the other way round, back to the demo group from tab B; tab A's next save is refused
-  await A.goto(BASE + "/institutions/new", { waitUntil: "networkidle" });
-  await B.goto(BASE + "/intervals", { waitUntil: "networkidle" });
-  await switchTo(B, "Demo EM Residency");
-  await addInstitution(A, "Wrong Way Hospital", "XTAB4");
-  ok((await where("XTAB4")).length === 0 && /Not saved: this page was showing Second Group/.test(decodeURIComponent(A.url())), "switching back the other way is caught too");
+  // an address without a group (a bookmark, an old link) opens the group last chosen, and names it
+  await A.goto(BASE + "/rules", { waitUntil: "networkidle" });
+  ok(/\/g\/second\/rules$/.test(A.url()) && (await groupOf(A)) === "Second Group", `a plain address opens the last group chosen, with it in the address (${A.url()})`);
+  // a group's address can be shared: it opens that group
+  await A.goto(BASE + "/g/demo/rules", { waitUntil: "networkidle" });
+  ok((await groupOf(A)) === "Demo EM Residency", "a group's address opens that group");
+  // a group this person cannot see
+  await A.goto(BASE + "/g/nosuchgroup/rules", { waitUntil: "networkidle" });
+  ok(/do not have access to that group/.test(decodeURIComponent(A.url())) && /\/g\/(demo|second)\/rules/.test(A.url()), "a group they cannot see sends them to their own, saying so");
 
   ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
   await b.close(); await sql.end();

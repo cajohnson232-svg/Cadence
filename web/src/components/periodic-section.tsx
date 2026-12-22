@@ -1,6 +1,6 @@
 // (19 Dec 2026) On a periodic participant's page: when they are available (dates and ranges, recurring days), the
 // institutions and shifts they may work, shifts on or off by date, and the intervals they have been put on.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { db } from "@/lib/db";
 import { addPeriodicOnOff, addPeriodicRange, addPeriodicRecurring, removePeriodicAvailability, removePeriodicOnOff, savePeriodicLimits } from "@/app/periodic-actions";
 import { availText, NTH, WEEKDAYS } from "@/lib/periodic";

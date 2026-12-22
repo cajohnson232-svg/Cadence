@@ -83,7 +83,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   ok(new URL(p.url()).pathname === "/company", `a signed-in company administrator goes to the console (${p.url()})`);
   await signIn(p, BASE, "Dr. Adams");
   await p.goto(BASE + "/");
-  ok(new URL(p.url()).pathname === "/me", `a signed-in resident goes to their own page (${p.url()})`);
+  ok(/^(\/g\/[^/]+)?\/me$/.test(new URL(p.url()).pathname), `a signed-in resident goes to their own page (${p.url()})`);
   await p.goto(BASE + "/welcome");
   ok(await p.getByRole("heading", { level: 1 }).isVisible(), "/welcome shows the landing page when signed in");
 

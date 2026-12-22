@@ -5,10 +5,11 @@
 // off, or the session version has moved on (which happens when the password changes).
 // Everything else in the app only uses getSession / requireSession / requireAdmin / requireOwner.
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
 import { db } from "./db";
+import { inGroup, urlCode } from "./group-path";
 import { revalidatePath } from "next/cache";
 import { ReadOnlyError, requestState } from "./request-state";
 
@@ -41,11 +42,16 @@ export type Account = {
 /** A group this person can work in, and how they come to be there. */
 export type GroupChoice = {
   programId: string; programName: string; systemId: string; systemName: string; access: Access;
+  programCode: string;                     // the group's code in web addresses: /g/<programCode>/... (21 Dec 2026)
   via: "member" | "system" | "support";   // their own membership; administrator of the system; Cadence support
 };
 
 export type Session = Account & {
   programId: string;
+  /** The group's code in web addresses (/g/<programCode>/...). */
+  programCode: string;
+  /** This request named its group in the address (/g/<code>/...), so this tab is in that group whatever another tab does. */
+  scoped: boolean;
   programName: string;
   systemId: string;
   systemName: string;
@@ -94,10 +100,10 @@ export async function groupsFor(acc: Account): Promise<GroupChoice[]> {
       ? db.program.findMany({ where: { archivedAt: null, OR: [{ systemId: { in: acc.fullSystemAdminOf } }, { id: { in: acc.adminOfGroups } }] }, include: { system: true }, orderBy: [{ systemId: "asc" }, { name: "asc" }] })
       : Promise.resolve([]),
   ]);
-  const out: GroupChoice[] = mine.map((m) => ({ programId: m.programId, programName: m.program.name, systemId: m.program.systemId, systemName: m.program.system.name,
+  const out: GroupChoice[] = mine.map((m) => ({ programId: m.programId, programName: m.program.name, programCode: urlCode(m.program.shortCode), systemId: m.program.systemId, systemName: m.program.system.name,
     access: (looksAfter(acc, m.program.systemId, m.programId) ? "ADMIN" : m.access) as Access, via: "member" as const }));
   for (const p of viaSystem) if (!out.some((o) => o.programId === p.id))
-    out.push({ programId: p.id, programName: p.name, systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "system" });
+    out.push({ programId: p.id, programName: p.name, programCode: urlCode(p.shortCode), systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "system" });
   return out;
 }
 
@@ -117,22 +123,53 @@ export const getSession = cache(async (): Promise<Session | null> => {
   const acc = await getAccount();
   if (!acc) return null;
   const jar = await cookies();
+  // (21 Dec 2026) the group named in the web address (/g/<code>/..., set by the proxy) comes first; otherwise the group
+  // this browser last chose. A code this person may not see is ignored here; the group's layout sends them on.
+  let fromUrl: string | null = null;
+  try { fromUrl = (await headers()).get("x-cadence-group-code"); } catch { /* not in a request */ }
   const wanted = jar.get(GROUP_COOKIE)?.value;
   const choices = await groupsFor(acc);
-  let pick = choices.find((c) => c.programId === wanted) ?? null;
-  if (!pick && wanted && acc.companyAdmin) {
-    const p = await db.program.findFirst({ where: { id: wanted, archivedAt: null }, include: { system: true } });
-    if (p) pick = { programId: p.id, programName: p.name, systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "support" };
+  const support = async (where: { id: string } | { shortCode: { equals: string; mode: "insensitive" } }): Promise<GroupChoice | null> => {
+    const p = await db.program.findFirst({ where: { ...where, archivedAt: null }, include: { system: true } });
+    return p ? { programId: p.id, programName: p.name, programCode: urlCode(p.shortCode), systemId: p.systemId, systemName: p.system.name, access: "ADMIN", via: "support" } : null;
+  };
+  let pick: GroupChoice | null = null, scoped = false;
+  if (fromUrl) {
+    pick = choices.find((c) => c.programCode === fromUrl) ?? (acc.companyAdmin ? await support({ shortCode: { equals: fromUrl, mode: "insensitive" } }) : null);
+    scoped = !!pick;
   }
+  pick ??= choices.find((c) => c.programId === wanted) ?? null;
+  if (!pick && wanted && acc.companyAdmin) pick = await support({ id: wanted });
   pick ??= choices[0] ?? null;
   if (!pick) return null;
   const m = pick.via === "member" ? await db.membership.findUnique({ where: { programId_userId: { programId: pick.programId, userId: acc.userId } } }) : null;
   return {
-    ...acc, programId: pick.programId, programName: pick.programName, systemId: pick.systemId, systemName: pick.systemName,
+    ...acc, programId: pick.programId, programName: pick.programName, programCode: pick.programCode, scoped,
+    systemId: pick.systemId, systemName: pick.systemName,
     access: pick.access, participantId: m?.participantId ?? null, systemAdmin: looksAfter(acc, pick.systemId, pick.programId),
     support: pick.via === "support" ? { edit: editIsOn(jar.get(EDIT_COOKIE)?.value, acc.userId, pick.programId) } : null,
   };
 });
+
+/** A group's page in that group's web address: groupPath("prog1", "/intervals") → "/g/uamsres/intervals". */
+export async function groupPath(programId: string, path: string): Promise<string> {
+  const p = await db.program.findUnique({ where: { id: programId }, select: { shortCode: true } });
+  return p ? inGroup(path, urlCode(p.shortCode)) : path;
+}
+
+/** In a group's frame (its layout): put the group in the address if the request came without it (a bookmark, an old
+ *  link, a redirect), and send someone who opened a group they cannot see to the same page in a group they can. */
+export async function keepGroupInAddress(s: Session) {
+  const h = await headers();
+  if (h.has("next-action") || h.get("rsc") === "1") return;            // a save, or a move inside the app: only a page opened afresh
+  const asked = h.get("x-cadence-group-code");
+  const raw = h.get("x-cadence-path") || "/";
+  const u = new URL(raw, "http://x");
+  u.searchParams.delete("_rsc");
+  const path = u.pathname + (u.searchParams.size ? `?${u.searchParams}` : "");
+  if (!asked) redirect(inGroup(path, s.programCode));
+  if (asked !== s.programCode) redirect(withMessage(inGroup(path, s.programCode), "error", "You do not have access to that group, so this is your own."));
+}
 
 type Opts = {
   /** This server action only reads (a search, a preview): allowed while Cadence support is view-only. */

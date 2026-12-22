@@ -1,8 +1,8 @@
 // System administration: the groups of a system and who administers them. For system administrators and Cadence staff.
 // A system administrator for every group sees and does everything here; one limited to some groups sees only those
 // groups, and can rename them and choose their group administrators.
-import Link from "next/link";
-import { redirect } from "next/navigation";
+import Link from "@/components/glink";
+import { redirect } from "@/lib/nav";
 import { requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {

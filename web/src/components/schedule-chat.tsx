@@ -3,7 +3,7 @@
 // Ask the AI to fix or improve a finished schedule. It answers with a plan (people kept off or put on shifts, goals to
 // work on first) and asks why; the reason becomes a proposed rule for later schedules; "Make these changes" starts an
 // engine run from this schedule, so every hard rule still holds in the result. This schedule is not changed.
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { useState } from "react";
 import type { UiMsg } from "@/app/schedule-chat-actions";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export function ScheduleChat({ sid, initial, people, days, goals, canPublish, se
   saveRule: (sid: string, msgId: string, publish: boolean) => Promise<{ ok: string; ruleId: string } | { error: string }>;
   run: (sid: string, msgId: string, budget: string) => Promise<{ url: string } | { error: string }>;
 }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [msgs, setMsgs] = useState<UiMsg[]>(initial);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);

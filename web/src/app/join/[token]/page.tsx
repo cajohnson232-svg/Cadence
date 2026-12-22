@@ -1,6 +1,6 @@
 // Where a one-time link lands: an invitation (choose your first password) or a reset (choose a new one).
 // Opening the page does not use the link up; only saving a password does.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { readAccessLink } from "@/lib/accounts";
 import { JoinForm } from "@/components/auth-forms";
 import { Card } from "@/components/ui/misc";

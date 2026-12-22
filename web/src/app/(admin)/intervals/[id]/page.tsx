@@ -1,6 +1,6 @@
 // The interval hub: everything that feeds one scheduling period, on one page.
 import { peopleWithRoles } from "@/lib/roles";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";

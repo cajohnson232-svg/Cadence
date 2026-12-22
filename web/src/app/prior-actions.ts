@@ -1,7 +1,7 @@
 "use server";
 // How the previous interval ended, typed in when no schedule for it is published here.
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { addDays, fmtShort, parseYmd, toMinutes, ymd } from "@/lib/util";

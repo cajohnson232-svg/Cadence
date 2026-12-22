@@ -1,5 +1,5 @@
 // The frame around the company and system consoles: pages above any one group.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { signOut } from "@/app/actions";
 import { Bell, RevealBox } from "@/components/org-bar";
 import { Flash } from "@/components/entity-pages";

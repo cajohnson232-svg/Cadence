@@ -1,7 +1,7 @@
 // The resident's own page (a first version): what the schedule will be built from for them,
 // their requests off, and their calendar feed.
 import { currentRoleIds, roleOnDate } from "@/lib/roles";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireSession, siteOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { academicSessions, attends, requestDays, sessionLabel } from "@/lib/domain";

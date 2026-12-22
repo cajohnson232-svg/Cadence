@@ -2,7 +2,7 @@
 // Shown at / to anyone not signed in, and always at /welcome.
 import "@fontsource-variable/archivo/wdth.css";
 import "./landing.css";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { DemoForm } from "./demo-form";
 import { PLANS } from "@/lib/demo";
 

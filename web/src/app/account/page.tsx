@@ -1,6 +1,6 @@
 // Your own account: who you are signed in as, your password, and email notifications. Also where a person who signed
 // in with a temporary password chooses their own (they are sent here until they do).
-import Link from "next/link";
+import Link from "@/components/glink";
 import { getSession, requireAccount } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { signOutEverywhere } from "@/app/account-actions";

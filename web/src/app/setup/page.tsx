@@ -1,6 +1,6 @@
 // First-time setup of a new site: the first administrator and their program.
 // Open only while nobody is able to sign in; after that it sends people to the sign-in page.
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { setupNeeded } from "@/lib/program-setup";
 import { TIMEZONES } from "@/lib/domain";
 import { SetupForm } from "@/components/auth-forms";

@@ -4,7 +4,7 @@
 // A participant chooses one and sends it to the others in it and the group administrators (or asks for cover); an
 // administrator makes one on the published schedule (one that breaks a hard rule only with "Make anyway").
 import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { applySwap, findSwaps, sendSwap } from "@/app/swap-actions";
 import { KIND_TEXT, transferText } from "@/lib/swap-words";
 import { peopleIn } from "@/lib/swap-preview";
@@ -76,7 +76,7 @@ function Suggestion({ sg, rank, names, you, mode, res, picked, onPick, pending, 
 export function SwapFinder({ rowIds, mode, names, you, done, onReset, requestId }: {
   rowIds: string[]; mode: "resident" | "admin"; names: Record<string, string>; you?: string; done: string; onReset?: () => void; requestId?: string;
 }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [res, setRes] = useState<Any>(null);
   // (19 Dec 2026) what they need to be off for each shift: no lateral swaps back into it
   const [offs, setOffs] = useState<{ scope: "shift" | "types" | "day"; categoryIds: string[] }[]>(() => rowIds.map(() => ({ scope: "shift", categoryIds: [] })));

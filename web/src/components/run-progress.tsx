@@ -2,13 +2,13 @@
 // Follows an engine run: asks the server every two seconds what the engine is doing, and opens
 // the result as soon as it has been imported. The run itself does not depend on this page being open.
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { clockTime } from "@/lib/schedule-view";
 
 export type Progress = { status: string; phase: string; open: number | null; elapsed: number; budget: number; stopping?: boolean };
 
 export function RunProgress({ statusUrl, reviewUrl, initial }: { statusUrl: string; reviewUrl: string; initial: Progress }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   // one clock reading for the first render, so the server's HTML and the browser's first render agree exactly
   const [t0] = useState(Date.now);
   const [p, setP] = useState({ ...initial, at: t0 });

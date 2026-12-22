@@ -1,6 +1,6 @@
 // The history of a published schedule (14 Dec 2026): for each shift, who has held it, every change, who made it and
 // when. Written when the schedule is published, when a swap is made, and when an administrator edits it in place.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";

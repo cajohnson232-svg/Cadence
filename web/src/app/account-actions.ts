@@ -3,9 +3,9 @@
 // Every action here checks who is asking before it does anything; the rules themselves are in lib/accounts.ts.
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
-import { clientAddress, endSession, getAccount, getSession, requireAccount, requireOwner, requireSession, revealOnce, siteOrigin, startSession } from "@/lib/auth";
+import { clientAddress, endSession, getAccount, getSession, requireAccount, requireOwner, requireSession, revealOnce, siteOrigin, startSession, groupPath } from "@/lib/auth";
 import {
   changePassword, createAccessLink, grantAccess, lockedForMs, recordFailedAttempt, redeemAccessLink, removeAccess,
   setAccessLevel, setSignInEnabled, setupKeyMatches, signIn,
@@ -68,7 +68,9 @@ export async function setupAction(_prev: FormMsg, fd: FormData): Promise<FormMsg
   });
   if (!r.ok) return { error: r.error, at: Date.now() };
   await startSession(r.user);
-  redirect("/intervals?notice=" + encodeURIComponent("This site is set up and you are its administrator."));
+  const m = await db.membership.findFirst({ where: { userId: r.user.id }, orderBy: { id: "asc" } });
+  const to = "/intervals?notice=" + encodeURIComponent("This site is set up and you are its administrator.");
+  redirect(m ? await groupPath(m.programId, to) : to);                 // straight to the group's address (21 Dec 2026)
 }
 
 // ───────────────────────────── who has access (administrators only) ─────────────────────────────

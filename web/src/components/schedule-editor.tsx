@@ -11,8 +11,8 @@
 // Double-click a shift (or an empty day) in a person's row to change it to any other shift that runs that day: an open
 // place is taken, a shift with room above its minimum gets one more person, and the place left behind stays open only
 // if that shift needs it.
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link from "@/components/glink";
+import { useGroupRouter } from "@/components/glink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CheckResult, EditRow } from "@/lib/schedule-edit";
 import { placeOf, type EditSlot } from "@/lib/edit-place";
@@ -42,7 +42,7 @@ export function ScheduleEditor({ sid, label, reviewHref, days, people, initialRo
   uncounted?: string[];
 }) {
   const [confirm, setConfirm] = useState<string[] | null>(null);
-  const router = useRouter();
+  const router = useGroupRouter();
   const [rows, setRows] = useState<EditRow[]>(initialRows);
   const [result, setResult] = useState<CheckResult>(initialCheck);
   const [changes, setChanges] = useState<string[]>([]);

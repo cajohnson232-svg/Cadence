@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
+import { inGroup } from "@/lib/group-path";
 import { getAccount, requireSession } from "@/lib/auth";
 import { Landing } from "@/components/landing/landing";
 import { setupNeeded } from "@/lib/program-setup";
@@ -18,7 +19,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   if (await setupNeeded()) redirect("/setup");
   if (await getAccount()) {
     const s = await requireSession();
-    redirect(s.access === "RESIDENT" ? "/me" : "/intervals");
+    redirect(inGroup(s.access === "RESIDENT" ? "/me" : "/intervals", s.programCode));
   }
   return <Landing plan={plan} />;
 }

@@ -7,6 +7,7 @@ import { StartOverForm } from "@/components/start-over-form";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Card, PageHeader } from "@/components/ui/misc";
+import Link from "@/components/glink";
 
 export default async function Settings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const s = await requireAdmin();
@@ -27,6 +28,16 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <Button>Save settings</Button>
         </form>
       </Card>
+      {s.access === "ADMIN" && (
+        <Card className="mt-8 max-w-2xl p-5" data-testid="onboarding-card">
+          <h2 className="text-base font-semibold">Set up from the onboarding workbook</h2>
+          <p className="mt-1 text-sm text-muted">A new program fills in the Cadence onboarding workbook; loading it makes their institutions, shift types, roles, shifts, intervals, participants, time off and rules here in one go.</p>
+          <div className="mt-3 flex flex-wrap gap-4 text-sm">
+            <a href="/cadence-onboarding-workbook.xlsx" download className="text-brand hover:underline">Download the blank workbook</a>
+            <Link href="/import/onboarding" className="font-medium text-brand hover:underline">Load a filled-in workbook</Link>
+          </div>
+        </Card>
+      )}
       {s.access === "ADMIN" && (
         <Card className="mt-8 max-w-2xl border-red-200 p-5">
           <h2 className="text-base font-semibold text-red-800">Start over with an empty program</h2>

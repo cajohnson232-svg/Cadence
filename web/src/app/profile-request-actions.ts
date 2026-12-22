@@ -3,7 +3,7 @@
 // approves or denies it on the participant's page. Approving changes the participant and, when they sign in to
 // Cadence, the name and email of their sign-in too (the email they sign in with changes with it).
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { requireAdmin, requireSession, withMessage } from "@/lib/auth";
 import { cleanEmail, looksLikeEmail } from "@/lib/accounts";
 import { db } from "@/lib/db";

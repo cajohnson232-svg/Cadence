@@ -1,6 +1,6 @@
 // The Equity Dashboard: one person's shifts over their residency, by shift type and by shift at each institution, against
 // everyone with the same graduation year; with the raw counts and the date of every shift behind each number.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { equityPeople, equityReport, type EquityScope, type Line, type Stat } from "@/lib/equity";

@@ -2,8 +2,8 @@
 // The Calendar page's interactive part: published shifts as a month-style grid (a day list on phones), with filters for
 // hospital, shift type, shift, role, group and people, and people highlighted in colour. Filters live in the address
 // (history.replaceState), so a view can be bookmarked or sent; changing group/system or the dates loads new data.
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link from "@/components/glink";
+import { useGroupRouter } from "@/components/glink";
 import { useEffect, useMemo, useState } from "react";
 import type { CalData, CalShift } from "@/lib/published-calendar";
 import { cn, hhmm } from "@/lib/util";
@@ -27,7 +27,7 @@ type Line = { key: string; name: string; site: string; cat: string; start: numbe
 export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHref, base }: {
   data: CalData; initial: CalFilters; monthLabel: string; prevHref: string; nextHref: string; base: string;
 }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [f, setF] = useState<CalFilters>(initial);
   const [who, setWho] = useState("");                         // the Highlight box
   const [pq, setPq] = useState("");                           // the people picker's search

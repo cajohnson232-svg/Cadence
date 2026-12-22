@@ -1,6 +1,6 @@
 "use client";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useGroupRouter } from "@/components/glink";
 import { readBackupRules, saveBackupRules } from "@/app/backup-actions";
 import { describeBackupRules, type BackupRules } from "@/lib/backup-rules";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 export function BackupRulesForm({ shiftId, aiLabel, text: text0, rules: rules0, roles, categories = [] }: {
   shiftId: string; aiLabel: string; text: string; rules: BackupRules; roles: { id: string; name: string; eligible: boolean }[]; categories?: { id: string; name: string }[];
 }) {
-  const router = useRouter();
+  const router = useGroupRouter();
   const [text, setText] = useState(text0);
   const [rules, setRules] = useState<BackupRules>(rules0);
   const [elig, setElig] = useState<string[] | null>(null);          // null = leave the role grid as it is

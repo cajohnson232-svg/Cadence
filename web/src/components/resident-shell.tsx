@@ -1,7 +1,8 @@
 // The frame around a resident's pages (/me, /me/calendar): their group, links, and messages in the address.
 // Desktop (1024px and up): the header with links. Phones and tablets: the top bar, a menu drawer and (phones) bottom tabs.
-import Link from "next/link";
-import type { Session } from "@/lib/auth";
+import Link from "@/components/glink";
+import { keepGroupInAddress, type Session } from "@/lib/auth";
+import { GroupBase } from "@/components/glink";
 import { signOut } from "@/app/actions";
 import { db } from "@/lib/db";
 import { Flash } from "@/components/entity-pages";
@@ -10,12 +11,13 @@ import { Bell, GroupMenu, SupportBar } from "@/components/org-bar";
 import { GroupStamp } from "@/components/group-stamp";
 
 export async function ResidentShell({ s, sp, wide = false, children }: { s: Session; sp: Record<string, string | string[] | undefined>; wide?: boolean; children: React.ReactNode }) {
+  await keepGroupInAddress(s);                     // the group in the web address (21 Dec 2026)
   const unread = await db.notification.count({ where: { userId: s.userId, readAt: null } });
   // swaps waiting on this person's answer
   const waiting = s.participantId ? await db.swapParty.count({ where: { participantId: s.participantId, decision: "PENDING", swapRequest: { status: "REQUESTED" } } }) : 0;
   return (
-    <>
-      <GroupStamp programId={s.programId} programName={s.programName} />
+    <GroupBase code={s.programCode}>
+      <GroupStamp programId={s.programId} programName={s.programName} programCode={s.programCode} scoped={s.scoped} />
       <SupportBar s={s} />
       <MobileChrome brand="Cadence" group={s.programName} bellHref="/notifications" unread={unread}
         tabs={[
@@ -57,6 +59,6 @@ export async function ResidentShell({ s, sp, wide = false, children }: { s: Sess
         <Flash sp={sp as Record<string, string | undefined>} />
         {children}
       </div>
-    </>
+    </GroupBase>
   );
 }

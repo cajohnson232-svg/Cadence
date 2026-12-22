@@ -1,6 +1,6 @@
 // On a role's page (16 Dec 2026): its institutions with default shares (or one, defined by role), and its own rules,
 // with the AI conversation to add rules for it. The role is chosen per interval on each person's assignment.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { db } from "@/lib/db";
 import { instOf } from "@/lib/scope";
 import { applyRoleInstitutions, clearRoleInstitutions, institutionByRole, saveRoleInstitutions } from "@/app/role-actions";

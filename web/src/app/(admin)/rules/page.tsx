@@ -1,5 +1,5 @@
 // The unified rule list: hard and soft, every scope, one screen.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ruleRefs, targetText } from "@/lib/rules";

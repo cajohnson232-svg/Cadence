@@ -1,7 +1,7 @@
 // A group administrator looks for swaps for one or more of someone's published shifts or backup days (several at once:
 // packages covering all of them, each checked as a whole), and makes one. Opened from a request waiting on the Swaps
 // page, making one settles that request.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { Notice, PageHeader } from "@/components/ui/misc";

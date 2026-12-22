@@ -3,7 +3,7 @@
 // maximum number of shifts), recurring days (with a minimum and maximum per interval), the institutions and shifts
 // they may work, and shifts on or off by date. Every change puts them on (or takes them off) the intervals it touches.
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { requireAdmin, withMessage } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { syncPeriodic } from "@/lib/periodic";

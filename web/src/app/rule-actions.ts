@@ -3,7 +3,7 @@
 // Rules: save (as a draft, or published by an administrator), publish / unpublish, clear "needs review",
 // switch on/off, delete, and read plain English into a proposed rule.
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { db } from "@/lib/db";
 import { requireAdmin, type Session } from "@/lib/auth";
 import { friendlyDbError } from "@/lib/crud";

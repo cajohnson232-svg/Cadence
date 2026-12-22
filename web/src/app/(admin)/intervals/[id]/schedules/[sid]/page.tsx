@@ -2,9 +2,10 @@
 // how the goals came out, and the publish / unpublish / discard decisions.
 import { peopleWithRoles } from "@/lib/roles";
 import { contractOf, contractRange, contractText, contractValue, outside as isOutside } from "@/lib/contract";
-import Link from "next/link";
+import Link from "@/components/glink";
 import { uploadSchedule } from "@/app/schedule-edit-actions";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { settleRun } from "@/lib/engine";

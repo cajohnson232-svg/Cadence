@@ -3,7 +3,7 @@
 // Adding makes participants only: no sign-ins and no notifications. Sign-ins are given later, from Sign-in & access.
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { EMAIL, MAX_ROWS, pastedRows, readRoster, type Roster, type RosterPerson } from "@/lib/people-import";

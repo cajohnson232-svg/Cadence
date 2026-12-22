@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/nav";
 import { getSession } from "@/lib/auth";
 import { setupNeeded } from "@/lib/program-setup";
 import { SignInForm } from "@/components/auth-forms";

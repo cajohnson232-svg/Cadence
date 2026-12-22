@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link from "@/components/glink";
+import { usePlainPathname } from "@/components/glink";
 import { cn } from "@/lib/util";
 
 const GROUPS: { title: string; items: [string, string][] }[] = [
@@ -12,7 +12,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
 ];
 
 export function Nav({ owner, swaps = 0 }: { owner: boolean; swaps?: number }) {
-  const path = usePathname();
+  const path = usePlainPathname();   // without the /g/<code> part (21 Dec 2026)
   const current = [...GROUPS.flatMap((g) => g.items), ["/settings", ""], ["/access", ""]].map(([h]) => h).filter((h) => path === h || path.startsWith(h + "/")).sort((a, b) => b.length - a.length)[0];
   const link = (href: string, label: string) => (
     <Link key={href} href={href} aria-current={current === href ? "page" : undefined}

@@ -1,7 +1,7 @@
 "use client";
 // Shown in place of a page that failed on the server (a database hiccup, a bug). The person keeps the menu and can try
 // again; the reference matches the server's log line for the error, so it can be looked up.
-import Link from "next/link";
+import Link from "@/components/glink";
 import { useEffect } from "react";
 
 export default function PageError({ error, retry }: { error: unknown; retry: () => void }) {
