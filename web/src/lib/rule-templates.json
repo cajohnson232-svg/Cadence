@@ -1688,7 +1688,7 @@
       "key": "class_equity_range",
       "group": "Pattern and fairness",
       "label": "Keep each class within its range (graduation year)",
-      "sentence": "Each person's share of each shift type and each institution, counted over their residency so far, stays within {sd} standard deviation(s) of the mean of their class (everyone with the same graduation year)",
+      "sentence": "Shift type and institution shares stay within {sd} SD of the class mean (residency so far)",
       "scopes": [
         "PROGRAM"
       ],
@@ -1700,7 +1700,7 @@
       "enforcedScopes": [
         "PROGRAM"
       ],
-      "solverNote": "Hard: ranked right after filling every shift and the contract minimums, so it holds whenever it can; someone already far outside is moved as far toward their range as the interval allows. Needs at least 3 people in the class with published shifts.",
+      "solverNote": "Soft (the standard setting): a goal at its priority, breaches counted in shifts' worth outside the range. Hard: ranked right after filling every shift and the contract minimums, above every soft goal; someone already far outside is moved as far toward their range as the interval allows. Needs at least 3 people in the class with published shifts.",
       "params": {
         "type": "object",
         "properties": {
@@ -1720,7 +1720,7 @@
       "key": "class_equity_mean",
       "group": "Pattern and fairness",
       "label": "Move each class toward its mean (graduation year)",
-      "sentence": "Each person's share of each shift type and each institution, counted over their residency so far, moves as close as possible to the mean of their class (everyone with the same graduation year)",
+      "sentence": "Shift type and institution shares move toward the class mean (residency so far)",
       "scopes": [
         "PROGRAM"
       ],
@@ -1838,7 +1838,9 @@
     },
     {
       "template": "class_equity_range",
-      "level": "HARD",
+      "level": "SOFT",
+      "priority": 4,
+      "weight": 10,
       "params": {
         "sd": 1
       }

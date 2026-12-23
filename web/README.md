@@ -733,19 +733,20 @@ chosen person's numbers and shifts by formula. (`src/lib/equity-table.ts`, `src/
 `src/app/(admin)/equity/table/`.)
 
 In the scheduler, two new whole-program rules, in every group (migration 0032) and in every new group (systemRules):
-**"Keep each class within its range"** (hard, `{sd: 1}`) and **"Move each class toward its mean"** (soft, priority 5,
-weight 10). For everyone with a graduation year, each share of a shift type and of an institution, counted over their
-residency so far (this group's published schedules before the interval, as the dashboard counts) plus this interval, is
-kept within the class mean ± 1 SD and pulled toward the mean (`src/lib/class-equity.ts` → engine rule `class_share`). The
-class: everyone in the group with that graduation year with shifts before the interval, at least 3 of them, or no range
-is set (the compiled rules say so). Each range is at least one shift wide either side of the mean at the person's expected
-total. Hard here means the goal **"outside class range"**, ranked right after filling every shift, the contract minimums
-and extra places, never a row: someone already far outside cannot always get back in one interval, and that must not
-make the schedule impossible; they are moved as far toward the range as the interval allows. A side the interval cannot
-move toward (no eligible shift of that type or institution, for the low end; nothing else open to them, for the high end)
-is left out. Institutions are counted where the shift is, including shifts open to people at every institution
-(`at_sites`). The range ranks above the per-interval day/evening/night balance, so that balance gives way when they
-conflict (on the demo, 1.5 → 10.3 shifts beyond its tolerance). Tests: `tests/test_class_share.py`,
+**"Keep each class within its range"** (soft, priority 4, weight 10, `{sd: 1}`) and **"Move each class toward its mean"**
+(soft, priority 5, weight 10): the middle of the standard list. For everyone with a graduation year, each share of a shift
+type and of an institution, counted over their residency so far (this group's published schedules before the interval,
+as the dashboard counts) plus this interval, is kept within the class mean ± 1 SD and pulled toward the mean
+(`src/lib/class-equity.ts` → engine rule `class_share`; breaches in shifts' worth). The class: everyone in the group with
+that graduation year with shifts before the interval, at least 3 of them, or no range is set (the compiled rules say
+so). Each range is at least one shift wide either side of the mean at the person's expected total. A side the interval
+cannot move toward (no eligible shift of that type or institution, for the low end; nothing else open to them, for the
+high end) is left out. Institutions are counted where the shift is, including shifts open to people at every institution
+(`at_sites`). The range was first built hard, as asked; on a copy of UT Houston (Block 9) that outranked people's
+institution splits (4.5 → 183.5 shifts off target) and the Priority 1 day-off and night-run rules (15 → about 84 breaks),
+so at Cade's choice it is soft. Made hard on the Rules screen, it becomes the engine goal **"outside class range"**, right
+after filling every shift, the contract minimums and extra places, never a row (someone already far outside is moved as
+far toward the range as the interval allows; that must not make the schedule impossible). Tests: `tests/test_class_share.py`,
 `tests/class-equity-check.ts`, `e2e/equity-table.cjs` (fixture: `e2e/fixtures/equity-history.cjs`, three past blocks).
 
 **Two kinds of rule (12 Dec 2026).** The keyword reader (used when no AI key is set) now reads "maximum 2 Wednesday

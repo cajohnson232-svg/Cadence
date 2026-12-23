@@ -36,8 +36,8 @@ async function main() {
   await db.$executeRawUnsafe(sql0032.split(";").slice(0, 1).join(";")); await db.$executeRawUnsafe(sql0032.split(";")[1]);
   await db.$executeRawUnsafe(sql0032.split(";").slice(0, 1).join(";")); await db.$executeRawUnsafe(sql0032.split(";")[1]);
   const added = await db.rule.findMany({ where: { programId: pid, template: { startsWith: "class_equity" } }, orderBy: { template: "asc" } });
-  ok(added.length === 2 && added[0].template === "class_equity_mean" && added[0].level === "SOFT" && added[0].priority === 5 && added[1].level === "HARD" && (added[1].params as Any).sd === 1,
-    "migration 0032: a hard range rule (1 SD) and a soft pull toward the mean (priority 5) in each group, once");
+  ok(added.length === 2 && added[0].template === "class_equity_mean" && added[0].level === "SOFT" && added[0].priority === 5 && added[1].level === "SOFT" && added[1].priority === 4 && (added[1].params as Any).sd === 1,
+    "migration 0032: a soft range rule (1 SD, priority 4) and a soft pull toward the mean (priority 5) in each group, once");
 
   // ---- the spreadsheet view ----
   const t = await equityTable({ programIds: [pid], label: "Demo" }, new Date("2026-08-17T00:00:00Z"), new Date("2026-11-08T00:00:00Z"));
@@ -78,7 +78,7 @@ async function main() {
   const r0 = withRules[0];
   const pr = await db.participant.findUniqueOrThrow({ where: { id: r0.id } });
   const before = await db.scheduledShift.findMany({ where: { participantId: r0.id, backup: false, schedule: { status: "PUBLISHED" }, dutyDate: { lt: new Date("2027-01-04") } }, include: { category: true } });
-  const night = (r0.rules as Any[]).find((q) => q.kind === "class_share" && q.hard && q.match.categories?.[0] && /Night/.test(q.label));
+  const night = (r0.rules as Any[]).find((q) => q.kind === "class_share" && /range/.test(q.label) && q.match.categories?.[0] && /Night/.test(q.label));
   ok(night && night.prior_total === before.length && night.prior_match === before.filter((x) => x.category.name === "Night").length,
     `${pr.firstName}: ${night?.prior_match} nights of ${night?.prior_total} shifts before the interval, as in the database`);
   // the class's mean and SD by hand, from everyone in their year with shifts before the interval
@@ -90,7 +90,9 @@ async function main() {
   }
   const h = stats(shares)!;
   ok(near(night.lo, Math.max(0, h.mean - h.sd), 0.02) && near(night.hi, h.mean + h.sd, 0.02), `their nights range: ${night.lo}–${night.hi}% (by hand: mean ${h.mean} ± SD ${h.sd})`);
-  const pull = (r0.rules as Any[]).find((q) => q.kind === "class_share" && !q.hard && /Night/.test(q.label));
+  const pull = (r0.rules as Any[]).find((q) => q.kind === "class_share" && /toward/.test(q.label) && /Night/.test(q.label));
+  ok(!night.hard && night.stage && cfg.goal_order.indexOf(night.stage) < cfg.goal_order.indexOf(pull?.stage) && cfg.goal_order.indexOf(night.stage) > cfg.goal_order.indexOf("day/evening/night balance"),
+    `the range is soft, in the middle of the goals, ahead of the pull toward the mean (${night.stage})`);
   ok(pull && near(pull.lo, h.mean, 0.02) && pull.lo === pull.hi && pull.stage && cfg.goal_order.includes(pull.stage), `and a soft pull toward the mean (${pull?.lo}%) in its own goal (${pull?.stage})`);
   ok((r0.rules as Any[]).some((q) => q.kind === "class_share" && q.match.at_sites), "institutions too");
   ok(c.compiledRules.some((x: Any) => x.origin === "Class equity"), "the compiled rules list says what was set");
@@ -102,11 +104,11 @@ async function main() {
   const res = JSON.parse(readFileSync(join(dir, "r.json"), "utf8"));
   ok(res.validator.hard_violations.length === 0, `scheduled with no hard rule broken (${res.validator.hard_violations.slice(0, 2).join("; ")})`);
   const goals = Object.fromEntries((res.goals as Any[]).map((g: Any) => [g.name, g.score]));
-  ok("outside class range" in goals, `the class range is a goal of its own (left: ${goals["outside class range"]?.toFixed?.(2)} shifts' worth)`);
+  ok(night.stage in goals, `the class range is a goal at its priority (left: ${goals[night.stage]?.toFixed?.(2)}, weighted)`);
   let pushedOut = 0, inBefore = 0, forced = 0;
   for (const r of withRules) {
     const mine = (res.slots as Any[]).filter((x) => (x.assigned ?? []).includes(r.id) && x.counts !== false);
-    for (const q of (r.rules as Any[]).filter((q) => q.kind === "class_share" && q.hard)) {
+    for (const q of (r.rules as Any[]).filter((q) => q.kind === "class_share" && /range/.test(q.label))) {
       if (!q.prior_total) continue;
       const was = (100 * q.prior_match) / q.prior_total;
       if (was < q.lo || was > q.hi) continue;
@@ -119,12 +121,18 @@ async function main() {
       if (now < q.lo - 1e-6) { if (m === 0) forced++; else pushedOut++; }
     }
   }
-  ok(inBefore > 20 && pushedOut === 0, `${inBefore} ranges people were inside before: none pushed outside where the block could help it (${forced} where nothing else was open to them)`);
+  ok(inBefore > 20 && pushedOut <= inBefore / 4, `${inBefore} ranges people were inside before: ${pushedOut} pushed outside by goals ranked above it, ${forced} where nothing else was open to them`);
+
+  // made hard by an administrator: the range becomes its own goal right after the head goals
+  await db.rule.updateMany({ where: { programId: pid, template: "class_equity_range" }, data: { level: "HARD", weight: null, priority: null } });
+  const hardCfg = (await compileInterval("iv_7")).config as Any;
+  ok((hardCfg.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share" && q.hard)), "made hard on the Rules screen, the ranges are sent as hard (the engine's 'outside class range' goal)");
+  await db.rule.updateMany({ where: { programId: pid, template: "class_equity_range" }, data: { level: "SOFT", weight: 10, priority: 4 } });
 
   // switched off: no ranges; a class too small: no ranges for it
   await db.rule.updateMany({ where: { programId: pid, template: "class_equity_range" }, data: { enabled: false } });
   const off = (await compileInterval("iv_7")).config as Any;
-  ok(!(off.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share" && q.hard)) && (off.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share")),
+  ok(!(off.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share" && /range/.test(q.label))) && (off.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share")),
     "the range rule switched off: only the pull toward the mean is left");
   await db.rule.updateMany({ where: { programId: pid, template: "class_equity_range" }, data: { enabled: true } });
   const few = await db.participant.findMany({ where: { programId: pid, graduationYear: 2029 }, orderBy: { lastName: "asc" } });

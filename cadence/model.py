@@ -350,6 +350,7 @@ class Block:
         # ---------------- personal rules (hard: a row; soft: excess counted in the rule's own stage) ----------------
         # ... and the rules of the role this person has in the interval before / after, when it is another role: only on
         # the windows (or pairs of shifts) that take in a shift actually worked on that side (16 Dec 2026)
+        class_aux = {}                               # class_share helpers: block totals per window, matching counts per filter
         for q in r.prules + P.edge_rules(r):
             win = lambda d, q=q: in_window(q, d)                                  # noqa: E731
             cur_days = [d for d in range(n) if win(d)]
@@ -449,14 +450,28 @@ class Block:
                 limit([(X(s), sgn * (pct - 100 * P.matches(f, s))) for d in cur_days for s in byday.get(d, ()) if s.counts],
                       0, scale=100)
             elif k == "class_share":                 # (23 Dec 2026) pct x (prior + block shifts) vs 100 x (prior + block matching)
+                # through one helper total per window and one helper count per filter, shared by all of this person's
+                # class rules: each side is then a three-term row, not a row over every shift (a 40-person program has
+                # hundreds of these rules)
                 f, lo_on, hi_on = q.get("match") or {}, *P.class_sides(r, q)
+                if not (lo_on or hi_on):
+                    continue
                 cur = [s for d in cur_days for s in byday.get(d, ()) if s.counts and not s.hist]
+                wk = (q.get("from_day"), q.get("to_day"))
+                if ("T",) + wk not in class_aux:
+                    class_aux[("T",) + wk] = self._aux("eq", 0, len(cur), [([(X(s), -1) for s in cur], 0)])
+                fk = ("M", repr(sorted(f.items()))) + wk
+                if fk not in class_aux:
+                    hit = [s for s in cur if P.matches(f, s)]
+                    class_aux[fk] = self._aux("eq", 0, len(hit), [([(X(s), -1) for s in hit], 0)])
+                T, M = class_aux[("T",) + wk], class_aux[fk]
+                nT, nM = self.ub[T], self.ub[M]
                 for on, pct, sgn in ((lo_on, q["lo"], 1), (hi_on, q["hi"], -1)):
                     if not on:
                         continue
-                    terms = self._merge([(X(s), sgn * (pct - 100 * P.matches(f, s))) for s in cur])
+                    terms = [(T, sgn * pct), (M, -sgn * 100)]           # sgn x (pct x T - 100 x M) <= cap
                     cap = sgn * (100 * q["prior_match"] - pct * q["prior_total"])
-                    top = sum(c for _, c in terms if c > 0)
+                    top = max(sgn * (pct * t - 100 * m) for t in (0, nT) for m in (0, nM))
                     if top <= cap:
                         continue
                     v = self._aux("min", 0, top - cap, [(neg(terms), -cap)])
