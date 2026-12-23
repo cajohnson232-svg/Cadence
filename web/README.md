@@ -718,6 +718,36 @@ including published shifts still to come. A system administrator can look across
 several groups (the same email) is one person, and institutions with the same short code count as one.
 (`src/lib/equity.ts`, `src/app/(admin)/equity/`.)
 
+**Class equity (23 Dec 2026).** The Equity Dashboard shows each class's **standard deviation** (the population one: the
+class is everyone, not a sample) next to its mean, median and mode, and the range **one standard deviation either side of
+the mean**, as shares and as shift counts; a share outside it is shaded, and the bar under each share draws the range in
+grey. The **spreadsheet view** (`/equity/table`, linked from the dashboard; group and system administrators) shows
+everyone at once for the dates chosen (From blank: from the first published shift), by graduation year (earliest first,
+people without one last) and alphabetically within each year, in four tabs: **by shift type**, **by shift at each
+institution** (institutions above their shifts), **by institution**, and **one participant** (a drop-down; their lines
+with the class's mean, SD and range, then every shift in the dates). Under each class: its mean, 1 SD, mean − 1 SD and
+mean + 1 SD, over the members with shifts in the dates. **Download Excel** gives the same four tabs plus **All shifts**:
+every count is a COUNTIFS over All shifts and every class statistic a formula over its class's rows (each with the value
+Cadence worked out cached, so it opens with numbers anywhere); the One participant tab has a drop-down that fills in the
+chosen person's numbers and shifts by formula. (`src/lib/equity-table.ts`, `src/lib/equity-xlsx.ts`,
+`src/app/(admin)/equity/table/`.)
+
+In the scheduler, two new whole-program rules, in every group (migration 0032) and in every new group (systemRules):
+**"Keep each class within its range"** (hard, `{sd: 1}`) and **"Move each class toward its mean"** (soft, priority 5,
+weight 10). For everyone with a graduation year, each share of a shift type and of an institution, counted over their
+residency so far (this group's published schedules before the interval, as the dashboard counts) plus this interval, is
+kept within the class mean ± 1 SD and pulled toward the mean (`src/lib/class-equity.ts` → engine rule `class_share`). The
+class: everyone in the group with that graduation year with shifts before the interval, at least 3 of them, or no range
+is set (the compiled rules say so). Each range is at least one shift wide either side of the mean at the person's expected
+total. Hard here means the goal **"outside class range"**, ranked right after filling every shift, the contract minimums
+and extra places, never a row: someone already far outside cannot always get back in one interval, and that must not
+make the schedule impossible; they are moved as far toward the range as the interval allows. A side the interval cannot
+move toward (no eligible shift of that type or institution, for the low end; nothing else open to them, for the high end)
+is left out. Institutions are counted where the shift is, including shifts open to people at every institution
+(`at_sites`). The range ranks above the per-interval day/evening/night balance, so that balance gives way when they
+conflict (on the demo, 1.5 → 10.3 shifts beyond its tolerance). Tests: `tests/test_class_share.py`,
+`tests/class-equity-check.ts`, `e2e/equity-table.cjs` (fixture: `e2e/fixtures/equity-history.cjs`, three past blocks).
+
 **Two kinds of rule (12 Dec 2026).** The keyword reader (used when no AI key is set) now reads "maximum 2 Wednesday
 nights per interval" as the general count rule (night shifts belonging to a Wednesday, at most 2 in the interval), and
 "strong preference for one full calendar day off every rolling 7 days" as a new soft-only rule, **Full calendar days off**:
@@ -903,6 +933,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && npx tsx tests/pair-rules-check.ts  # 9 checks: a hard "never at the same time" and a soft "only when the other is on" rule, both solvers, every stored shift checked from clock times (about 2 minutes)
     npm run db:reset && node e2e/swaps.cjs            # 41+ checks: publish; a resident picks a shift on Shift swaps and sends a swap; the others accept on their tab (calendar grid), the administrator approves seeing its rule breaches, it goes live (independent check after); several shifts at once (packages covering both, from the resident's grid and from an administrator ticking two and making one); one declines; backup days; cover declined; approve anyway (about 5 minutes)
     npm run db:reset && node e2e/equity.cjs           # 20 checks: graduation year on the form and from a roster; the Equity Dashboard against the database
+    npm run db:reset && node e2e/equity-table.cjs     # 22 checks: SD on the dashboard; the spreadsheet view (dates, four tabs, one participant); the Excel download
+    npm run db:reset && npx tsx tests/class-equity-check.ts  # 27 checks: SD, the spreadsheet numbers and workbook, class ranges compiled from the residency so far, a real run
     npm run db:reset && node e2e/live-edit.cjs        # 33+ checks: requests by date, roles in hours, stop early, edit the published schedule from the Calendar, shift history, rule settings
     npm run db:reset && npx tsx tests/hours-check.ts  # 6 checks: a role in hours compiled and scheduled
     npm run db:reset && npx tsx tests/roles-check.ts  # 21 checks: roles from the assignment, role institutions, the next interval's shifts and the roles before and after in the engine input, a real run across both boundaries

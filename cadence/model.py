@@ -448,6 +448,19 @@ class Block:
                 f, pct, sgn = q.get("match") or {}, q["pct"], (1 if q["op"] == "min" else -1)
                 limit([(X(s), sgn * (pct - 100 * P.matches(f, s))) for d in cur_days for s in byday.get(d, ()) if s.counts],
                       0, scale=100)
+            elif k == "class_share":                 # (23 Dec 2026) pct x (prior + block shifts) vs 100 x (prior + block matching)
+                f, lo_on, hi_on = q.get("match") or {}, *P.class_sides(r, q)
+                cur = [s for d in cur_days for s in byday.get(d, ()) if s.counts and not s.hist]
+                for on, pct, sgn in ((lo_on, q["lo"], 1), (hi_on, q["hi"], -1)):
+                    if not on:
+                        continue
+                    terms = self._merge([(X(s), sgn * (pct - 100 * P.matches(f, s))) for s in cur])
+                    cap = sgn * (100 * q["prior_match"] - pct * q["prior_total"])
+                    top = sum(c for _, c in terms if c > 0)
+                    if top <= cap:
+                        continue
+                    v = self._aux("min", 0, top - cap, [(neg(terms), -cap)])
+                    self._prule_goal(q, v, scale=100)
             elif k == "count":
                 f, unit, op = q.get("match") or {}, q.get("unit", "shifts"), q.get("op", "max")
                 hours = unit == "hours"

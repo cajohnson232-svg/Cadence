@@ -21,6 +21,7 @@ import { categoryKeys, siteKeys } from "./engine-keys";
 import { periodicTerms } from "./periodic";
 import { adjText, avgShiftHours, netAdjustment, netText } from "./adjust";
 import { instOf } from "@/lib/scope";
+import { classEquityRules } from "./class-equity";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -30,6 +31,7 @@ export type Compiled = {
 };
 const WEIGHT: Record<string, number> = { HIGH: 3, MEDIUM: 2, LOW: 1 };
 // built-in goals: rule template -> the engine's goal; and the goal's number that a rule for fewer people can change
+const CLASS_TEMPLATES = ["class_equity_range", "class_equity_mean"];
 const ENGINE_GOALS: [string, string][] = [["forward_rotation", "backward rotations"], ["balance_shift_categories", "day/evening/night balance"],
   ["min_days_between_night_runs", "night runs too close"], ["no_night_before_time_off", "nights into vacation"], ["max_night_fraction", "night share over limit"],
   ["consecutive_days_off", "isolated days off"], ["single_night_run", "extra / over-long night runs"]];
@@ -161,7 +163,8 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   });
   order.push([pairs.length ? prio(pairs) : 6, 20, "pod balance"], [REQUESTS_PRIORITY, 21, "requests off missed"]);
   const stageOf = new Map<number, string>();          // priority -> the stage of personal soft rules with that priority
-  const personalSoft = live.filter((r) => r.level === "SOFT" && (PERSONAL[r.template] || r.template === "work_with" || DAY_TEMPLATES.includes(r.template)));
+  const personalSoft = live.filter((r) => r.level === "SOFT" && (PERSONAL[r.template] || r.template === "work_with" || DAY_TEMPLATES.includes(r.template)
+    || (CLASS_TEMPLATES.includes(r.template) && r.scope === "PROGRAM")));
   for (const p0 of [...new Set(personalSoft.map((r) => r.priority ?? 99))].sort((a, b) => a - b)) {
     const these = personalSoft.filter((r) => (r.priority ?? 99) === p0);
     const name = these.length === 1 ? `P${p0}: ${ruleText(these[0].template, these[0].params, names)}`.slice(0, 90) : `Priority ${p0} rules (${these.length})`;
@@ -579,6 +582,18 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     compiled.push({ origin: a.participantId ? "Personal academic day" : "Academic day", id: a.id, template: "academic_time", scope: a.participantId ? "PARTICIPANT" : a.roles.length ? "ROLE" : "PROGRAM", level: "HARD", engine: "enforced",
       appliesTo: a.participantId ? pname(a.participantId) : a.roles.map((r) => roles[r.roleId].name).join(", ") || "Everyone",
       text: `${a.name}: ${count} session(s) in the interval; overlapping shifts are ${a.overlapPolicy.toLowerCase()}` + (a._count.exceptions ? `; ${a._count.exceptions} personal exception(s)` : "") });
+  }
+
+  // ---------------- (23 Dec 2026) class equity: each class's shift mix, from the residency so far ----------------
+  const rangeRule = prog("class_equity_range")[0], meanRule = prog("class_equity_mean", "SOFT")[0];
+  if (rangeRule || meanRule) {
+    const eq = await classEquityRules({ pid, start, residents, site, cat,
+      catName: Object.fromEntries(catList.map((c) => [c.id, c.name])), instName: Object.fromEntries(instList.map((i) => [i.id, i.name])),
+      range: rangeRule ? { sd: Number(rangeRule.params.sd ?? 1), hard: rangeRule.level === "HARD", weight: rangeRule.weight ?? 1, stage: stageOf.get(rangeRule.priority ?? 99) } : null,
+      mean: meanRule ? { weight: meanRule.weight ?? 1, stage: stageOf.get(meanRule.priority ?? 99)! } : null });
+    for (const res of residents) { const qs = eq.rules.get(res.id); if (qs) res.rules = [...(res.rules ?? []), ...qs]; }
+    compiled.push({ origin: "Class equity", id: (rangeRule ?? meanRule).id, template: "class_equity", scope: "PROGRAM", appliesTo: "People with a graduation year", level: rangeRule?.level ?? "SOFT",
+      engine: "enforced", text: `Class ranges and the pull toward each class's mean: ${eq.text}` });
   }
 
   // ---------------- boundary: the last week of the previous published schedule ----------------

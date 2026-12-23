@@ -346,6 +346,7 @@ const GOAL: Record<string, string> = {
   "day/evening/night balance": "balance across shift types", "night runs too close": "spacing between runs of nights",
   "nights into vacation": "nights before vacation", "night share over limit": "share of nights", "pod balance": "balance between areas",
   "isolated days off": "keeping days off together", "extra / over-long night runs": "runs of nights", "requests off missed": "requests off",
+  "outside class range": "keeping each class within its range",
 };
 const PHASE: Record<string, string> = {
   reading: "Reading the inputs", backup: "Choosing who is on backup", "capacity check": "Checking there are enough people for the shifts", "first schedule": "Building a first schedule",

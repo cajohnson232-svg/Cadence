@@ -206,8 +206,10 @@ class Problem:
         # goals to fill optional places on chosen shifts when possible: they live on the coverage rows, like open shifts
         self.want_stages = sorted({str(w["stage"]) for w in cfg.get("wanted_places", [])})
         extra = sorted(({q["stage"] for r in self.residents for q in r.prules + self.edge_rules(r) if not q["hard"]}
-                        | {q["stage"] for q in self.pairs if not q["hard"]} | set(self.want_stages)) - set(order) - set(STAGES))
-        self.stages = list(HEAD_STAGES) + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
+                        | {q["stage"] for q in self.pairs if not q["hard"]} | set(self.want_stages)) - set(order) - set(STAGES) - {CLASS_STAGE})
+        band = [CLASS_STAGE] if any(q.get("band") for r in self.residents for q in r.prules) else []
+        order = [g for g in order if g != CLASS_STAGE]
+        self.stages = list(HEAD_STAGES) + band + order + [g for g in STAGES if g not in HEAD_STAGES and g not in order] + extra
         assert len(set(self.stages)) == len(self.stages), "goal_order repeats a goal"
         self.cover_stages = tuple(COVER_STAGES) + tuple(self.want_stages)
         self.block_stages = [g for g in self.stages if g not in self.cover_stages]
@@ -362,6 +364,17 @@ class Problem:
             self._share = self.balance_share()
         return self._share
 
+    def class_sides(self, r, q):
+        """(lo side used, hi side used) for a class_share rule: a side the block cannot move toward is left out."""
+        key = ("class", r.id, id(q))
+        if key not in self._R:
+            cur = [s for s in self.slot_list if s.counts and in_window(q, s.day) and self.static_block_reason(r, s) is None]
+            f = q.get("match") or {}
+            hit = any(self.matches(f, s) for s in cur)
+            miss = any(not self.matches(f, s) for s in cur)
+            self._R[key] = (q["lo"] is not None and hit, q["hi"] is not None and miss)
+        return self._R[key]
+
     def max_run(self, r):
         """Most days in a row this person may work (None = no limit)."""
         return r.max_consecutive_days or self.R(r).max_consecutive_days or None
@@ -452,6 +465,8 @@ class Problem:
         if f.get("categories") and s.cat not in f["categories"]:
             return False
         if f.get("sites") and (s.site not in f["sites"] or s.any_site):
+            return False
+        if f.get("at_sites") and s.site not in f["at_sites"]:        # where the shift is, open to everyone or not
             return False
         if f.get("refs") and s.ref not in f["refs"]:
             return False
@@ -646,6 +661,11 @@ STAGES = ["open shifts", "contract shortfall", "extra places used", "site split"
 COVER_STAGES = ("open shifts", "extra places used")
 HEAD_STAGES = ("open shifts", "contract shortfall", "extra places used")
 REQUIRED_STAGE = "required shifts missed"      # see Problem.required_rule
+# (23 Dec 2026) a person's cumulative share of a shift type or an institution outside their class's mean +- 1 SD (the
+# class_share rules made hard): right after the head goals, so it holds whenever the schedule can be filled and the
+# contract minimums met, and otherwise moves the person as far toward the range as the block allows. Never a row: a person
+# already far outside cannot always get back in one block, and that must not make the whole schedule impossible.
+CLASS_STAGE = "outside class range"
 # built-in goals that can be switched off, kept soft or made hard for one person
 GOAL_KINDS = ("backward rotations", "day/evening/night balance", "night runs too close", "nights into vacation",
               "night share over limit", "isolated days off", "extra / over-long night runs")
@@ -672,6 +692,11 @@ PERSONAL_KINDS = {
                                         # academic session they attend, in every `days` days in a row
     "share": None,                      # at least (op min) / at most (op max) pct% of this person's shifts that count, in the
                                         # window, match `match` (17 Dec 2026)
+    "class_share": None,                # (23 Dec 2026) this person's share of shifts that match, counted over their residency
+                                        # so far (prior_match of prior_total shifts, before the block) plus this block, kept at
+                                        # or above lo% and at or below hi% (either may be missing). Breach: shifts' worth. A
+                                        # side this block cannot move toward (no eligible shift that matches, for lo; none
+                                        # that does not, for hi) is left out. Hard: its own goal, CLASS_STAGE (see above).
     "calendar_weekend_off": None,       # at least n whole weekends (Saturday and Sunday both whole calendar days off, as
                                         # above) in the block; weekends cut by the block's start or end do not count
 }
@@ -720,6 +745,14 @@ def _prule(q: dict) -> dict:
     if q["kind"] == "share":
         q["pct"], q["op"] = int(q["pct"]), q.get("op", "min")
         assert 0 <= q["pct"] <= 100 and q["op"] in ("min", "max"), "share: pct 0-100, op min or max"
+    if q["kind"] == "class_share":
+        q["lo"] = None if q.get("lo") is None else float(q["lo"])
+        q["hi"] = None if q.get("hi") is None else float(q["hi"])
+        q["prior_match"], q["prior_total"] = int(q.get("prior_match", 0)), int(q.get("prior_total", 0))
+        assert q["lo"] is not None or q["hi"] is not None, "class_share: lo or hi"
+        assert 0 <= q["prior_match"] <= q["prior_total"], "class_share: 0 <= prior_match <= prior_total"
+        if q["hard"]:                     # the band: a goal of its own, ranked right after the head (see CLASS_STAGE)
+            q["hard"], q["stage"], q["band"], q["weight"] = False, CLASS_STAGE, True, 1
     if q["kind"] == "calendar_weekend_off":
         q["n"] = int(q.get("n", 1))
         assert q["n"] >= 1, "calendar_weekend_off: n >= 1"

@@ -42,7 +42,7 @@ from . import validator, backup
 WEIGHTS = {"simplicity": 30, "equivalence": 25, "balance": 20, "preferences": 15, "history": 10}
 # the built-in goals in words, for listing what a swap makes worse
 GOAL_WORDS = {
-    "required shifts missed": "a required shift (an exam) missed", "contract shortfall": "shifts below their contract minimum", "backward rotations": "forward rotation (a backward rotation)",
+    "required shifts missed": "a required shift (an exam) missed", "outside class range": "their class's range (shift types and institutions over the residency)", "contract shortfall": "shifts below their contract minimum", "backward rotations": "forward rotation (a backward rotation)",
     "day/evening/night balance": "day / evening / night balance", "night runs too close": "days between runs of nights",
     "nights into vacation": "no night shift heading into vacation", "night share over limit": "share of nights",
     "isolated days off": "days off kept together (an isolated day off)", "extra / over-long night runs": "one run of nights (an extra or over-long run)",

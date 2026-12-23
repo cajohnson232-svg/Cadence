@@ -379,6 +379,8 @@ def personal_over_short(P: Problem, r: Resident, shifts, q):
         return _count(P, shifts, q)
     if k == "share":
         return _share(P, shifts, q)[0], 0
+    if k == "class_share":
+        return _class_share(P, r, shifts, q)[0], 0
     if k == "min_nights_in_a_row":
         return _min_nights(P, r, shifts, q)
     if k == "calendar_weekend_off":
@@ -432,6 +434,17 @@ def _share(P, shifts, q):
     m = sum(1 for s in cur if P.matches(f, s))
     gap = pct * len(cur) - 100 * m if q["op"] == "min" else 100 * m - pct * len(cur)
     return max(0, gap) / 100, m, len(cur)
+
+
+def _class_share(P, r, shifts, q):
+    """(how far off in shifts' worth, matching, all): this person's share counted over their residency so far plus the
+    block, against lo% and hi%, the sides the block can move toward only (Problem.class_sides)."""
+    f = q.get("match") or {}
+    cur = [s for s in shifts if not s.hist and s.counts and 0 <= s.day < P.n_days and in_window(q, s.day)]
+    m, tot = q["prior_match"] + sum(1 for s in cur if P.matches(f, s)), q["prior_total"] + len(cur)
+    lo_on, hi_on = P.class_sides(r, q)
+    gap = (max(0, q["lo"] * tot - 100 * m) if lo_on else 0) + (max(0, 100 * m - q["hi"] * tot) if hi_on else 0)
+    return gap / 100, m, tot
 
 
 def _count(P, shifts, q):
@@ -635,6 +648,12 @@ def personal_detail(P: Problem, r: Resident, shifts, q):
         if off:
             out.append((0, f"{m} of {tot} shifts match ({round(100 * m / tot) if tot else 0}%); "
                            f"{'at least' if q['op'] == 'min' else 'at most'} {q['pct']}%"))
+        return out
+    if k == "class_share":
+        off, m, tot = _class_share(P, r, shifts, q)
+        if off:
+            band = " – ".join(x for x in (f"{q['lo']:.1f}%" if q["lo"] is not None else "", f"{q['hi']:.1f}%" if q["hi"] is not None else "") if x)
+            out.append((0, f"{m} of {tot} shifts over the residency so far ({100 * m / tot if tot else 0:.1f}%); class range {band}"))
         return out
     if k == "calendar_weekend_off":
         free = _free_days(P, r, shifts)

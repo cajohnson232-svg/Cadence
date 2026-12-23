@@ -10,6 +10,7 @@ export const GOALS: Record<string, { label: string; counts: string }> = {
   "open shifts": { label: "Every shift filled", counts: "shifts left open" },
   "contract shortfall": { label: "Everyone reaches their minimum shifts", counts: "shifts short of a minimum" },
   "extra places used": { label: "Extra people only where needed", counts: "people above a shift's minimum headcount (used to get people to their minimum shifts)" },
+  "outside class range": { label: "Each class within its range (graduation year)", counts: "shifts' worth outside the class mean ± 1 SD, for shift types and institutions over the residency so far" },
   "site split": { label: "Split between institutions", counts: "shifts beyond the one-shift tolerance of each person's target split" },
   "backward rotations": { label: "Forward rotation", counts: "times someone moves to an earlier shift type the next day" },
   "day/evening/night balance": { label: "Balance across shift types", counts: "shifts beyond the one-shift tolerance" },

@@ -1683,6 +1683,59 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "key": "class_equity_range",
+      "group": "Pattern and fairness",
+      "label": "Keep each class within its range (graduation year)",
+      "sentence": "Each person's share of each shift type and each institution, counted over their residency so far, stays within {sd} standard deviation(s) of the mean of their class (everyone with the same graduation year)",
+      "scopes": [
+        "PROGRAM"
+      ],
+      "levels": [
+        "HARD",
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM"
+      ],
+      "solverNote": "Hard: ranked right after filling every shift and the contract minimums, so it holds whenever it can; someone already far outside is moved as far toward their range as the interval allows. Needs at least 3 people in the class with published shifts.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "sd": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 3
+          }
+        },
+        "required": [
+          "sd"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "key": "class_equity_mean",
+      "group": "Pattern and fairness",
+      "label": "Move each class toward its mean (graduation year)",
+      "sentence": "Each person's share of each shift type and each institution, counted over their residency so far, moves as close as possible to the mean of their class (everyone with the same graduation year)",
+      "scopes": [
+        "PROGRAM"
+      ],
+      "levels": [
+        "SOFT"
+      ],
+      "solver": "enforced",
+      "enforcedScopes": [
+        "PROGRAM"
+      ],
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     }
   ],
   "systemRules": [
@@ -1782,6 +1835,20 @@
       "params": {
         "max_length": 6
       }
+    },
+    {
+      "template": "class_equity_range",
+      "level": "HARD",
+      "params": {
+        "sd": 1
+      }
+    },
+    {
+      "template": "class_equity_mean",
+      "level": "SOFT",
+      "priority": 5,
+      "weight": 10,
+      "params": {}
     }
   ],
   "builtInPriorities": {
