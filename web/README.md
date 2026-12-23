@@ -734,7 +734,11 @@ chosen person's numbers and shifts by formula. (`src/lib/equity-table.ts`, `src/
 
 In the scheduler, two new whole-program rules, in every group (migration 0032) and in every new group (systemRules):
 **"Keep each class within its range"** (soft, priority 4, weight 10, `{sd: 1}`) and **"Move each class toward its mean"**
-(soft, priority 5, weight 10): the middle of the standard list. For everyone with a graduation year, each share of a shift
+(soft, priority 5, weight 10): the middle of the standard list. **Both start switched off** (written and ready on the
+Rules screen, not used until an administrator switches them on), at Cade's request on 23 Dec 2026: on a copy of UT Houston
+(Block 9, 5-minute runs) both together left institution splits 137.5 shifts off target (4.5 without) and broke the
+Priority 1 rules 480 times (150 without); the range alone, 26 and 240. The pull toward the mean is never fully met, and
+the engine uses every lower goal as a tie-break while it works on the higher ones, so it pulls against them. For everyone with a graduation year, each share of a shift
 type and of an institution, counted over their residency so far (this group's published schedules before the interval,
 as the dashboard counts) plus this interval, is kept within the class mean ± 1 SD and pulled toward the mean
 (`src/lib/class-equity.ts` → engine rule `class_share`; breaches in shifts' worth). The class: everyone in the group with

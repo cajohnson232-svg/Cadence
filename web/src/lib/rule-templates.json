@@ -1843,14 +1843,16 @@
       "weight": 10,
       "params": {
         "sd": 1
-      }
+      },
+      "enabled": false
     },
     {
       "template": "class_equity_mean",
       "level": "SOFT",
       "priority": 5,
       "weight": 10,
-      "params": {}
+      "params": {},
+      "enabled": false
     }
   ],
   "builtInPriorities": {

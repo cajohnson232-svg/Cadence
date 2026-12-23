@@ -13,7 +13,7 @@ export type Template = {
 };
 export const TEMPLATES = lib.templates as Template[];
 export const TEMPLATE: Record<string, Template> = Object.fromEntries(TEMPLATES.map((t) => [t.key, t]));
-export const SYSTEM_RULES = lib.systemRules as { template: string; level: "HARD" | "SOFT"; params: Any; weight?: number; priority?: number }[];
+export const SYSTEM_RULES = lib.systemRules as { template: string; level: "HARD" | "SOFT"; params: Any; weight?: number; priority?: number; enabled?: boolean }[];
 export const REQUESTS_PRIORITY = lib.builtInPriorities.requests_off;
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });

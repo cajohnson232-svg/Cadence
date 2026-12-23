@@ -21,8 +21,8 @@ export async function setupNeeded(): Promise<boolean> {
 /** What every new program starts with: the standard rules (all editable), shift categories and roles. */
 export async function addProgramDefaults(tx: Tx, programId: string, opts: { rulesOnly?: boolean } = {}) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const r of (templates as any).systemRules as { template: string; level: "HARD" | "SOFT"; params: object; weight?: number; priority?: number }[])
-    await tx.rule.create({ data: { programId, scope: "PROGRAM", template: r.template, params: r.params, level: r.level, weight: r.weight ?? null, priority: r.priority ?? null, source: "SYSTEM", status: "PUBLISHED", publishedAt: new Date() } });
+  for (const r of (templates as any).systemRules as { template: string; level: "HARD" | "SOFT"; params: object; weight?: number; priority?: number; enabled?: boolean }[])
+    await tx.rule.create({ data: { programId, scope: "PROGRAM", template: r.template, params: r.params, level: r.level, weight: r.weight ?? null, priority: r.priority ?? null, enabled: r.enabled ?? true, source: "SYSTEM", status: "PUBLISHED", publishedAt: new Date() } });
   if (opts.rulesOnly) return;
   await tx.shiftCategory.createMany({ data: [
     { programId, name: "Day", sortOrder: 0, isNight: false },

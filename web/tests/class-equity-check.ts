@@ -36,6 +36,10 @@ async function main() {
   await db.$executeRawUnsafe(sql0032.split(";").slice(0, 1).join(";")); await db.$executeRawUnsafe(sql0032.split(";")[1]);
   await db.$executeRawUnsafe(sql0032.split(";").slice(0, 1).join(";")); await db.$executeRawUnsafe(sql0032.split(";")[1]);
   const added = await db.rule.findMany({ where: { programId: pid, template: { startsWith: "class_equity" } }, orderBy: { template: "asc" } });
+  ok(added.every((r) => !r.enabled), "both start switched off (written, not used)");
+  const offFirst = (await compileInterval("iv_7")).config as Any;
+  ok(!(offFirst.residents as Any[]).some((r) => (r.rules ?? []).some((q: Any) => q.kind === "class_share")), "switched off, the scheduler gets no class ranges");
+  await db.rule.updateMany({ where: { programId: pid, template: { startsWith: "class_equity" } }, data: { enabled: true } });   // switched on for the rest
   ok(added.length === 2 && added[0].template === "class_equity_mean" && added[0].level === "SOFT" && added[0].priority === 5 && added[1].level === "SOFT" && added[1].priority === 4 && (added[1].params as Any).sd === 1,
     "migration 0032: a soft range rule (1 SD, priority 4) and a soft pull toward the mean (priority 5) in each group, once");
 
