@@ -561,9 +561,11 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
     protect_before_hours: s.protectBefore / 60, protect_after_hours: s.protectAfter / 60,
     ...(s.participantId
       ? { pgy: [-1], also_attend: [s.participantId], excused: [] }          // personal: only this participant, whatever their level
-      : { excused: s.excused, also_attend: s.also, ...(s.roleIds.length ? { pgy: [...new Set(s.roleIds.map((r) => roles[r].level))].sort((a, b) => a - b) } : {}) }),
+      : s.attendeeIds                                                     // by participant: only the people named (and "required" exceptions), less the excused
+        ? { pgy: [-1], also_attend: [...new Set([...s.attendeeIds, ...s.also])].filter((id) => !s.excused.includes(id)), excused: [] }
+        : { excused: s.excused, also_attend: s.also, ...(s.roleIds.length ? { pgy: [...new Set(s.roleIds.map((r) => roles[r].level))].sort((a, b) => a - b) } : {}) }),
   }));
-  const series = await db.academicDay.findMany({ where: { programId: pid, active: true, archivedAt: null }, include: { roles: true, _count: { select: { exceptions: true } } }, orderBy: { id: "asc" } });
+  const series = await db.academicDay.findMany({ where: { programId: pid, active: true, archivedAt: null }, include: { roles: true, attendees: true, _count: { select: { exceptions: true } } }, orderBy: { id: "asc" } });
   // academic days that count as a day worked for days-in-a-row (whole-program hard rule only; matched by name)
   const seriesNames = new Map(series.map((a) => [a.name.trim().toLowerCase(), a.name]));
   const academicWork = new Set<string>();
@@ -579,8 +581,10 @@ export async function compileInterval(intervalId: string, opts: { extra?: Any } 
   for (const a of series) {
     const count = sessions.filter((s) => s.academicDayId === a.id && s.date >= start).length;
     if (a.participantId && !count) continue;
-    compiled.push({ origin: a.participantId ? "Personal academic day" : "Academic day", id: a.id, template: "academic_time", scope: a.participantId ? "PARTICIPANT" : a.roles.length ? "ROLE" : "PROGRAM", level: "HARD", engine: "enforced",
-      appliesTo: a.participantId ? pname(a.participantId) : a.roles.map((r) => roles[r.roleId].name).join(", ") || "Everyone",
+    compiled.push({ origin: a.participantId ? "Personal academic day" : "Academic day", id: a.id, template: "academic_time", scope: a.participantId || a.attendBy === "PARTICIPANTS" ? "PARTICIPANT" : a.roles.length ? "ROLE" : "PROGRAM", level: "HARD", engine: "enforced",
+      appliesTo: a.participantId ? pname(a.participantId)
+        : a.attendBy === "PARTICIPANTS" ? a.attendees.map((x) => pname(x.participantId)).join(", ") || "Nobody"
+        : a.roles.map((r) => roles[r.roleId].name).join(", ") || "Everyone",
       text: `${a.name}: ${count} session(s) in the interval; overlapping shifts are ${a.overlapPolicy.toLowerCase()}` + (a._count.exceptions ? `; ${a._count.exceptions} personal exception(s)` : "") });
   }
 

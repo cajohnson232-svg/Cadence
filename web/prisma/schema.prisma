@@ -282,6 +282,7 @@ model Participant {
   rules              RuleTarget[]
   scheduledShifts    ScheduledShift[]
   personalAcademic   AcademicDay[]          @relation("personalAcademic")
+  academicAttending  AcademicDayParticipant[]
   priorShifts        PriorShift[]
 
   @@unique([programId, email])
@@ -535,10 +536,12 @@ model AcademicDay {
   active               Boolean       @default(true)
   archivedAt           DateTime?
   participantId        String? // set = a personal academic day for this one participant (no "who attends")
+  attendBy             AcademicAttendance @default(ROLES) // (24 Dec 2026) who attends: by role, or named participants
 
   program     Program                 @relation(fields: [programId], references: [id])
   participant Participant?            @relation("personalAcademic", fields: [participantId], references: [id])
-  roles       AcademicDayRole[] // who attends; none listed = every role
+  roles       AcademicDayRole[] // who attends when attendBy = ROLES; none listed = every role
+  attendees   AcademicDayParticipant[] // who attends when attendBy = PARTICIPANTS
   occurrences AcademicDayOccurrence[]
   exceptions  AcademicDayException[]
 }
@@ -551,6 +554,22 @@ model AcademicDayRole {
   role        Role        @relation(fields: [roleId], references: [id])
 
   @@id([academicDayId, roleId])
+}
+
+enum AcademicAttendance {
+  ROLES // the roles ticked (none = every role)
+  PARTICIPANTS // only the participants listed
+}
+
+// (24 Dec 2026) The participants who attend an academic day set to attend by participant.
+model AcademicDayParticipant {
+  academicDayId String
+  participantId String
+
+  academicDay AcademicDay @relation(fields: [academicDayId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id])
+
+  @@id([academicDayId, participantId])
 }
 
 // One week's session differs from the usual (other time, other length, other policy) or is cancelled.

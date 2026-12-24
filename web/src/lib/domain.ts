@@ -8,6 +8,7 @@ export type AcademicSession = {
   academicDayId: string; name: string; date: Date; startMinute: number; durationMinutes: number;
   policy: "BLOCKED" | "EXCUSED"; protectBefore: number; protectAfter: number;
   roleIds: string[]; excused: string[]; also: string[];
+  attendeeIds: string[] | null; // (24 Dec 2026) set when the academic day attends by participant: only these people (plus "required" exceptions)
   participantId: string | null; // a personal academic day: only this participant attends
 };
 
@@ -15,7 +16,7 @@ export type AcademicSession = {
 export async function academicSessions(programId: string, from: Date, to: Date): Promise<AcademicSession[]> {
   const series = await db.academicDay.findMany({
     where: { programId, active: true, archivedAt: null },
-    include: { roles: true, occurrences: true, exceptions: true },
+    include: { roles: true, attendees: true, occurrences: true, exceptions: true },
     orderBy: { id: "asc" },
   });
   const out: AcademicSession[] = [];
@@ -30,7 +31,8 @@ export async function academicSessions(programId: string, from: Date, to: Date):
         academicDayId: a.id, name: a.name, date: d,
         startMinute: o?.startMinute ?? a.startMinute, durationMinutes: o?.durationMinutes ?? a.durationMinutes,
         policy: o?.overlapPolicy ?? a.overlapPolicy, protectBefore: a.protectBeforeMinutes, protectAfter: a.protectAfterMinutes,
-        roleIds: a.roles.map((r) => r.roleId), participantId: a.participantId,
+        roleIds: a.attendBy === "PARTICIPANTS" ? [] : a.roles.map((r) => r.roleId), participantId: a.participantId,
+        attendeeIds: a.attendBy === "PARTICIPANTS" ? a.attendees.map((x) => x.participantId) : null,
         excused: a.exceptions.filter((e) => e.type === "EXCUSED" && covers(e)).map((e) => e.participantId),
         also: a.exceptions.filter((e) => e.type === "REQUIRED" && covers(e)).map((e) => e.participantId),
       });
@@ -42,7 +44,10 @@ export async function academicSessions(programId: string, from: Date, to: Date):
 /** Does this person attend this session? roleId: their role on the session's date (from their assignment), if any. */
 export const attends = (s: AcademicSession, p: { id: string }, roleId?: string | null) =>
   s.participantId ? s.participantId === p.id
-    : !s.excused.includes(p.id) && (s.roleIds.length === 0 || (!!roleId && s.roleIds.includes(roleId)) || s.also.includes(p.id));
+    : s.excused.includes(p.id) ? false
+    : s.also.includes(p.id) ? true
+    : s.attendeeIds ? s.attendeeIds.includes(p.id)
+    : s.roleIds.length === 0 || (!!roleId && s.roleIds.includes(roleId));
 
 export const sessionLabel = (s: AcademicSession) =>
   `${s.name} ${fmtShort(s.date)} ${hhmm(s.startMinute)}–${hhmm(s.startMinute + s.durationMinutes)}`;

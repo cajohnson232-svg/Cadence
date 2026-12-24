@@ -28,10 +28,14 @@ export function EntityForm({ action, fields, initial, cancelHref, submitLabel = 
     return `Ends ${hh}:${mm}${end > 1440 ? " the next day (crosses midnight)" : end === 1440 ? " (midnight)" : ""}`;
   };
   const [ends, setEnds] = useState(() => (timed ? endsText(one("startMinute"), one("durationMinutes")) : ""));
+  // (24 Dec 2026) fields with showIf appear only while the field they depend on has that value
+  const controls = [...new Set(fields.flatMap((f) => (f.showIf ? [f.showIf.field] : [])))];
+  const [ctl, setCtl] = useState<Record<string, string>>(() => Object.fromEntries(controls.map((c) => [c, one(c)])));
+  const shown = (f: FieldView) => !f.showIf || (ctl[f.showIf.field] ?? "") === f.showIf.value;
   const onChange = (e: React.FormEvent<HTMLFormElement>) => {
-    if (!timed) return;
     const fd = new FormData(e.currentTarget);
-    setEnds(endsText(String(fd.get("startMinute") ?? ""), String(fd.get("durationMinutes") ?? "")));
+    if (controls.length) setCtl(Object.fromEntries(controls.map((c) => [c, String(fd.get(c) ?? "")])));
+    if (timed) setEnds(endsText(String(fd.get("startMinute") ?? ""), String(fd.get("durationMinutes") ?? "")));
   };
   return (
     <form action={formAction} onChange={onChange} className="space-y-4" noValidate>
@@ -39,7 +43,7 @@ export function EntityForm({ action, fields, initial, cancelHref, submitLabel = 
       {/* Re-mounted after each failed save: the browser resets a form once its action finishes, and
           a <select> would otherwise fall back to its first-render choice instead of what was submitted. */}
       <div key={state.at ?? 0} className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
-        {fields.map((f) => {
+        {fields.filter(shown).map((f) => {
           const err = state.errors?.[f.name];
           const wide = f.type === "textarea" || f.type === "multi" || f.type === "weekdays" || f.type === "checkbox";
           const common = { id: f.name, name: f.name, "aria-invalid": !!err, className: err ? "border-red-400" : undefined };

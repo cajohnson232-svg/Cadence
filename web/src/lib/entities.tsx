@@ -36,6 +36,12 @@ const opts = {
     (await db.shift.findMany({ where: { programId: c.programId, archivedAt: null }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }))
       .map((s) => ({ value: s.id, label: `${s.institution.shortCode} · ${s.name} (${shiftTimes(s.startMinute, s.durationMinutes)})` })),
 };
+/** "Who" on the academic days list: the roles ticked, or the people named (a few by name, then a count). */
+const academicWho = (r: Row) => {
+  if (r.attendBy !== "PARTICIPANTS") return r.roles.map((x: Row) => x.role.name).join(", ") || "Everyone";
+  const names = r.attendees.map((x: Row) => `${x.participant.firstName} ${x.participant.lastName}`).sort();
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3} more`;
+};
 const STATUS: Opt[] = [{ value: "APPROVED", label: "Approved" }, { value: "PENDING", label: "Pending" }, { value: "DENIED", label: "Denied" }];
 const statusTone: Record<string, Tone> = { APPROVED: "green", PENDING: "amber", DENIED: "red", DRAFT: "gray", LOCKED: "amber", PUBLISHED: "green" };
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
@@ -279,18 +285,27 @@ const list: Entity[] = [
         { value: "EXCUSED", label: "No: the shift is staffed and whoever works it misses the session" }] },
       { name: "protectBeforeMinutes", label: "Protected time before (hours)", type: "hours", min: 0, max: 24, step: 0.25, default: "0", required: true },
       { name: "protectAfterMinutes", label: "Protected time after (hours)", type: "hours", min: 0, max: 24, step: 0.25, default: "0", required: true },
-      { name: "roles", label: "Who attends", type: "multi", options: opts.roles, join: { relation: "roles", key: "roleId" }, help: "None ticked = every role" },
+      { name: "attendBy", label: "Who attends", type: "select", required: true, default: "ROLES", options: [
+        { value: "ROLES", label: "By role" }, { value: "PARTICIPANTS", label: "Specific participants" }] },
+      { name: "roles", label: "Roles that attend", type: "multi", options: opts.roles, join: { relation: "roles", key: "roleId" }, help: "None ticked = every role", showIf: { field: "attendBy", value: "ROLES" } },
+      { name: "attendees", label: "Participants who attend", type: "multi", options: opts.participants, join: { relation: "attendees", key: "participantId" },
+        help: "Only the people ticked attend, whatever their role", showIf: { field: "attendBy", value: "PARTICIPANTS" } },
       active,
     ],
-    include: { roles: { include: { role: true } }, _count: { select: { occurrences: true, exceptions: true } } }, orderBy: { name: "asc" }, search: ["name"],
+    include: { roles: { include: { role: true } }, attendees: { include: { participant: true } }, _count: { select: { occurrences: true, exceptions: true } } }, orderBy: { name: "asc" }, search: ["name"],
     columns: [
       { label: "Name", cell: (r) => r.name }, { label: "When", cell: (r) => `${DOW[r.dayOfWeek]} ${hhmm(r.startMinute)}–${hhmm(r.startMinute + r.durationMinutes)}` },
       { label: "Dates", cell: (r) => (r.startDate || r.endDate ? `${r.startDate ? fmtDate(r.startDate) : "…"} to ${r.endDate ? fmtDate(r.endDate) : "ongoing"}` : "Ongoing") },
-      { label: "Who", cell: (r) => r.roles.map((x: Row) => x.role.name).join(", ") || "Everyone" },
+      { label: "Who", cell: (r) => academicWho(r) },
       { label: "Can't work an overlapping shift", cell: (r) => <Badge tone={r.overlapPolicy === "BLOCKED" ? "amber" : "blue"}>{r.overlapPolicy === "BLOCKED" ? "Yes" : "No"}</Badge> },
       { label: "Changes", cell: (r) => `${r._count.occurrences} date(s), ${r._count.exceptions} person exception(s)` }, { label: "Status", cell: activeBadge },
     ],
-    validate: async (v) => { const errors: Record<string, string> = {}; endAfterStart(v, errors); return { errors }; },
+    validate: async (v) => {
+      const errors: Record<string, string> = {};
+      endAfterStart(v, errors);
+      if (v.attendBy === "PARTICIPANTS" && !(v.attendees as string[]).length) errors.attendees = "Choose at least one participant";
+      return { errors };
+    },
     extra: async (row, ctx) => <AcademicExtras academicDayId={row.id} programId={ctx.programId} />,
   },
   {

@@ -28,7 +28,11 @@ export type Field = {
   step?: number;
   default?: string | string[];
   virtual?: boolean; // shown in the form, not written to the row
+  showIf?: { field: string; value: string }; // (24 Dec 2026) shown only while another field (earlier in the list) has this value; otherwise saved empty
 };
+
+/** Is this field in use, given the values parsed so far? A field hidden by showIf is saved empty and never required. */
+export const fieldShown = (f: Field, v: Record<string, unknown>) => !f.showIf || String(v[f.showIf.field] ?? "") === f.showIf.value;
 export type FieldView = Omit<Field, "options"> & { options?: Opt[] };
 export type FormValues = Record<string, string | string[]>;
 export type FormState = { errors?: Record<string, string>; message?: string; values?: FormValues; at?: number };
@@ -64,6 +68,11 @@ export function parseForm(fields: Field[], fd: FormData) {
   const errors: Record<string, string> = {};
   const raw: FormValues = {};
   for (const f of fields) {
+    if (!fieldShown(f, raw)) {
+      values[f.name] = f.type === "multi" || f.type === "weekdays" ? [] : f.type === "checkbox" ? false : null;
+      raw[f.name] = f.type === "multi" || f.type === "weekdays" ? [] : "";
+      continue;
+    }
     if (f.type === "multi" || f.type === "weekdays") {
       const all = fd.getAll(f.name).map(String);
       raw[f.name] = all;
