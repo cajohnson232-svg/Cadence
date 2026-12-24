@@ -182,8 +182,9 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await p.getByLabel("If a shift overlaps this session, the individual cannot work it").selectOption("EXCUSED");
   await p.getByLabel("Who attends").selectOption("PARTICIPANTS");
   ok((await p.getByText("Participants who attend").isVisible()) && !(await p.getByText("Roles that attend").count()), "choosing Specific participants swaps the roles for a participant list");
-  await p.getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector('[role="alert"]');
-  ok(/Choose at least one participant/.test(await text()), "Specific participants with nobody ticked is refused");
+  await p.getByRole("button", { name: "Save", exact: true }).click();
+  const refused = await p.getByText("Choose at least one participant").waitFor({ timeout: 15000 }).then(() => true, () => false);
+  ok(refused && /\/academic-days\/new/.test(p.url()), "Specific participants with nobody ticked is refused");
   await p.getByLabel(/^Adams, Avery/).check();
   await p.getByRole("button", { name: "Save", exact: true }).click(); await p.waitForURL(/\/academic-days(\?|$)/); await p.waitForLoadState("networkidle");
   ok(/Simulation lab[\s\S]{0,200}Avery Adams/.test(await text()), "the list's Who column names the participant");
