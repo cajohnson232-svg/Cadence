@@ -417,6 +417,20 @@ it does not use are not stored and are not open shifts; the review's "Shifts fil
 lists extra people separately. A shift with a minimum of 0 is a shift nobody has to work. The Coverage tab shows
 ranges as 1–2.
 
+**Filling every shift comes first (25 Dec 2026), in every group.** Filling every required place without breaking a hard
+rule is the engine's first goal, and optional places (Dugout, UT Houston's peds swing shifts, a second person on a pod)
+come only after it. A UT Houston Block 10 run left M3-Upper open on its last night while people worked Dugout and peds
+swing shifts; the same program without those places filled every shift in under 30 seconds. The goal order was already
+right (open shifts first), but in a large program the search starts from a schedule that already uses optional places,
+and the person on one is often the one who could cover the open shift, with no small change that frees them. So when
+shifts are open after the first schedule, the engine first schedules the program **without any place above a minimum**
+(`Scheduler.cover_first`: same days and shifts, two starts, then the open-shifts search with optional places locked
+out), for up to 35% of the time allowed, and keeps that schedule if fewer shifts are open and no hard rule is broken.
+Contract minimums and the goals below then take optional places back only where that leaves no shift open (no step
+ever accepts a change that makes a higher goal worse). The same happens before "Optimize" when its starting schedule
+has open shifts. On that Block 10 input, a standard 7-minute run now fills every shift (it had one open after a
+Thorough run and an optimize). Test: `tests/test_cover_first.py`.
+
 **Claude in the app.** With `ANTHROPIC_API_KEY` set, Claude reads Other Restrictions, backup rules and special-day
 changes, holds the conversations about a rule and about a schedule, and explains a rule broken by a move made by hand.
 What is sent: what was typed, and the names and ids of the program's roles, shifts, categories and institutions needed
