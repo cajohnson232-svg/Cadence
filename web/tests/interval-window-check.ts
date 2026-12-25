@@ -16,4 +16,10 @@ ok(win("2027-06-15") === "b10 b11 b12 b13", "in the last block: the window ends 
 ok(defaultInterval(blocks, "2027-08-01")?.id === "b13", "after every block: the newest not yet published");
 ok(defaultInterval(blocks.map((b) => ({ ...b, status: "PUBLISHED" })), "2027-08-01")?.id === "b13", "everything published: the newest");
 ok(defaultInterval(blocks.slice(0, 3).map((b) => ({ ...b, status: "PUBLISHED" })), "2026-12-24")?.id === "b7", "everything published: the one covering today");
+// the Assignments columns: from the interval under way to the last (window of 1 = where the columns start)
+const from = (today: string) => blocks.slice(windowStart(blocks, today, 1)).map((b) => b.id).join(" ");
+ok(from("2026-12-24") === "b7 b8 b9 b10 b11 b12 b13", `on 24 Dec the columns are Blocks 7-13 (${from("2026-12-24")})`);
+ok(from("2027-01-11") === "b8 b9 b10 b11 b12 b13", "on the first day of Block 8 they start at Block 8");
+ok(from("2026-10-01") === blocks.map((b) => b.id).join(" "), "before the first block: every block");
+ok(from("2027-08-01") === "b13", "after the last block: the last one");
 process.exit(bad ? 1 : 0);

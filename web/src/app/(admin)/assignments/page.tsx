@@ -29,14 +29,14 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
   people.sort((a, b) => sort === "first"
     ? a.firstName.localeCompare(b.firstName) || a.lastName.localeCompare(b.lastName)
     : a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
-  // (24 Dec 2026) the columns start from today, not from the newest interval; "Intervals from" moves them
+  // (24 Dec 2026) one column for every interval from the one under way today onward (earlier ones stay stored and are
+  // reached with "Intervals from", or from a person's interval picker)
   const asc = [...intervals].reverse();
   const program = await db.program.findUnique({ where: { id: s.programId }, select: { timezone: true } });
   const today = todayIn(program?.timezone);
-  const size = 4;
   const fromIdx = asc.findIndex((i) => i.id === sp.from);
-  const start = fromIdx >= 0 ? Math.min(fromIdx, Math.max(0, asc.length - size)) : windowStart(asc, today, size);
-  const recent = asc.slice(start, start + size);
+  const start = fromIdx >= 0 ? fromIdx : windowStart(asc, today, 1);
+  const recent = asc.slice(start);
   const current = recent.find((i) => i.status !== "PUBLISHED") ?? defaultInterval(asc, today);
   // the role a person has in an interval (set on their assignment), or nothing when they are not assigned to it
   const roleIn = (p: (typeof people)[number], iv: (typeof intervals)[number]) => {
@@ -53,7 +53,7 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
           <Select name="role" defaultValue={sp.role ?? ""} className="w-48"><option value="">All roles</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
         <label className="text-sm"><span className="mb-1 block font-medium">Sort by</span>
           <Select name="sort" defaultValue={sort} className="w-40"><option value="last">Last name</option><option value="first">First name</option></Select></label>
-        {asc.length > size && <label className="text-sm"><span className="mb-1 block font-medium">Intervals from</span>
+        {asc.length > 1 && <label className="text-sm"><span className="mb-1 block font-medium">Intervals from</span>
           <Select name="from" defaultValue={recent[0]?.id ?? ""} className="w-48" data-testid="assignment-from">{asc.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</Select></label>}
         <Button variant="outline">Show</Button>
       </form>
