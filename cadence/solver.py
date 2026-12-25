@@ -10,6 +10,7 @@ Two ways of running the staged optimisation, same model and same code path:
           priority order: a move may never make an earlier goal worse.
 """
 from __future__ import annotations
+import copy
 import random
 import time
 from collections import defaultdict
@@ -852,6 +853,56 @@ class Scheduler:
         c = d if d >= 0 else rng.randrange(n)
         return sorted({rid, *others}), range(max(0, c - w), min(n, c + w + 1))
 
+    # ---- cover first ----------------------------------------------------------------
+    def cover_first(self, seconds):
+        """(25 Dec 2026) Filling every shift without breaking a hard rule is the first goal, in every group. Places above
+        a shift's minimum (Dugout, the peds swing shifts, a second person on a pod) are worth having only once every
+        shift is filled, but in a large program a schedule that already uses them holds the search away from a full
+        one: the person on the optional shift is the one who could cover the open one, and no small change frees them.
+        So when shifts are open, the same program without any place above a minimum is scheduled first (shift keys are
+        the same: day and template), starting from this schedule with its optional places given back, and its result
+        replaces this schedule if it leaves fewer shifts open and breaks no hard rule. The goals after filling
+        (contract minimums, then the rest) are worked on next as usual and take optional places back only where that
+        leaves no shift open."""
+        P, ts = self.P, time.time()
+        start, open0 = self.assignment(), self.total("open shifts")
+        cfg0 = copy.deepcopy(P.cfg)
+        for t in cfg0["shift_templates"]:
+            t["max_headcount"] = max(0, int(t.get("headcount", 1)))
+        cfg0["wanted_places"] = []
+        P0 = Problem(cfg0)
+        S0 = Scheduler(P0, backend=self.backend, log=lambda *a, **k: None, seed=self.rng.randrange(10 ** 6), stop=self.stop)
+        left = lambda: seconds - (time.time() - ts)              # noqa: E731
+        # two starts: this schedule with its optional places given back, and a fresh one; the one with fewer open goes on
+        best = None
+        for g in ({rid: [k for k in keys if k in P0.slots] for rid, keys in start.items()}, greedy(P0)):
+            S0.load(g)
+            if S0.total("open shifts") > 0 and not self.stopped():
+                g, _ = polish(P0, g, min(30.0, max(1.0, seconds * 0.15)), seed=self.rng.randrange(10 ** 6), stop=self.stopped)
+                S0.load(g)
+            if best is None or S0.total("open shifts") < best[0]:
+                best = (S0.total("open shifts"), g)
+        S0.load(best[1])
+        j, it, fails = P0.stages.index("open shifts"), 0, 0
+        while left() > 0 and S0.total("open shifts") > 1e-9 and not self.stopped():
+            K, days = S0.pick(j, it)
+            improved, _ = S0.region(K, days, j, 8.0, blend=False)
+            it += 1
+            fails = 0 if improved else fails + 1
+            if fails >= 60:
+                break
+        self.stats["iterations"] += it
+        new = S0.assignment()
+        V, _, _ = validator.validate(P, new)
+        open1 = float(sum(max(0, s.need - sum(s.key in keys for keys in new.values())) for s in P.slot_list))
+        if not V and open1 < open0 - 1e-9:
+            self.load(new)
+            self.log(f"Cover first: {int(open0)} -> {int(open1)} shifts open, scheduled without any optional place "
+                     f"({time.time() - ts:.0f}s)")
+        else:
+            self.log(f"Cover first: {int(open1)} open without optional places ({'breaks a hard rule' if V else 'no better'}); "
+                     f"kept the schedule as it was ({time.time() - ts:.0f}s)")
+
     # ---- the staged run -----------------------------------------------------------
     def run(self, strategy="auto", seconds=420.0, polish_seconds=60.0, sub_seconds=4.0, initial=None):
         """seconds = time allowed for the exact stage-by-stage optimisation.
@@ -892,6 +943,8 @@ class Scheduler:
         bad = self.model_check()
         if bad:
             self.log(f"WARNING: warm-start schedule breaks {bad} model rows - model and validator disagree")
+        if strategy != "full" and self.total("open shifts") > 0 and not self.stopped():
+            self.cover_first(seconds * 0.35)
         weight = {self.P.stages.index(k): w for k, w in (("open shifts", 4.0), ("contract shortfall", 2.0), ("backward rotations", 3.0))}
         ids, deadline = [r.id for r in P.residents], time.time() + seconds
         first, status = {}, {}
