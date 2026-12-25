@@ -68,7 +68,7 @@ jobs:
       - name: Database and app checks
         working-directory: web
         run: |
-          for t in engine-check hard-rules-check accounts-check prior-import-check pair-rules-check audit-check upload-size-check notify-check other-groups-check time-off-check equity-check rules-dec13-check hours-check exam-check roles-check rotation-roles-check periodic-check adjust-check class-equity-check; do
+          for t in engine-check hard-rules-check accounts-check prior-import-check pair-rules-check audit-check upload-size-check notify-check other-groups-check time-off-check equity-check rules-dec13-check hours-check exam-check roles-check rotation-roles-check periodic-check adjust-check class-equity-check interval-window-check; do
             echo "== $t"; npm run db:reset > /dev/null && npx tsx tests/$t.ts || exit 1
           done
 

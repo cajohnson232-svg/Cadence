@@ -1,4 +1,5 @@
 // One participant: choose an interval, then set up everything about them for it.
+import { defaultInterval, todayIn } from "@/lib/interval-window";
 import Link from "@/components/glink";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
@@ -42,7 +43,9 @@ export default async function ParticipantAssignment({ params, searchParams }: { 
   if (!p) notFound();
   // archived intervals are left out of the list, unless one is asked for by its link
   const intervals = (await db.interval.findMany({ where: { programId: s.programId }, orderBy: { startDate: "desc" } })).filter((i) => !i.archivedAt || i.id === sp.interval);
-  const iv = intervals.find((i) => i.id === sp.interval) ?? intervals.find((i) => i.status !== "PUBLISHED") ?? intervals[0];
+  // (24 Dec 2026) none asked for: the first interval not yet published that has not ended (not the newest one)
+  const tz = (await db.program.findUnique({ where: { id: s.programId }, select: { timezone: true } }))?.timezone;
+  const iv = intervals.find((i) => i.id === sp.interval) ?? defaultInterval([...intervals].reverse(), todayIn(tz));
   const name = `${p.firstName} ${p.lastName}`;
   const a = iv ? await db.assignment.findFirst({ where: { participantId: pid, startDate: { lte: iv.endDate }, endDate: { gte: iv.startDate } }, include: { institutions: true, role: true }, orderBy: { startDate: "asc" } }) : null;
   const head = (

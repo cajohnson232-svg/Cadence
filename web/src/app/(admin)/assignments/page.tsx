@@ -1,5 +1,6 @@
 // Assignments: one line per participant (not per participant per interval). Choose a person to set up
 // their interval: institutions, adjustments, time off and preferences.
+import { defaultInterval, todayIn, windowStart } from "@/lib/interval-window";
 import Link from "@/components/glink";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -28,13 +29,20 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
   people.sort((a, b) => sort === "first"
     ? a.firstName.localeCompare(b.firstName) || a.lastName.localeCompare(b.lastName)
     : a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
-  const current = intervals.find((i) => i.status !== "PUBLISHED") ?? intervals[0];
+  // (24 Dec 2026) the columns start from today, not from the newest interval; "Intervals from" moves them
+  const asc = [...intervals].reverse();
+  const program = await db.program.findUnique({ where: { id: s.programId }, select: { timezone: true } });
+  const today = todayIn(program?.timezone);
+  const size = 4;
+  const fromIdx = asc.findIndex((i) => i.id === sp.from);
+  const start = fromIdx >= 0 ? Math.min(fromIdx, Math.max(0, asc.length - size)) : windowStart(asc, today, size);
+  const recent = asc.slice(start, start + size);
+  const current = recent.find((i) => i.status !== "PUBLISHED") ?? defaultInterval(asc, today);
   // the role a person has in an interval (set on their assignment), or nothing when they are not assigned to it
   const roleIn = (p: (typeof people)[number], iv: (typeof intervals)[number]) => {
     const rid = rolesInSpan(p.assignments, iv.startDate, iv.endDate).get(p.id);
     return rid ? p.assignments.find((a) => a.roleId === rid)?.role.name ?? null : null;
   };
-  const recent = intervals.slice(0, 4).reverse();
   return (
     <>
       <PageHeader title="Assignments" description="Choose a participant to set up an interval for them: their role for that interval, where they work, extra or fewer shifts, required time off, no nights and notes. Shift or hour counts, eligible shifts, institutions and the role's rules come from the role chosen." />
@@ -45,6 +53,8 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
           <Select name="role" defaultValue={sp.role ?? ""} className="w-48"><option value="">All roles</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
         <label className="text-sm"><span className="mb-1 block font-medium">Sort by</span>
           <Select name="sort" defaultValue={sort} className="w-40"><option value="last">Last name</option><option value="first">First name</option></Select></label>
+        {asc.length > size && <label className="text-sm"><span className="mb-1 block font-medium">Intervals from</span>
+          <Select name="from" defaultValue={recent[0]?.id ?? ""} className="w-48" data-testid="assignment-from">{asc.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</Select></label>}
         <Button variant="outline">Show</Button>
       </form>
       <Card className="overflow-x-auto">
