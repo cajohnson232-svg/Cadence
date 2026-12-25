@@ -104,10 +104,14 @@ INSERT INTO "ScheduledShift" ("id","scheduleId","participantId","institutionId",
   await p.getByTestId("shift-picker").locator("summary").click();
 
   // ── roles, groups and people ──
-  await p.getByTestId("role-Attending").click();                     // everything on, so this turns Attending off
-  ok(!(await calText()).includes("M. Mills"), "turning a role off hides those people");
+  await p.getByTestId("role-picker").locator("summary").click();    // a dropdown of roles (25 Dec 2026)
+  await p.getByTestId("role-picker").getByLabel("Attending", { exact: true }).check();
+  t = await calText();
+  ok(t.includes("M. Mills") && !t.includes("B. Brooks"), "choosing a role in the Roles dropdown shows only those people");
   ok(!(await cal().locator("[data-open]").count()), "open places are hidden while people are filtered");
-  await p.getByTestId("role-Attending").click();
+  ok((await p.getByTestId("role-picker").locator("summary").innerText()).includes("Roles: Attending"), "the dropdown names the role chosen");
+  await p.getByTestId("role-picker").getByRole("button", { name: "All" }).click();
+  await p.getByTestId("role-picker").locator("summary").click();
   await p.getByTestId("group-Demo EM Residency").click();
   t = await calText();
   ok(t.includes("M. Mills") && !t.includes("B. Brooks"), "turning a group off hides its people");
@@ -125,8 +129,14 @@ INSERT INTO "ScheduledShift" ("id","scheduleId","participantId","institutionId",
   await cell("2026-12-08").getByRole("button", { name: "B. Brooks" }).click();
   ok((await cal().locator('[data-hl="1"]').count()) === 2 && (await cal().locator('[data-hl="1"]').first().innerText()) === "B. Brooks", "clicking a name highlights all of that person's shifts");
   ok(/B\. Brooks · 2 shifts/.test(await p.getByTestId("hl-chip").innerText()), "the highlight shows how many shifts they have");
-  await p.getByTestId("highlight-input").fill("Mills, Morgan (Demo Attendings)");
-  ok((await p.getByTestId("hl-chip").count()) === 2, "a second person can be highlighted from the name box, in another colour");
+  await p.getByTestId("highlight-picker").locator("summary").click();   // a dropdown of people (25 Dec 2026)
+  await p.getByTestId("highlight-picker").getByLabel("Search highlight").fill("mills");
+  await p.getByTestId("highlight-picker").getByLabel(/Mills, Morgan/).check();
+  ok((await p.getByTestId("highlight-picker").getByLabel(/Brooks, Blake/).count()) === 0, "the Highlight dropdown's search narrows the names");
+  await p.getByTestId("highlight-picker").getByLabel("Search highlight").fill("");
+  ok(await p.getByTestId("highlight-picker").getByLabel(/Brooks, Blake/).isChecked(), "someone highlighted by clicking their name is ticked in the dropdown");
+  await p.getByTestId("highlight-picker").locator("summary").click();
+  ok((await p.getByTestId("hl-chip").count()) === 2, "a second person can be highlighted from the Highlight dropdown, in another colour");
   const colours = await cal().locator('[data-hl="1"]').evaluateAll((els) => new Set(els.map((e) => e.style.background)).size);
   ok(colours === 2, "each highlighted person has their own colour");
   await p.getByTestId("fade").check();

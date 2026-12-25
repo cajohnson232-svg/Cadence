@@ -29,8 +29,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
 }) {
   const router = useGroupRouter();
   const [f, setF] = useState<CalFilters>(initial);
-  const [who, setWho] = useState("");                         // the Highlight box
-  const [pq, setPq] = useState("");                           // the people picker's search
+  const [pq, setPq] = useState<Record<string, string>>({});   // each picker's search box
   const [showFilters, setShowFilters] = useState(false);      // phones: the filters fold away
   const set = (p: Partial<CalFilters>) => setF((x) => ({ ...x, ...p }));
   const person = useMemo(() => new Map(data.people.map((p) => [p.id, p])), [data.people]);
@@ -144,25 +143,36 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
       ))}
     </div>
   );
-  const listPicker = (title: string, key: "shifts" | "people", all: { v: string; label: string }[], testid: string) => {
-    const [q, setQ] = [pq, setPq];
-    const vis = key === "people" ? all.filter((x) => x.label.toLowerCase().includes(q.toLowerCase())) : all;
-    const n = f[key].length;
+  // (25 Dec 2026) shifts, roles, people and highlights are each a dropdown of tick boxes; nothing ticked = all (for
+  // highlights, no one). Highlights keep their colours, at most HL.length at once.
+  const listPicker = (title: string, key: "shifts" | "roles" | "people" | "hl", all: { v: string; label: string }[], testid: string) => {
+    const q = pq[key] ?? "";
+    const searchable = key === "people" || key === "hl" || all.length > 12;
+    const vis = searchable ? all.filter((x) => x.label.toLowerCase().includes(q.toLowerCase())) : all;
+    const chosen = f[key];
+    const n = chosen.length;
+    const flip = (v: string) => key === "hl" ? toggleHl(v) : set({ [key]: chosen.includes(v) ? chosen.filter((y) => y !== v) : [...chosen, v] } as Partial<CalFilters>);
+    const summary = key === "hl" ? (n ? `${n} highlighted` : "choose people") : n ? (n === 1 ? (all.find((x) => x.v === chosen[0])?.label ?? "1 chosen") : `${n} chosen`) : "all";
     return (
       <details className="relative" data-testid={testid}>
         <summary className={cn("cursor-pointer list-none rounded-md border px-2.5 py-1 text-xs", n ? "border-brand bg-brand-soft font-medium text-brand-dark" : "border-line bg-white")}>
-          {title}{n ? `: ${n} chosen` : ": all"} ▾
+          {title}: {summary} ▾
         </summary>
         <div className="absolute z-20 mt-1 max-h-80 w-72 overflow-auto rounded-md border border-line bg-white p-2 shadow-lg">
-          {key === "people" && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names" aria-label="Search people" className="mb-2 w-full rounded border border-line px-2 py-1 text-sm" />}
-          <div className="mb-1 flex gap-3 text-xs"><button type="button" className="text-brand hover:underline" onClick={() => set({ [key]: [] } as Partial<CalFilters>)}>All</button></div>
-          {vis.map((x) => (
-            <label key={x.v} className="flex items-center gap-2 py-0.5 text-sm">
-              <input type="checkbox" checked={f[key].includes(x.v)} onChange={() => set({ [key]: f[key].includes(x.v) ? f[key].filter((y) => y !== x.v) : [...f[key], x.v] } as Partial<CalFilters>)} />
-              {x.label}
-            </label>
-          ))}
+          {searchable && <input value={q} onChange={(e) => setPq((x) => ({ ...x, [key]: e.target.value }))} placeholder="Search names" aria-label={key === "people" ? "Search people" : `Search ${title.toLowerCase()}`} className="mb-2 w-full rounded border border-line px-2 py-1 text-sm" />}
+          <div className="mb-1 flex gap-3 text-xs"><button type="button" className="text-brand hover:underline" onClick={() => set({ [key]: [] } as Partial<CalFilters>)}>{key === "hl" ? "Clear" : "All"}</button></div>
+          {vis.map((x) => {
+            const c = key === "hl" ? hlColor(x.v) : null;
+            return (
+              <label key={x.v} className="flex items-center gap-2 py-0.5 text-sm">
+                <input type="checkbox" checked={chosen.includes(x.v)} onChange={() => flip(x.v)} />
+                {c && <span className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />}
+                {x.label}
+              </label>
+            );
+          })}
           {!vis.length && <p className="text-sm text-muted">No one matches.</p>}
+          {key === "hl" && <p className="mt-1 text-xs text-muted">Up to {HL.length} at once, each in its own colour.</p>}
         </div>
       </details>
     );
@@ -222,7 +232,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-20 text-xs font-medium text-muted">People</span>
-              {data.roles.map((r) => chip(isOn("roles", r), r, () => toggle("roles", r, data.roles), { "data-testid": `role-${r}` }))}
+              {listPicker("Roles", "roles", data.roles.map((r) => ({ v: r, label: r })), "role-picker")}
               {multiGroup && <><span className="mx-1 h-4 border-l border-line" />{data.groups.map((g) => chip(isOn("groups", g.name), g.name, () => toggle("groups", g.name, data.groups.map((x) => x.name)), { "data-testid": `group-${g.name}` }))}</>}
               <span className="mx-1 h-4 border-l border-line" />
               {listPicker("Only these people", "people", data.people.map((p) => ({ v: p.id, label: `${p.name}${multiGroup ? ` (${p.group})` : ""}` })), "people-picker")}
@@ -232,13 +242,7 @@ export function PublishedCalendar({ data, initial, monthLabel, prevHref, nextHre
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
               <span className="w-20 text-xs font-medium text-muted">Highlight</span>
-              <input list="cal-people" value={who} aria-label="Highlight a person" placeholder="Type a name" data-testid="highlight-input"
-                onChange={(e) => {
-                  const p = data.people.find((x) => x.name === e.target.value || `${x.name} (${x.group})` === e.target.value);
-                  if (p) { if (!f.hl.includes(p.id)) toggleHl(p.id); setWho(""); } else setWho(e.target.value);
-                }}
-                className="w-48 rounded-md border border-line px-2 py-1 text-sm" />
-              <datalist id="cal-people">{data.people.map((p) => <option key={p.id} value={multiGroup ? `${p.name} (${p.group})` : p.name} />)}</datalist>
+              {listPicker("Highlight", "hl", data.people.map((p) => ({ v: p.id, label: `${p.name}${multiGroup ? ` (${p.group})` : ""}` })), "highlight-picker")}
               {data.me && person.has(data.me) && !f.hl.includes(data.me) && <button type="button" onClick={() => toggleHl(data.me!)} className="text-xs text-brand hover:underline" data-testid="highlight-me">My shifts</button>}
               {f.hl.map((pid) => (
                 <span key={pid} className="inline-flex items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1 text-xs font-medium text-white" style={{ background: hlColor(pid)! }} data-testid="hl-chip">
