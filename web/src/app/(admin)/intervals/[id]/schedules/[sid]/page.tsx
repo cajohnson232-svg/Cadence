@@ -55,6 +55,14 @@ export default async function ScheduleReview({ params, searchParams }: { params:
   const backupRows = await db.scheduledShift.findMany({ where: { scheduleId: sid, backup: true }, orderBy: [{ startsAt: "asc" }, { name: "asc" }] });
   const rep = sch.report as Any, snap = sch.inputSnapshot as Any;
   const view = VIEWS.some(([k]) => k === sp.view) ? sp.view! : "people";
+  // (26 Dec 2026) display options, kept in the address: hide the role headings and column, hide people with no hours
+  const hideRoles = sp.roles === "hide", hideZero = sp.zero === "hide";
+  const opts = (o: { view?: string; roles?: boolean; zero?: boolean }) => {
+    const q = new URLSearchParams({ view: o.view ?? view });
+    if (o.roles ?? hideRoles) q.set("roles", "hide");
+    if (o.zero ?? hideZero) q.set("zero", "hide");
+    return `${here}?${q}`;
+  };
   const head = (
     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -113,9 +121,22 @@ export default async function ScheduleReview({ params, searchParams }: { params:
   const short = (pid: string) => { const p = byId.get(pid); return !p ? "?" : (lastNames.get(p.lastName) ?? 0) > 1 ? `${p.lastName} ${p.firstName[0]}.` : p.lastName; };
   const snapPeople = new Map<string, Any>((snap?.residents ?? []).map((r: Any) => [r.id, r]));
   const stats = new Map<string, Any>((rep?.residents ?? []).map((r: Any) => [r.id, r]));
+  const worked = new Set([...rows, ...backupRows].flatMap((r) => (r.participantId ? [r.participantId] : [])));   // a shift or a backup day
   const ids = [...new Set<string>([...snapPeople.keys(), ...rows.flatMap((r) => (r.participantId ? [r.participantId] : []))])]
-    .filter((p) => byId.has(p))
-    .sort((a, b) => byId.get(a)!.role.level - byId.get(b)!.role.level || byId.get(a)!.lastName.localeCompare(byId.get(b)!.lastName) || byId.get(a)!.firstName.localeCompare(byId.get(b)!.firstName));
+    .filter((p) => byId.has(p) && (!hideZero || worked.has(p)))
+    .sort((a, b) => (hideRoles ? 0 : byId.get(a)!.role.level - byId.get(b)!.role.level) || byId.get(a)!.lastName.localeCompare(byId.get(b)!.lastName) || byId.get(a)!.firstName.localeCompare(byId.get(b)!.firstName));
+  const hiddenZero = hideZero ? [...snapPeople.keys()].filter((p) => byId.has(p) && !worked.has(p)).length : 0;
+  const display = (
+    <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="display-options">
+      <Link href={opts({ roles: !hideRoles })} className="inline-flex items-center gap-1.5 text-ink hover:text-brand" data-testid="toggle-roles" aria-pressed={hideRoles}>
+        <span className={cn("inline-block h-4 w-4 rounded border", hideRoles ? "border-brand bg-brand" : "border-slate-400 bg-white")} aria-hidden />Hide roles
+      </Link>
+      <Link href={opts({ zero: !hideZero })} className="inline-flex items-center gap-1.5 text-ink hover:text-brand" data-testid="toggle-zero" aria-pressed={hideZero}>
+        <span className={cn("inline-block h-4 w-4 rounded border", hideZero ? "border-brand bg-brand" : "border-slate-400 bg-white")} aria-hidden />Hide people with 0 hours
+      </Link>
+      {hiddenZero > 0 && <span className="text-xs text-muted" data-testid="hidden-zero">{hiddenZero} {hiddenZero === 1 ? "person" : "people"} with no shifts hidden</span>}
+    </div>
+  );
   const academicDays = new Map<number, string[]>();
   for (const a of (snap?.academic_time ?? []) as Any[]) if (a.day >= 0 && a.day < n) academicDays.set(a.day, [...(academicDays.get(a.day) ?? []), `${a.name} ${a.start} (${a.hours}h)`]);
   const programAcademic = new Map<number, string[]>();        // the calendar is for everyone: leave out personal academic days
@@ -278,7 +299,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
 
       <div role="tablist" className="-mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] md:mx-0 md:px-0">
         {VIEWS.map(([k, label]) => (
-          <Link key={k} role="tab" aria-selected={view === k} href={`${here}?view=${k}`}
+          <Link key={k} role="tab" aria-selected={view === k} href={opts({ view: k })}
             className={cn("-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm", view === k ? "border-brand font-medium text-brand-dark" : "border-transparent text-muted hover:text-ink")}>
             {label}{k === "details" && openRows.length > 0 ? ` (${openRows.length} open)` : ""}
           </Link>
@@ -298,6 +319,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
         let role = "";
         return (
           <>
+            {display}
             <Card className="overflow-x-auto">
               <table className="border-collapse text-sm" data-testid="people-grid">
                 <thead>
@@ -319,7 +341,7 @@ export default async function ScheduleReview({ params, searchParams }: { params:
                     const ct = contractOf(sn);
                     const hrs = [...(mine.get(pid)?.values() ?? [])].flat().reduce((a, r) => a + (r.endsAt.getTime() - r.startsAt.getTime()) / 3600000, 0);
                     const outside = isOutside(ct, count, hrs);
-                    const header = p.role.name !== role ? [<tr key={"role" + p.role.id}><td colSpan={n + 3 + (backupRows.length ? 1 : 0)} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role.name}</td></tr>] : [];
+                    const header = !hideRoles && p.role.name !== role ? [<tr key={"role" + p.role.id}><td colSpan={n + 3 + (backupRows.length ? 1 : 0)} className="sticky left-0 border-b border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">{p.role.name}</td></tr>] : [];
                     role = p.role.name;
                     return [...header,
                       <tr key={pid} data-person={pid}>
@@ -512,15 +534,16 @@ export default async function ScheduleReview({ params, searchParams }: { params:
           {rep?.residents && (
             <section>
               <h2 className="mb-2 text-base font-semibold">Per person</h2>
+              {display}
               <Card className="overflow-x-auto">
                 <table className="rtable w-full" data-testid="people-table">
-                  <thead className="border-b border-line bg-surface"><tr>{["Participant", "Role", "Shifts", "Contract", "Hours", "Nights", "Weekend shifts", "Most hours in 7 days", "Request days not granted"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                  <thead className="border-b border-line bg-surface"><tr>{["Participant", ...(hideRoles ? [] : ["Role"]), "Shifts", "Contract", "Hours", "Nights", "Weekend shifts", "Most hours in 7 days", "Request days not granted"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
                   <tbody className="divide-y divide-line">
                     {ids.filter((p) => stats.has(p)).map((pid) => {
                       const p = byId.get(pid)!, x = stats.get(pid);
                       return (
                         <tr key={pid}>
-                          <td className={td}>{p.lastName}, {p.firstName}</td><td className={td}>{p.role.name}</td>
+                          <td className={td}>{p.lastName}, {p.firstName}</td>{!hideRoles && <td className={td}>{p.role.name}</td>}
                           <td className={cn(td, "tabular-nums", isOutside(contractOf(x), x.shifts, x.hours) && "font-semibold text-red-700")}>{x.shifts}</td>
                           <td className={cn(td, "tabular-nums text-muted")}>{contractText(contractOf(x)!)}</td>
                           <td className={cn(td, "tabular-nums")}>{g(x.hours)}</td><td className={cn(td, "tabular-nums")}>{x.nights}</td><td className={cn(td, "tabular-nums")}>{x.weekend_shifts}</td>

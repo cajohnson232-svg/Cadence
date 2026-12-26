@@ -68,7 +68,7 @@ jobs:
       - name: Database and app checks
         working-directory: web
         run: |
-          for t in engine-check hard-rules-check accounts-check prior-import-check pair-rules-check audit-check upload-size-check notify-check other-groups-check time-off-check equity-check rules-dec13-check hours-check exam-check roles-check rotation-roles-check periodic-check adjust-check class-equity-check interval-window-check; do
+          for t in engine-check hard-rules-check accounts-check prior-import-check pair-rules-check audit-check upload-size-check notify-check other-groups-check time-off-check equity-check rules-dec13-check hours-check exam-check roles-check rotation-roles-check periodic-check adjust-check class-equity-check interval-window-check academic-attendance-check; do
             echo "== $t"; npm run db:reset > /dev/null && npx tsx tests/$t.ts || exit 1
           done
 
@@ -112,7 +112,7 @@ jobs:
         working-directory: web
         run: |
           i=0
-          for t in schedule swaps assignments editor upload org flows live-edit launch round-dec19 access-levels editor-backup editor-change mobile roles equity other-groups audit smoke cross-tab reveal calendar import publish-anyway onboarding equity-table; do
+          for t in schedule swaps assignments editor upload org flows live-edit launch round-dec19 access-levels editor-backup editor-change mobile roles equity other-groups audit smoke cross-tab reveal calendar import publish-anyway onboarding equity-table uploads; do
             if [ $(( i % 3 + 1 )) -eq ${{ matrix.shard }} ]; then
               echo "== e2e $t"; npm run db:reset > /dev/null && node e2e/$t.cjs || { tail -50 /tmp/server.log; exit 1; }
             fi

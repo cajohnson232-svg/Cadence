@@ -1,13 +1,17 @@
 "use server";
-// Load a filled-in onboarding workbook into the group (21 Dec 2026): read it (a preview, nothing saved), then load it.
-// See lib/onboarding-import.ts for what a workbook holds and how each part is matched.
+// Load a workbook into a group: read it (a preview, nothing saved), then load it. Three workbooks, one loader:
+//   onboarding (21 Dec 2026) the onboarding workbook, by a group administrator, into their group (lib/onboarding-import.ts)
+//   setup      (26 Dec 2026) the Cadence Setup File, by Cadence staff on the Company console, into a group they choose (lib/setup-file.ts)
+//   block      (26 Dec 2026) the Bulk Upload Block Schedule, by a group or system administrator, into the group (lib/block-upload.ts)
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/nav";
-import { requireAdmin, type Session } from "@/lib/auth";
+import { requireAdmin, requireCompanyAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { readGrids } from "@/lib/prior-import";
 import { planSummary, readOnboarding, standardParams, type Plan } from "@/lib/onboarding-import";
+import { readSetupFile } from "@/lib/setup-file";
+import { readBlockSchedule } from "@/lib/block-upload";
 import { defaultRows, roleSites } from "@/lib/role-institutions";
 import { ensurePeriodicRole, syncPeriodic } from "@/lib/periodic";
 import { interpretWithFallback } from "@/lib/rule-interpreter";
@@ -18,8 +22,9 @@ import { ymd } from "@/lib/util";
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
 
+export type WorkbookKind = "onboarding" | "setup" | "block";
 export type OnboardingRead = {
-  error?: string; at?: number; source?: string;
+  error?: string; at?: number; source?: string; group?: string; groupName?: string;
   plan?: string;                       // the plan as JSON, sent back with "Load"
   summary?: string;
   problems?: Plan["problems"];
@@ -30,14 +35,14 @@ const D = (s: string) => new Date(s + "T00:00:00Z");
 const key = (s: string) => s.trim().toLowerCase();
 
 /** What the plan adds and updates in this group (for the preview). */
-async function compare(s: Session, p: Plan) {
+async function compare(pid: string, p: Plan) {
   const [insts, cats, roles, shifts, ivs, people] = await Promise.all([
-    db.institution.findMany({ where: { programId: s.programId }, select: { shortCode: true } }),
-    db.shiftCategory.findMany({ where: { programId: s.programId }, select: { name: true } }),
-    db.role.findMany({ where: { programId: s.programId }, select: { name: true } }),
-    db.shift.findMany({ where: { programId: s.programId }, select: { name: true, institution: { select: { name: true, shortCode: true } } } }),
-    db.interval.findMany({ where: { programId: s.programId }, select: { name: true } }),
-    db.participant.findMany({ where: { programId: s.programId }, select: { email: true } }),
+    db.institution.findMany({ where: { programId: pid }, select: { shortCode: true } }),
+    db.shiftCategory.findMany({ where: { programId: pid }, select: { name: true } }),
+    db.role.findMany({ where: { programId: pid }, select: { name: true } }),
+    db.shift.findMany({ where: { programId: pid }, select: { name: true, institution: { select: { name: true, shortCode: true } } } }),
+    db.interval.findMany({ where: { programId: pid }, select: { name: true } }),
+    db.participant.findMany({ where: { programId: pid }, select: { email: true, firstName: true, lastName: true } }),
   ]);
   const split = <T,>(what: string, items: T[], label: (x: T) => string, exists: (x: T) => boolean) =>
     ({ what, add: items.filter((x) => !exists(x)).map(label), update: items.filter(exists).map(label) });
@@ -52,31 +57,79 @@ async function compare(s: Session, p: Plan) {
     split("Shifts", p.shifts, (x) => `${x.name} (${x.institution})`, shiftHas),
     split("Intervals", p.intervals, (x) => x.name, (x) => ivHas(x.name)),
     split("Participants", p.people, (x) => `${x.firstName} ${x.lastName}`, (x) => personHas(x.email)),
+    // (26 Dec 2026) the block schedule: roles in intervals and vacations, for people who must already be in the group
+    ...(p.assignments.length || p.timeOff.length ? (() => {
+      const names = new Set(people.map((x) => key(`${x.firstName} ${x.lastName}`))), emails = new Set(people.map((x) => key(x.email)));
+      const inFile = new Set(p.people.flatMap((x) => [key(`${x.firstName} ${x.lastName}`), key(x.email)]));
+      const known = (n: string) => names.has(key(n)) || emails.has(key(n)) || inFile.has(key(n));
+      const missing = [...new Set([...p.assignments.map((a) => a.person), ...p.timeOff.map((t) => t.person)].filter((n) => !known(n)))];
+      return [
+        { what: "Roles in intervals", add: p.assignments.filter((a) => known(a.person)).map((a) => `${a.person}: ${a.interval} ${a.role}`), update: [] as string[] },
+        { what: "Vacations", add: p.timeOff.filter((t) => known(t.person)).map((t) => `${t.person} ${t.start} to ${t.end}`), update: [] as string[] },
+        { what: "Not participants of this group (left out)", add: missing, update: [] as string[] },
+      ];
+    })() : []),
   ];
 }
 
-export async function readOnboardingFile(_prev: OnboardingRead, fd: FormData): Promise<OnboardingRead> {
+/** The group a workbook goes into, and whether this person may load it there. */
+async function target(kind: WorkbookKind, fd: FormData): Promise<{ pid: string; userId: string; name: string } | { error: string }> {
+  if (kind === "setup") {
+    const acc = await requireCompanyAdmin();
+    const gid = String(fd.get("group") ?? "");
+    const g = gid ? await db.program.findUnique({ where: { id: gid }, include: { system: { select: { name: true } } } }) : null;
+    if (!g || g.archivedAt) return { error: "Choose the group to set up." };
+    return { pid: g.id, userId: acc.userId, name: `${g.system.name}: ${g.name}` };
+  }
   const s = await requireAdmin();
+  if (s.access !== "ADMIN") return { error: "Only a group administrator can load a workbook." };
+  return { pid: s.programId, userId: s.userId, name: s.programName };
+}
+const kindOf = (fd: FormData): WorkbookKind => (["setup", "block"].includes(String(fd.get("kind"))) ? String(fd.get("kind")) as WorkbookKind : "onboarding");
+const WORKBOOK = { onboarding: "the Cadence onboarding workbook", setup: "the Cadence Setup File", block: "the Cadence Bulk Upload Block Schedule workbook" };
+
+export async function readOnboardingFile(_prev: OnboardingRead, fd: FormData): Promise<OnboardingRead> {
+  const kind = kindOf(fd);
+  const t = await target(kind, fd);
+  if ("error" in t) return { error: t.error, at: Date.now() };
   const file = fd.get("file");
-  if (!(file instanceof File) || !file.size) return { error: "Choose the filled-in onboarding workbook (.xlsx).", at: Date.now() };
+  if (!(file instanceof File) || !file.size) return { error: `Choose ${WORKBOOK[kind]} (.xlsx), filled in.`, at: Date.now() };
   if (file.size > MAX_UPLOAD) return { error: "That file is over 5 MB.", at: Date.now() };
-  if (!/\.xlsx$/i.test(file.name)) return { error: "Choose an Excel workbook (.xlsx): the Cadence onboarding workbook.", at: Date.now() };
+  if (!/\.xlsx$/i.test(file.name)) return { error: `Choose an Excel workbook (.xlsx): ${WORKBOOK[kind]}.`, at: Date.now() };
   let plan: Plan;
-  try { plan = readOnboarding(await readGrids(Buffer.from(await file.arrayBuffer()), file.name)); }
-  catch { return { error: "That file could not be read. Open it in Excel, save it again as .xlsx, and try again.", at: Date.now() }; }
-  return { source: file.name, plan: JSON.stringify(plan), summary: planSummary(plan), problems: plan.problems, news: await compare(s, plan), at: Date.now() };
+  try {
+    const grids = await readGrids(Buffer.from(await file.arrayBuffer()), file.name);
+    if (kind === "setup") plan = readSetupFile(grids);
+    else if (kind === "block") {
+      const ivs = await db.interval.findMany({ where: { programId: t.pid }, select: { name: true, startDate: true, endDate: true } });
+      plan = readBlockSchedule(grids, ivs.map((i) => ({ name: i.name, start: ymd(i.startDate), end: ymd(i.endDate) })));
+    } else plan = readOnboarding(grids);
+  } catch { return { error: "That file could not be read. Open it in Excel, save it again as .xlsx, and try again.", at: Date.now() }; }
+  return { source: file.name, group: t.pid, groupName: t.name, plan: JSON.stringify(plan), summary: planSummary(plan), problems: plan.problems, news: await compare(t.pid, plan), at: Date.now() };
 }
 
 export type OnboardingLoad = { error?: string; at?: number };
 
-/** Load the plan read from the workbook into this group. Adds and updates; removes nothing but standard rules marked "Remove". */
+/** Load the plan read from the workbook into the group. Adds and updates; removes nothing but standard rules marked "Remove". */
 export async function loadOnboarding(_prev: OnboardingLoad, fd: FormData): Promise<OnboardingLoad> {
-  const s = await requireAdmin();
-  if (s.access !== "ADMIN") return { error: "Only a group administrator can load a workbook.", at: Date.now() };
+  const kind = kindOf(fd);
+  const t = await target(kind, fd);
+  if ("error" in t) return { error: t.error, at: Date.now() };
   let p: Plan;
   try { p = JSON.parse(String(fd.get("plan") ?? "")) as Plan; } catch { return { error: "Read the workbook again; it was not understood.", at: Date.now() }; }
   if (!p || !Array.isArray(p.institutions) || !Array.isArray(p.shifts) || !Array.isArray(p.people)) return { error: "Read the workbook again; it was not understood.", at: Date.now() };
-  const pid = s.programId;
+  for (const k of ["categories", "roles", "intervals", "assignments", "availability", "timeOff", "standard", "words"] as const) if (!Array.isArray(p[k])) p[k] = [];
+  const { said, left } = await applyPlan(t.pid, t.userId, p, kind);
+  revalidatePath("/", "layout");
+  const what = { onboarding: "Onboarding workbook loaded", setup: `Setup File loaded into ${t.name}`, block: "Block schedule loaded" }[kind];
+  const msg = encodeURIComponent(`${what}: ${said}.${left}`);
+  if (kind === "setup") redirect(`/company?notice=${msg}`);
+  if (kind === "block") redirect(`/assignments?notice=${msg}`);
+  redirect(`/settings?notice=${msg}`);
+}
+
+/** Load a plan into group `pid`: everything the three workbooks can hold. Returns what was done, for the message. */
+async function applyPlan(pid: string, userId: string, p: Plan, kind: WorkbookKind): Promise<{ said: string; left: string }> {
   const notes: string[] = [];
   const counts = { institutions: 0, categories: 0, roles: 0, shifts: 0, grid: 0, intervals: 0, people: 0, assignments: 0, availability: 0, timeOff: 0, standard: 0, drafts: 0 };
 
@@ -254,12 +307,12 @@ export async function loadOnboarding(_prev: OnboardingLoad, fd: FormData): Promi
       const params = r.action === "CHANGE" && r.value != null ? standardParams(r.template, r.value) : (there[0]?.params ?? base?.params ?? {});
       const priority = level === "SOFT" ? (r.action === "CHANGE" && r.priority ? r.priority : there[0]?.priority ?? base?.priority ?? 5) : null;
       const data = { params: params as object, level, priority, weight: level === "SOFT" ? (there[0]?.weight ?? base?.weight ?? 10) : null, enabled: true, status: "PUBLISHED" as const,
-        publishedAt: new Date(), publishedById: s.userId };
+        publishedAt: new Date(), publishedById: userId };
       if (there[0]) await tx.rule.update({ where: { id: there[0].id }, data });
-      else await tx.rule.create({ data: { ...data, programId: pid, scope: "PROGRAM", template: r.template, source: "SYSTEM", createdById: s.userId } });
+      else await tx.rule.create({ data: { ...data, programId: pid, scope: "PROGRAM", template: r.template, source: "SYSTEM", createdById: userId } });
       counts.standard++;
     }
-    await tx.auditLog.create({ data: { programId: pid, userId: s.userId, entity: "Program", entityId: pid, action: "onboarding-workbook", changes: counts } });
+    await tx.auditLog.create({ data: { programId: pid, userId, entity: "Program", entityId: pid, action: { onboarding: "onboarding-workbook", setup: "setup-file", block: "block-schedule-upload" }[kind], changes: counts } });
   }, { timeout: 120_000, maxWait: 20_000 });
 
   // rules in plain words: read the way the rule assistant reads them, saved as drafts to review (none enforced yet)
@@ -291,8 +344,8 @@ export async function loadOnboarding(_prev: OnboardingLoad, fd: FormData): Promi
       await db.rule.create({ data: {
         programId: pid, template: known ? proposal.template : "count", params: (known ? proposal.params : {}) as object,
         scope: useOurs ? scope : proposal.scope, level: w.level, priority: w.level === "SOFT" ? (w.priority ?? 3) : null, weight: w.level === "SOFT" ? (proposal.weight ?? 10) : null,
-        originalText: w.text, notes: `From the onboarding workbook (${w.sheet}, row ${w.row}).${proposal.notes ? " " + proposal.notes : ""}`,
-        source: aiConfigured() ? "AI_ASSISTED" : "MANUAL", needsReview: true, status: "DRAFT", enabled: true, createdById: s.userId,
+        originalText: w.text, notes: `From ${WORKBOOK[kind]} (${w.sheet}, row ${w.row}).${proposal.notes ? " " + proposal.notes : ""}`,
+        source: aiConfigured() ? "AI_ASSISTED" : "MANUAL", needsReview: true, status: "DRAFT", enabled: true, createdById: userId,
         targets: { create: targetRows(useOurs ? scope : proposal.scope, useOurs ? ids : proposal.targetIds) },
       } });
       counts.drafts++;
@@ -300,12 +353,11 @@ export async function loadOnboarding(_prev: OnboardingLoad, fd: FormData): Promi
   }
 
   await syncPeriodic(pid);                                           // periodic participants into the draft intervals
-  revalidatePath("/", "layout");
   const n = (k: number, w: string, ws = `${w}s`) => `${k} ${k === 1 ? w : ws}`;
   const said = [n(counts.institutions, "institution"), n(counts.categories, "shift type"), n(counts.roles, "role"), n(counts.shifts, "shift"),
     n(counts.intervals, "new interval"), n(counts.people, "new participant"), n(counts.assignments, "interval assignment"),
     counts.availability ? n(counts.availability, "periodic availability line") : "", counts.timeOff ? n(counts.timeOff, "time-off line") : "",
     n(counts.standard, "standard rule"), counts.drafts ? `${n(counts.drafts, "rule in plain words", "rules in plain words")} saved as drafts to review on Rules` : ""].filter(Boolean).join(", ");
   const left = notes.length ? ` Left out or changed: ${notes.slice(0, 8).join(" ")}${notes.length > 8 ? ` (and ${notes.length - 8} more)` : ""}` : "";
-  redirect(`/settings?notice=${encodeURIComponent(`Onboarding workbook loaded: ${said}.${left}`)}`);
+  return { said, left };
 }

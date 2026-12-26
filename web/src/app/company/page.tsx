@@ -13,6 +13,7 @@ import { Badge, Card, td, th } from "@/components/ui/misc";
 import { TIMEZONES } from "@/lib/domain";
 import { emailConfigured } from "@/lib/email";
 import { fmtWhen } from "@/lib/schedule-view";
+import { LoadOnboarding } from "@/components/load-onboarding";
 
 const TZ = "America/Chicago";
 
@@ -35,6 +36,9 @@ export default async function Company({ searchParams }: { searchParams: Promise<
     db.demoRequest.findMany({ orderBy: [{ handledAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }], take: 50 }),
   ]);
   const openDemos = demos.filter((d) => !d.handledAt).length;
+  // every open group, for the Setup File (not just those matching the search)
+  const setupGroups = (await db.program.findMany({ where: { archivedAt: null, system: { archivedAt: null } }, include: { system: { select: { name: true } } }, orderBy: [{ system: { name: "asc" } }, { name: "asc" }] }))
+    .map((g) => ({ id: g.id, label: `${g.system.name}: ${g.name}` }));
   const what = { view: "opened", "edit-on": "turned Edit on in", "edit-off": "turned Edit off in", write: "changed" } as Record<string, string>;
   return (
     <ConsoleShell acc={acc} title="Company console" sp={sp}>
@@ -45,6 +49,7 @@ export default async function Company({ searchParams }: { searchParams: Promise<
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <form className="flex gap-2"><Input name="q" defaultValue={q} placeholder="Find a system or group" className="w-full sm:w-64" /><Button variant="outline">Find</Button></form>
+          <a href="?setup=1#setup" className="inline-flex h-10 items-center rounded-md border border-line bg-white px-4 text-sm font-medium hover:bg-surface md:h-9" data-testid="setup-button">Upload a Setup File</a>
           <a href="?launch=1#launch" className="inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white hover:bg-brand-dark md:h-9" data-testid="launch-button">Launch new residency program</a>
         </div>
       </div>
@@ -84,6 +89,17 @@ export default async function Company({ searchParams }: { searchParams: Promise<
             </fieldset>
             <div className="md:col-span-2"><Button>Launch program</Button></div>
           </form>
+        </div>
+      </details>
+
+      {/* (26 Dec 2026) the Cadence Setup File: institutions, roles, participants, shifts and shift categories, into a group */}
+      <details id="setup" className="group mt-4 rounded-lg border border-line bg-white open:shadow-sm" data-testid="setup-card" open={sp.setup === "1" || undefined}>
+        <summary className="cursor-pointer list-none px-5 py-4 text-base font-semibold marker:hidden">
+          Upload a Cadence Setup File <span className="ml-1 text-sm font-normal text-muted group-open:hidden">(open the form)</span>
+        </summary>
+        <div className="border-t border-line px-5 pb-5 pt-4">
+          <p className="mb-4 text-sm text-muted">Sets up a group from the Setup File a customer filled in. Make the system and group first (Launch new residency program, or Add a customer), then choose the group here.</p>
+          <LoadOnboarding kind="setup" groups={setupGroups} />
         </div>
       </details>
 

@@ -37,7 +37,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   await p.waitForURL(/\/g\/river\/import\/onboarding/);
 
   // read: a preview, nothing saved
-  await p.locator("#onb-file").setInputFiles(FILE);
+  await p.locator("#onboarding-file").setInputFiles(FILE);
   await p.getByRole("button", { name: "Read the workbook" }).click();
   await p.getByTestId("onboarding-preview").waitFor({ timeout: 20000 });
   const sum = await p.getByTestId("onboarding-summary").innerText();
@@ -93,7 +93,7 @@ const ok = (cond, what) => { if (cond) { passed++; console.log("ok  ", what); } 
   const before = await one(`SELECT (SELECT count(*) FROM "Participant" WHERE "programId" = 'prog_fresh') p, (SELECT count(*) FROM "Shift" WHERE "programId" = 'prog_fresh') s,
     (SELECT count(*) FROM "Rule" WHERE "programId" = 'prog_fresh') r, (SELECT count(*) FROM "Assignment" WHERE "programId" = 'prog_fresh') a, (SELECT count(*) FROM "TimeOff" WHERE "programId" = 'prog_fresh') t`);
   await p.goto(BASE + "/g/river/import/onboarding", { waitUntil: "networkidle" });
-  await p.locator("#onb-file").setInputFiles(FILE);
+  await p.locator("#onboarding-file").setInputFiles(FILE);
   await p.getByRole("button", { name: "Read the workbook" }).click();
   await p.getByTestId("onboarding-preview").waitFor({ timeout: 20000 });
   ok(/Already here, updated \(8\)/.test(await p.getByTestId("onboarding-preview").innerText()), "the preview says the people are already here");

@@ -56,7 +56,7 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   await generate("standard");
   await p.waitForFunction(() => /first schedule|swaps|Working on|Checking|Reading/.test(document.querySelector('[data-testid="run-progress"]')?.textContent ?? ""), null, { timeout: 30000 });
   const runCard = await p.getByTestId("run-card").innerText();
-  ok(/Generating Run 1/.test(runCard) && /of up to about 5:00/.test(runCard), "a run shows what the engine is doing and the time allowed");
+  ok(/Generating Run 1/.test(runCard) && /Time left: about [0-4]:[0-5][0-9]/.test(runCard), "a run shows what the engine is doing and the time left");
   ok((await p.getByTestId("generate-card").count()) === 0 && await p.getByRole("link", { name: "Generating…" }).isVisible(), "while it runs, a second run cannot be started");
   await shot("schedule-running");
   await go(HUB + "?tab=coverage");
@@ -89,6 +89,19 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok((await p.getByTestId("legend").locator("span.rounded").count()) >= 13, "the legend explains every shift code");
   const adamsJan = await grid.locator('tr[data-person="p01"] td[data-shift]').count();
   await shot("schedule-review-people");
+  // (26 Dec 2026) display options: hide the role headings, hide people with no shifts
+  const roleRows = await grid.locator("tbody tr:not([data-person])").count();
+  await p.getByTestId("toggle-roles").click(); await p.waitForURL(/roles=hide/); await p.waitForLoadState("networkidle");
+  ok(roleRows > 0 && (await grid.locator("tbody tr:not([data-person])").count()) === 0 && (await grid.locator("tbody tr[data-person]").count()) === 18,
+    `Hide roles takes away the ${roleRows} role headings and keeps all 18 people`);
+  await p.getByTestId("toggle-zero").click(); await p.waitForURL(/zero=hide/); await p.waitForLoadState("networkidle");
+  ok(/roles=hide/.test(p.url()) && (await grid.locator("tbody tr[data-person]").count()) === 18 && !(await p.getByTestId("hidden-zero").count()),
+    "Hide people with 0 hours keeps everyone who works (all 18 do) and keeps roles hidden");
+  await p.getByRole("tab", { name: /Goals & checks/ }).click(); await p.waitForURL(/view=details/); await p.waitForLoadState("networkidle");
+  ok(/roles=hide/.test(p.url()) && !(await p.getByTestId("people-table").locator("thead").innerText()).includes("Role"), "the choice carries to the Per-person table, which drops its Role column");
+  await p.getByTestId("toggle-roles").click(); await p.waitForLoadState("networkidle");
+  await p.getByTestId("toggle-zero").click(); await p.waitForLoadState("networkidle");
+  await p.getByRole("tab", { name: "By person" }).click(); await p.waitForLoadState("networkidle");
   await p.getByRole("tab", { name: "By shift" }).click(); await p.waitForURL(/view=shifts/); await p.waitForLoadState("networkidle");
   const sgrid = p.getByTestId("shift-grid");
   ok((await sgrid.locator("tbody td div.whitespace-nowrap").count()) === Number(filled) && (await sgrid.getByText("Open", { exact: true }).count()) === open, "by-shift grid shows the same shifts, by name");

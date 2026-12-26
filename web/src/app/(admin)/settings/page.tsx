@@ -35,6 +35,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div className="mt-3 flex flex-wrap gap-4 text-sm">
             <a href="/cadence-onboarding-workbook.xlsx" download className="text-brand hover:underline">Download the blank workbook</a>
             <Link href="/import/onboarding" className="font-medium text-brand hover:underline">Load a filled-in workbook</Link>
+            <Link href="/import/block-schedule" className="font-medium text-brand hover:underline">Bulk upload a block schedule</Link>
           </div>
         </Card>
       )}

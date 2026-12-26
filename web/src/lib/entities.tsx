@@ -36,9 +36,18 @@ const opts = {
     (await db.shift.findMany({ where: { programId: c.programId, archivedAt: null }, include: { institution: true }, orderBy: [{ institutionId: "asc" }, { startMinute: "asc" }] }))
       .map((s) => ({ value: s.id, label: `${s.institution.shortCode} · ${s.name} (${shiftTimes(s.startMinute, s.durationMinutes)})` })),
 };
+/** (26 Dec 2026) Can this person set an academic day for every group of the system? A company administrator, or a system
+ *  administrator of all its groups. */
+async function canSetForSystem(ctx: { programId: string; userId: string }) {
+  const [u, g] = await Promise.all([db.user.findUnique({ where: { id: ctx.userId }, select: { companyAdmin: true } }), db.program.findUnique({ where: { id: ctx.programId }, select: { systemId: true } })]);
+  if (u?.companyAdmin) return true;
+  return !!g && !!(await db.systemAdmin.findFirst({ where: { userId: ctx.userId, systemId: g.systemId, allGroups: true } }));
+}
 /** "Who" on the academic days list: the roles ticked, or the people named (a few by name, then a count). */
 const academicWho = (r: Row) => {
-  if (r.attendBy !== "PARTICIPANTS") return r.roles.map((x: Row) => x.role.name).join(", ") || "Everyone";
+  if (r.attendBy === "SYSTEM") return "Whole program";
+  if (r.attendBy === "GROUP") return "Whole group";
+  if (r.attendBy === "ROLES") return r.roles.map((x: Row) => x.role.name).join(", ") || "Whole group";
   const names = r.attendees.map((x: Row) => `${x.participant.firstName} ${x.participant.lastName}`).sort();
   return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3} more`;
 };
@@ -215,7 +224,7 @@ const list: Entity[] = [
   // ──────────────────────────── Schedule ────────────────────────────
   {
     slug: "intervals", model: "interval", title: "Intervals", singular: "interval", archivable: true,
-    description: "Scheduling periods: the date ranges the engine schedules at once. Open one to see its coverage, requests, adjustments and compiled rules. Archive an old one (on its page) to keep this list short; its schedule stays on the calendar.",
+    description: "Date ranges the engine schedules at once.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true, placeholder: "Block 8" },
       { name: "startDate", label: "Start date", type: "date", required: true },
@@ -285,9 +294,11 @@ const list: Entity[] = [
         { value: "EXCUSED", label: "No: the shift is staffed and whoever works it misses the session" }] },
       { name: "protectBeforeMinutes", label: "Protected time before (hours)", type: "hours", min: 0, max: 24, step: 0.25, default: "0", required: true },
       { name: "protectAfterMinutes", label: "Protected time after (hours)", type: "hours", min: 0, max: 24, step: 0.25, default: "0", required: true },
-      { name: "attendBy", label: "Who attends", type: "select", required: true, default: "ROLES", options: [
-        { value: "ROLES", label: "By role" }, { value: "PARTICIPANTS", label: "Specific participants" }] },
-      { name: "roles", label: "Roles that attend", type: "multi", options: opts.roles, join: { relation: "roles", key: "roleId" }, help: "None ticked = every role", showIf: { field: "attendBy", value: "ROLES" } },
+      { name: "attendBy", label: "Who attends", type: "select", required: true, default: "GROUP", options: [
+        { value: "SYSTEM", label: "Whole program (everyone in every group of the system)" }, { value: "GROUP", label: "Whole group (everyone in this group)" },
+        { value: "ROLES", label: "Roles" }, { value: "PARTICIPANTS", label: "Individuals" }],
+        help: "Whole program can be chosen by a system administrator; it shows on every group's calendar and schedules, and is changed from this group" },
+      { name: "roles", label: "Roles that attend", type: "multi", options: opts.roles, join: { relation: "roles", key: "roleId" }, help: "Everyone with one of these roles on the day attends", showIf: { field: "attendBy", value: "ROLES" } },
       { name: "attendees", label: "Participants who attend", type: "multi", options: opts.participants, join: { relation: "attendees", key: "participantId" },
         help: "Only the people ticked attend, whatever their role", showIf: { field: "attendBy", value: "PARTICIPANTS" } },
       active,
@@ -300,10 +311,15 @@ const list: Entity[] = [
       { label: "Can't work an overlapping shift", cell: (r) => <Badge tone={r.overlapPolicy === "BLOCKED" ? "amber" : "blue"}>{r.overlapPolicy === "BLOCKED" ? "Yes" : "No"}</Badge> },
       { label: "Changes", cell: (r) => `${r._count.occurrences} date(s), ${r._count.exceptions} person exception(s)` }, { label: "Status", cell: activeBadge },
     ],
-    validate: async (v) => {
+    validate: async (v, ctx) => {
       const errors: Record<string, string> = {};
       endAfterStart(v, errors);
       if (v.attendBy === "PARTICIPANTS" && !(v.attendees as string[]).length) errors.attendees = "Choose at least one participant";
+      if (v.attendBy === "ROLES" && !(v.roles as string[]).length) errors.roles = "Choose at least one role";
+      if (v.attendBy === "SYSTEM" && !(await canSetForSystem(ctx))) errors.attendBy = "Only a system administrator (of every group) can set an academic day for the whole program";
+      // only the people or roles shown for the choice made are kept
+      if (v.attendBy !== "ROLES") v.roles = [];
+      if (v.attendBy !== "PARTICIPANTS") v.attendees = [];
       return { errors };
     },
     extra: async (row, ctx) => <AcademicExtras academicDayId={row.id} programId={ctx.programId} />,

@@ -45,7 +45,9 @@ export default async function Assignments({ searchParams }: { searchParams: Prom
   };
   return (
     <>
-      <PageHeader title="Assignments" description="Choose a participant to set up an interval for them: their role for that interval, where they work, extra or fewer shifts, required time off, no nights and notes. Shift or hour counts, eligible shifts, institutions and the role's rules come from the role chosen." />
+      <PageHeader title="Assignments" description="Choose a participant to set up an interval for them: their role for that interval, where they work, extra or fewer shifts, required time off, no nights and notes. Shift or hour counts, eligible shifts, institutions and the role's rules come from the role chosen.">
+        {s.access === "ADMIN" && <Link href="/import/block-schedule" className="text-sm font-medium text-brand hover:underline" data-testid="block-upload-link">Bulk upload block schedule</Link>}
+      </PageHeader>
       <Flash sp={sp} />
       <form className="mb-4 flex flex-wrap items-end gap-3" data-testid="assignment-filters">
         <label className="text-sm"><span className="mb-1 block font-medium">Search</span><Input name="q" defaultValue={sp.q ?? ""} placeholder="Name" className="w-full sm:w-56" /></label>

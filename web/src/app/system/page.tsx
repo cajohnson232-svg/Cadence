@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge, Card, td, th } from "@/components/ui/misc";
 import { TIMEZONES } from "@/lib/domain";
+import { inGroup } from "@/lib/group-path";
 
 /** Every group, or a chosen few: used when adding a system administrator and when changing one's groups. */
 function GroupScope({ groups, all, chosen, prefix }: { groups: { id: string; name: string }[]; all: boolean; chosen: string[]; prefix: string }) {
@@ -83,6 +84,7 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {!p.archivedAt && <form action={renameGroup.bind(null, p.id)} className="flex gap-2"><Input name="name" defaultValue={p.name} className="w-52" aria-label={`New name for ${p.name}`} /><Button size="sm" variant="outline">Rename</Button></form>}
+                {!p.archivedAt && <a href={inGroup("/import/block-schedule", p.shortCode.toLowerCase())} className="text-sm text-brand hover:underline" data-testid={`block-upload-${p.shortCode}`}>Bulk upload block schedule</a>}
                 {full && <form action={archiveGroup.bind(null, p.id, !p.archivedAt)}><Button size="sm" variant="outline">{p.archivedAt ? "Restore" : "Archive"}</Button></form>}
               </div>
             </div>

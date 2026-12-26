@@ -35,10 +35,7 @@ export async function CalendarPage({ s, sp, base }: { s: Session; sp: SP; base: 
   }) : [];
   return (
     <div>
-      <h1 className="text-xl font-semibold tracking-tight print:hidden">Calendar</h1>
-      <p className="mb-4 mt-1 text-sm text-muted print:hidden">
-        Published schedules only. {data.view === "system" ? `Every group in ${s.systemName}` : s.programName}; hospitals with the same short code are shown as one.
-      </p>
+      <h1 className="mb-4 text-xl font-semibold tracking-tight print:hidden">Calendar</h1>
       {editable.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm print:hidden" data-testid="calendar-edit">
           <span className="text-muted">Change a published schedule:</span>

@@ -338,6 +338,46 @@ set on a role (two also on a person) under **Rules** or a role's **Rules for *ro
 **Academic days** now have "Dates it does not happen" (holidays and so on), and the overlap question is the same
 yes/no: yes means a shift that overlaps cannot be worked (a hard rule).
 
+**Who attends: roles or specific participants (24 Dec 2026, migration 0033).** An academic day's form has **Who attends**:
+**By role** (as before: the roles ticked, none = every role; every existing academic day stays this way) or **Specific
+participants** (a list of the group's people; only those ticked attend, whatever their role; saving with nobody ticked is
+refused). The personal exceptions (excused / required) still apply on top. The calendar, the resident page, calendar
+feeds, time-off conflict notes, the compiled rules ("Applies to" names the people) and the engine input (`pgy: [-1]` with
+the people in `also_attend`, less the excused) all use the named people. Stored as `AcademicDay.attendBy` and
+`AcademicDayParticipant`. Generic forms gained `showIf` (a field shown only while another field has a given value; hidden
+ones are saved empty). Check: `e2e/assignments.cjs` ("who attends").
+
+**UAMS onboarding (24 Dec 2026, migration 0034).** From UAMS's rotation roster and ShiftAdmin screenshots: new roles
+P2 - Elective (as P3 - Elective), P2 - CVICU (as P2 - VA MICU, its two rotation rules copied) and P3 - EDP ("ED
+Professional", third years only, chiefs too; as P3 - UAMS ED but 14 shifts); a weekday Swing (UAMS, 12:00-21:00, MID) for
+the P2/P3/CP3 ED and ED-V roles and P3 - EDP; intervals Block 5-13 (19 Oct 2026 - 30 Jun 2027); every resident's role in
+Blocks 5-10 (the three chiefs on CP3 roles throughout; one PGY-2's Block 10 leave from 24 Mar as required time off and -8
+shifts); special staffing days (Christmas Eve and Day with the 12-hour shifts, no ACH MID; weekend Swings and a second ACH
+MID on a few days); six periodic participants (added from Import people, fake first names, availability from their
+ShiftAdmin dates); ShiftAdmin's schedule 29 Nov - 10 Jan imported as Block 6 (from 29 Nov) and Block 7, published from the
+app with Publish anyway (30 and 63 role-grid breaks: ShiftAdmin puts upper levels on intern shifts); ShiftAdmin vacation days
+as approved vacation. People are referenced by id only in the migration (public repository).
+
+**Setup File, block schedule upload, display options and who attends (26 Dec 2026, migrations 0035-0036).**
+- *Cadence Setup File* (company console, "Upload a Setup File"): a company administrator chooses a group and loads the
+  Setup File (`public/cadence-setup-file.xlsx`): institutions, shift categories, shifts, roles (shifts or hours per
+  interval, institutions and shares, plain-words rules saved as drafts, shifts eligible / not eligible for) and
+  participants. Reader `lib/setup-file.ts`; it builds the same plan as the onboarding workbook and goes through the same
+  read / check / load steps (`app/onboarding-actions.ts`, now one loader for three workbooks: onboarding, setup, block).
+- *Bulk upload a block schedule* (`/import/block-schedule`; linked from Assignments, Settings and each group on the
+  system console): a group or system administrator loads `public/cadence-block-schedule.xlsx`: each person's role in
+  each interval ("Name (MM/DD/YY-MM/DD/YY)" headers make new intervals; a name alone must match one), and the Vacation(s)
+  tab as approved vacations. People are matched by name ("First Last" or "Last, First") or email; anyone who is not a
+  participant is listed as left out. Reader `lib/block-upload.ts`. Loading again changes nothing.
+- *Schedule review*: "Hide roles" (no role headings in By person; no Role column in Per person) and "Hide people with
+  0 hours" (no shifts and no backup days), kept in the address (`?roles=hide&zero=hide`) across the tabs.
+- *Who attends an academic day*: Whole program (everyone in every group of the system; only a company administrator
+  or a system administrator of all groups can choose it; it shows on every group's calendar, compiled rules and engine
+  input, and is changed from the group it was made in), Whole group, Roles (at least one) or Individuals. Migration 0036
+  marks days that were "by role" with no role ticked as Whole group (no live day was).
+- Smaller: the calendar's Roles filter lists every active role; the "Published schedules only..." line is gone; the
+  intervals page reads "Date ranges the engine schedules at once."; a running generation shows "Time left: about m:ss".
+
 **Backup shifts.** A shift can be marked "This is a backup shift". One person is then on backup every day it is
 active, at its own time and length. It is on call only by default: it does not count as a shift or toward hours
 (a tick changes that). Its rules are typed in plain words ("PGY-2 and up only, at most 3 each, 3 days apart") and
@@ -935,6 +975,8 @@ Everything signs in through the real sign-in form.
     npm run db:reset && node e2e/schedule.cjs          # 59 checks: generate -> review (including the calendar views) -> publish, with the real engine (about 3 minutes)
     npm run db:reset && node e2e/assignments.cjs       # 63 checks: assignments, academic exceptions, special days, backup, previous interval (typed, pasted, uploaded), optimize (about 3 minutes)
     npm run db:reset && npx tsx tests/engine-check.ts  # 46 checks on the engine runner, including optimize, no browser needed
+    npm run db:reset && node e2e/uploads.cjs           # 21 checks: the Setup File on the company console, the block schedule upload, loading again
+    npm run db:reset && npx tsx tests/academic-attendance-check.ts  # 13 checks: whole-program, whole-group, role and individual academic days
     npm run db:reset && npx tsx tests/academic-work-check.ts  # 9 checks: an academic day counted as a day worked (wording, engine input, warnings)
     npm run db:reset && npx tsx tests/hard-rules-check.ts  # 25 checks: role grid, institutions and 6 days in a row, both solvers and optimize, the pre-run check, the review page's causes (about 4 minutes)
     npm run db:reset && npx tsx tests/optional-places-check.ts  # 11 checks: shifts that can take 1-2 and a 0-1 Dugout used to reach everyone's minimum (about 2 minutes)

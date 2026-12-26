@@ -1,6 +1,7 @@
 // Server-side helpers for the Rules screens: choices, validation, display names.
 import { peopleWithCurrentRoles } from "@/lib/roles";
 import { db } from "./db";
+import { academicDaysOf } from "./domain";
 import { ACGME, REQUESTS_PRIORITY, TEMPLATE, paramErrors, ruleText } from "./rule-templates";
 import { SCOPE_REF, type RuleDraft, type RuleRefs } from "./rule-types";
 import { parseYmd, shiftTimes, ymd } from "./util";
@@ -169,7 +170,7 @@ export async function interpreterContext(programId: string) {
     peopleWithCurrentRoles(programId, { archivedAt: null }), db.role.findMany({ where: { programId, archivedAt: null } }),
     db.institution.findMany({ where: { ...instOf(programId), archivedAt: null } }), db.shiftCategory.findMany({ where: { programId } }),
     db.shift.findMany({ where: { programId, archivedAt: null }, include: { institution: true } }),
-    db.academicDay.findMany({ where: { programId, active: true, archivedAt: null, participantId: null }, select: { name: true } }),
+    db.academicDay.findMany({ where: { ...academicDaysOf(programId), participantId: null }, select: { name: true } }),
   ]);
   return {
     academicDays: [...new Set(academic.map((a) => a.name))],

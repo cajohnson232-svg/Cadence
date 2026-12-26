@@ -86,7 +86,7 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     db.participant.findMany({ where: { programId: { in: ids }, archivedAt: null }, select: { id: true, firstName: true, lastName: true, programId: true } }),
     // roles are set per interval on assignments (16 Dec 2026): a person's role in this view, and on each shift's date
     db.assignment.findMany({ where: { programId: { in: ids } }, select: { participantId: true, roleId: true, startDate: true, endDate: true } }),
-    db.role.findMany({ where: { programId: { in: ids } }, select: { id: true, name: true, level: true } }),
+    db.role.findMany({ where: { programId: { in: ids } }, select: { id: true, name: true, level: true, archivedAt: true } }),
   ]);
   const roleById = new Map(roleRows.map((r) => [r.id, r]));
   const inView = rolesInSpan(asg, parseYmd(from), parseYmd(to)), now = currentRoleIds(asg);
@@ -108,6 +108,8 @@ export async function loadCalendar(s: Session, sp: Record<string, string | undef
     people.set(id, { id, name: `${p.lastName}, ${p.firstName}`, short: `${p.firstName.slice(0, 1)}. ${p.lastName}`, role: role.name, group: gname.get(p.programId) ?? "", level: role.level });
     addRole(role);
   };
+  // (26 Dec 2026) every role of the group(s) is offered in the Roles filter, held by someone in view or not
+  for (const r of roleRows) if (!r.archivedAt) addRole(r);
   for (const p of everyone) addPerson(p.id, p);
   const shifts: CalShift[] = rows.map((r) => {
     const code = r.institution.shortCode.toUpperCase();

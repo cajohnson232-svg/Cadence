@@ -173,18 +173,24 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   const after = (await rules("iv_7")).match(/Wednesday conference: (\d+) session/)?.[1];
   ok(before && after && Number(after) === Number(before) - 1, `the interval has one session fewer (${before} -> ${after})`);
 
-  // ── (24 Dec 2026) who attends: by role or specific participants ─────────
+  // ── (24 Dec 2026; 26 Dec four choices) who attends: whole program, whole group, roles or individuals ─────────
   await go("/academic-days/new");
-  ok((await p.getByLabel("Who attends").inputValue()) === "ROLES" && (await p.getByText("Roles that attend").isVisible()) && !(await p.getByText("Participants who attend").count()),
-    "a new academic day attends by role, showing the roles and not the participants");
+  const whoOpts = await p.getByLabel("Who attends").locator("option").allTextContents();
+  ok((await p.getByLabel("Who attends").inputValue()) === "GROUP" && !(await p.getByText("Roles that attend").count()) && !(await p.getByText("Participants who attend").count()),
+    "a new academic day is for the whole group, showing neither the roles nor the participants");
+  ok(["Whole program", "Whole group", "Roles", "Individuals"].every((w) => whoOpts.some((o) => o.startsWith(w))), `Who attends offers whole program, whole group, roles and individuals (${whoOpts.join(" / ")})`);
+  await p.getByLabel("Who attends").selectOption("ROLES");
+  ok(await p.getByText("Roles that attend").isVisible(), "choosing Roles shows the roles");
   await p.getByLabel("Name").fill("Simulation lab"); await p.getByLabel("Day of week").selectOption({ label: "Thu" });
   await p.getByLabel("Usual start time").fill("13:00"); await p.getByLabel("Usual length (hours)").fill("2");
   await p.getByLabel("If a shift overlaps this session, the individual cannot work it").selectOption("EXCUSED");
+  await p.getByRole("button", { name: "Save", exact: true }).click();
+  ok(await p.getByText("Choose at least one role").waitFor({ timeout: 15000 }).then(() => true, () => false), "Roles with no role ticked is refused");
   await p.getByLabel("Who attends").selectOption("PARTICIPANTS");
-  ok((await p.getByText("Participants who attend").isVisible()) && !(await p.getByText("Roles that attend").count()), "choosing Specific participants swaps the roles for a participant list");
+  ok((await p.getByText("Participants who attend").isVisible()) && !(await p.getByText("Roles that attend").count()), "choosing Individuals swaps the roles for a participant list");
   await p.getByRole("button", { name: "Save", exact: true }).click();
   const refused = await p.getByText("Choose at least one participant").waitFor({ timeout: 15000 }).then(() => true, () => false);
-  ok(refused && /\/academic-days\/new/.test(p.url()), "Specific participants with nobody ticked is refused");
+  ok(refused && /\/academic-days\/new/.test(p.url()), "Individuals with nobody ticked is refused");
   await p.getByLabel(/^Adams, Avery/).check();
   await p.getByRole("button", { name: "Save", exact: true }).click(); await p.waitForURL(/\/academic-days(\?|$)/); await p.waitForLoadState("networkidle");
   ok(/Simulation lab[\s\S]{0,200}Avery Adams/.test(await text()), "the list's Who column names the participant");
@@ -192,9 +198,10 @@ const ok = (cond, what) => { if (cond) { pass++; console.log("ok   " + what); } 
   ok(/Simulation lab: [1-9]\d* session/.test(simRules) && simRules.includes("Avery Adams"), "compiled rules include the participant academic day, applying to Avery Adams");
   await go("/academic-days");
   await p.getByRole("link", { name: "Simulation lab" }).first().click(); await p.waitForLoadState("networkidle");
-  ok((await p.getByLabel("Who attends").inputValue()) === "PARTICIPANTS" && (await p.getByLabel(/^Adams, Avery/).isChecked()), "editing it shows Specific participants with Avery ticked");
+  ok((await p.getByLabel("Who attends").inputValue()) === "PARTICIPANTS" && (await p.getByLabel(/^Adams, Avery/).isChecked()), "editing it shows Individuals with Avery ticked");
   await p.getByLabel("Active").uncheck();
   await p.getByRole("button", { name: "Save", exact: true }).click(); await p.waitForURL(/\/academic-days(\?|$)/); await p.waitForLoadState("networkidle");
+  ok(/Wednesday conference[\s\S]{0,200}Whole group/.test(await text()), "an existing academic day with no role ticked now reads Whole group");
 
   // ── an inactive shift, then special staffing days ──────────────────────
   await go("/shifts/new");

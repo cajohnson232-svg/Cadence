@@ -34,13 +34,13 @@ export type Plan = {
 };
 
 // ───────────────────────────── reading cells ─────────────────────────────
-const TZ = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico"];
-const norm = (v: Cell | undefined) => String(v ?? "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim().toLowerCase();
-const str = (v: Cell | undefined): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "")).trim();
-const opt = (v: Cell | undefined) => str(v) || null;
-const yes = (v: Cell | undefined, dflt: boolean) => { const t = str(v).toLowerCase(); return t ? /^(y|yes|true|1|x)$/.test(t) : dflt; };
-const num = (v: Cell | undefined): number | null => { if (typeof v === "number") return v; const m = /-?\d+(\.\d+)?/.exec(str(v)); return m ? Number(m[0]) : null; };
-function dateOf(v: Cell | undefined): string | null {
+export const TZ = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico"];
+export const norm = (v: Cell | undefined) => String(v ?? "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim().toLowerCase();
+export const str = (v: Cell | undefined): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "")).trim();
+export const opt = (v: Cell | undefined) => str(v) || null;
+export const yes = (v: Cell | undefined, dflt: boolean) => { const t = str(v).toLowerCase(); return t ? /^(y|yes|true|1|x)$/.test(t) : dflt; };
+export const num = (v: Cell | undefined): number | null => { if (typeof v === "number") return v; const m = /-?\d+(\.\d+)?/.exec(str(v)); return m ? Number(m[0]) : null; };
+export function dateOf(v: Cell | undefined): string | null {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Date.UTC(1899, 11, 30) + v * 86400000).toISOString().slice(0, 10);  // an Excel date number
   const t = str(v);
@@ -51,7 +51,7 @@ function dateOf(v: Cell | undefined): string | null {
   return null;
 }
 /** Minutes after midnight: a time cell (a Date or a day fraction), or "6:00 AM", "18:30", "1800". */
-function timeOf(v: Cell | undefined): number | null {
+export function timeOf(v: Cell | undefined): number | null {
   if (v instanceof Date) return v.getUTCHours() * 60 + v.getUTCMinutes();
   if (typeof v === "number") return v >= 0 && v < 1 ? Math.round(v * 1440) % 1440 : v >= 0 && v <= 2400 && v % 100 < 60 ? Math.floor(v / 100) * 60 + (v % 100) : null;
   const t = str(v).toLowerCase().replace(/\s+/g, "");
@@ -63,7 +63,7 @@ function timeOf(v: Cell | undefined): number | null {
   return h < 24 && min < 60 ? h * 60 + min : null;
 }
 /** "LBJ 50%, MHH 50%" or "Memorial Hermann Hospital" or "" → [{ name, share }]. */
-function sitesOf(v: Cell | undefined) {
+export function sitesOf(v: Cell | undefined) {
   const t = str(v);
   if (!t || /^(any|all|none|-)$/i.test(t)) return [];
   return t.split(/[,;/]+/).map((x) => x.trim()).filter(Boolean).map((x) => {
@@ -80,9 +80,9 @@ function weekdaysOf(t: string): number[] {
   return DAYNAMES.map((d, i) => (new RegExp(`\\b${d}`).test(lower) ? i : -1)).filter((i) => i >= 0);
 }
 
-type Sheet = { name: string; rows: Cell[][] };
+export type Sheet = { name: string; rows: Cell[][] };
 /** The table under a header row whose first heading is `first`: { row number, cell by heading } for each filled row. */
-function table(sheet: Sheet | undefined, first: string, from = 0, keepGoing = false): { rows: { n: number; get: (h: string) => Cell | undefined; cells: Cell[] }[]; heads: string[]; headRow: number } | null {
+export function table(sheet: Sheet | undefined, first: string, from = 0, keepGoing = false): { rows: { n: number; get: (h: string) => Cell | undefined; cells: Cell[] }[]; heads: string[]; headRow: number } | null {
   if (!sheet) return null;
   const at = sheet.rows.findIndex((r, i) => i >= from && norm(r?.[0]) === first);
   if (at < 0) return null;
@@ -100,6 +100,11 @@ function table(sheet: Sheet | undefined, first: string, from = 0, keepGoing = fa
 const LABEL_TO_TEMPLATE = new Map(TEMPLATES.map((t) => [t.label.toLowerCase(), t.key]));
 
 // ───────────────────────────── reading the workbook ─────────────────────────────
+export function emptyPlan(problems: Problem[] = []): Plan {
+  return { program: { timezone: null, requestsRequireApproval: null }, institutions: [], categories: [], roles: [], shifts: [], grid: null,
+    people: [], intervals: [], assignments: [], availability: [], timeOff: [], standard: [], words: [], problems };
+}
+
 export function readOnboarding(grids: Sheet[]): Plan {
   const by = (n: string) => grids.find((g) => g.name.trim().toLowerCase() === n.toLowerCase());
   const problems: Problem[] = [];

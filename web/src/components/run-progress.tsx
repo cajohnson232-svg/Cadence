@@ -41,15 +41,13 @@ export function RunProgress({ statusUrl, reviewUrl, initial }: { statusUrl: stri
     <div data-testid="run-progress" data-status={p.status}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-sm font-medium" aria-live="polite">{p.status === "DONE" ? "Opening the schedule…" : `${p.phase}…`}</p>
-        <p className="text-xs tabular-nums text-muted">
-          {clockTime(elapsed)}{p.budget ? ` of up to about ${clockTime(p.budget)}` : ""}
-          {p.open !== null ? ` · ${p.open} shift${p.open === 1 ? "" : "s"} open so far` : ""}
+        <p className="text-xs tabular-nums text-muted" data-testid="time-left">
+          {p.budget ? (elapsed < p.budget ? `Time left: about ${clockTime(p.budget - elapsed)}` : "Finishing up") : `Time used: ${clockTime(elapsed)}`}
         </p>
       </div>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Time used">
         <div className="h-full rounded-full bg-brand transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
       </div>
-      <p className="mt-2 text-xs text-muted">The bar shows time used, not how good the schedule is yet. You can leave this page; the run carries on and the result will be here when you come back.</p>
     </div>
   );
 }

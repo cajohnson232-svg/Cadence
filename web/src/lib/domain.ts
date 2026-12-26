@@ -12,10 +12,16 @@ export type AcademicSession = {
   participantId: string | null; // a personal academic day: only this participant attends
 };
 
+/** (26 Dec 2026) The academic days a group has: its own, and those set for the whole program by any group of its system. */
+export const academicDaysOf = (programId: string) => ({
+  active: true, archivedAt: null,
+  OR: [{ programId }, { attendBy: "SYSTEM" as const, participantId: null, program: { system: { programs: { some: { id: programId } } } } }],
+});
+
 /** A recurring academic day expanded to dated sessions, with one-week changes and cancellations applied. */
 export async function academicSessions(programId: string, from: Date, to: Date): Promise<AcademicSession[]> {
   const series = await db.academicDay.findMany({
-    where: { programId, active: true, archivedAt: null },
+    where: academicDaysOf(programId),
     include: { roles: true, attendees: true, occurrences: true, exceptions: true },
     orderBy: { id: "asc" },
   });
@@ -31,7 +37,7 @@ export async function academicSessions(programId: string, from: Date, to: Date):
         academicDayId: a.id, name: a.name, date: d,
         startMinute: o?.startMinute ?? a.startMinute, durationMinutes: o?.durationMinutes ?? a.durationMinutes,
         policy: o?.overlapPolicy ?? a.overlapPolicy, protectBefore: a.protectBeforeMinutes, protectAfter: a.protectAfterMinutes,
-        roleIds: a.attendBy === "PARTICIPANTS" ? [] : a.roles.map((r) => r.roleId), participantId: a.participantId,
+        roleIds: a.attendBy === "ROLES" ? a.roles.map((r) => r.roleId) : [], participantId: a.participantId,
         attendeeIds: a.attendBy === "PARTICIPANTS" ? a.attendees.map((x) => x.participantId) : null,
         excused: a.exceptions.filter((e) => e.type === "EXCUSED" && covers(e)).map((e) => e.participantId),
         also: a.exceptions.filter((e) => e.type === "REQUIRED" && covers(e)).map((e) => e.participantId),
